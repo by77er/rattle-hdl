@@ -4,8 +4,10 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 from Circuits.Circuit use Circuit
 from std.List use List
 from Circuits.Expr use Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
-from Prim.Native.Nat use ℕ, ◌+◌
-from RattleOwnership.References use RefValue
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
+from RattleOwnership.References use MutValue, RefValue
+from native.List use length
+from Circuits.Circuit use Item
 
 -- How deep an expression is, which is what makes going through it end.
 abbrev pub size : Expr → ℕ
@@ -22,3 +24,8 @@ size (shift _ value amount) = size value + size amount + 1
 
 abbrev pub state-eval-size : RefValue (List ℕ) → RefValue (List (List ℕ)) → RefValue Circuit → RefValue Expr → ℕ
 state-eval-size _ _ _ e = size e.now
+
+-- Going through the items of a circuit, one at a time.
+abbrev pub cycle-fill-size : RefValue Circuit → RefValue (List ℕ) → RefValue (List (List ℕ))
+    → MutValue (List ℕ) → ℕ → ℕ
+cycle-fill-size circuit _ _ _ i = length circuit.now - i

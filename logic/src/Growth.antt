@@ -217,6 +217,10 @@ sound_grows c item sound allowed i x at = elim (old_or_last c item i at) [
 pub fits_whole : (c : Circuit) (n : ℕ) (e : Expr) → Fits (take n c) e → Fits c e
 fits_whole c n e f = subst (λ list. Fits list e) (take-append-drop n c) (fits_stay (take n c) (drop n c) e f)
 
+pub take_extends : (c : Circuit) (n : ℕ) → Extends (take n c) c
+unfolding Extends
+take_extends c n = (drop n c, sym (take-append-drop n c))
+
 pub at_whole : (c : Circuit) (n i : ℕ) {item : Item} → get_elem? (take n c) i ≡ some item → get_elem? c i ≡ some item
 at_whole c n i {item} at = subst (λ list. get_elem? list i ≡ some item) (take-append-drop n c) (stays_at (take n c) (drop n c) i at)
 

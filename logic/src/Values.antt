@@ -2,18 +2,23 @@
 -- in one machine word.
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Circuits.Circuit use Circuit, Clock, Fits, IsMemory, Settled, memory, signal_bits
+from Circuits.Circuit use
+    Circuit, Clock, Holds, Item, Name, Settled, Sound, Fits, IsMemory, clock, drive, input, memory, output, register,
+    item_bits, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Moment, compute, holds, join, invert, choose, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Bounds use meaning_fits
-from Circuits.Gates use memory_there, signal_there
-from native.List use get_or, get_elem?, length, length-take, take
+from Circuits.Gates use memory_there, signal_there, take_more
+from native.List use get_or, get_elem?, length, length-take, length-take_of_le, take
 from native.Nat use add-mul-mod_self_left, div-add-mod, mul-sub, pow-add, pow-le-pow_right
+from native.Bits use two-pow-pos
+from Circuits.Growth use at_bound, at_end, at_whole, old_or_last, still_fits, take_extends
 from std.Bool use cond
 from native.Bool use eqb
-from std.List use List, [], ◌∷◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some, some-injective
-from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The moment that two tables of numbers stand for: the value of each signal, and the words of each memory.
 abbrev pub moment : List ℕ → List (List ℕ) → Moment
@@ -136,3 +141,210 @@ meaning_below c i now later values words = go
     go (shift way value amount) (f, g) =
       ap (λ x. moved way (width value) x (meaning now amount)) (go value f)
         ∙ ap (λ y. moved way (width value) (meaning later value) y) (go amount g)
+
+-- ---- Working out one cycle of a circuit
+
+-- Every expression of the item has values that fit in a machine word.
+abbrev pub SmallItem : Item → Type 0
+SmallItem (wire _ e) = Small e
+SmallItem (output _ e) = Small e
+SmallItem (drive _ _ e) = Small e
+SmallItem (write _ _ enable address value) = Small enable × Small address × Small value
+SmallItem _ = Unit {0}
+
+-- So a program can run the circuit at all.
+abbrev pub AllSmall : Circuit → Type 0
+AllSmall c = (i : ℕ) (item : Item) → get_elem? c i ≡ some item → SmallItem item
+
+-- The values a cycle takes as they stand: the inputs, and what the registers hold.
+abbrev pub Kept : Circuit → List ℕ → List ℕ → Type 0
+Kept c old values =
+  ((i bits : ℕ) (name : Name) → get_elem? c i ≡ some (input name bits)
+    → get_or values i 0 ≡ get_or old i 0)
+  × ((i bits : ℕ) (name : Name) (which : Clock) (first : Option ℕ)
+      → get_elem? c i ≡ some (register name which bits first) → get_or values i 0 ≡ get_or old i 0)
+
+-- Either below, or at that place or past it.
+pub below_or_past : (j n : ℕ) → (j < n) ⊎ (n ≤ j)
+below_or_past zero zero = inr omega
+below_or_past zero (suc n) = inl omega
+below_or_past (suc j) zero = inr omega
+below_or_past (suc j) (suc n) = elim (below_or_past j n) [
+  | inl h ↦ inl (omega h)
+  | inr h ↦ inr (omega h)
+  ]
+
+-- A table that grows says what it said, where it said it.
+pub kept_below : {A : Type 0} (xs ys : List A) (j : ℕ) (d : A) → j < length xs
+    → get_or (xs ++ ys) j d ≡ get_or xs j d
+kept_below [] ys j d h = absurd (omega h)
+kept_below (x ∷ xs) ys zero d h = refl
+kept_below (x ∷ xs) ys (suc j) d h = kept_below xs ys j d (omega h)
+
+-- From the place the new value took, a table with one more value says that value or nothing.
+pub got_past : {A : Type 0} (xs : List A) (x d : A) (j : ℕ) → length xs ≤ j
+    → ((j ≡ length xs) × (get_or (xs ++ [ x ]) j d ≡ x)) ⊎ (get_or (xs ++ [ x ]) j d ≡ d)
+got_past [] x d zero h = inl (refl, refl)
+got_past [] x d (suc j) h = inr refl
+got_past (y ∷ ys) x d zero h = absurd (omega h)
+got_past (y ∷ ys) x d (suc j) h = elim (got_past ys x d j (omega h)) [
+  | inl (where_ , is) ↦ inl (ap suc where_ , is)
+  | inr is ↦ inr is
+  ]
+
+-- One more value keeps the numbers within their widths.
+pub within_grows : (c : Circuit) (i : ℕ) (values : List ℕ) (v : ℕ) (words : List (List ℕ))
+    → length values ≡ i → Within c values words
+    → ((bits : ℕ) → signal_bits c i ≡ some bits → v < 2 ^ bits)
+    → Within c (values ++ [ v ]) words
+within_grows c i values v words len within fresh = (signals, within.1)
+  where
+    signals : (j bits : ℕ) → signal_bits c j ≡ some bits → get_or (values ++ [ v ]) j 0 < 2 ^ bits
+    signals j bits at = elim (below_or_past j (length values)) [
+      | inl below ↦ rw (kept_below values [ v ] j 0 below) (within.0 j bits at)
+      | inr past ↦ elim (got_past values v 0 j past) [
+        | inl (where_ , is) ↦ rw (is) (fresh bits (rw (where_ ∙ len) at at))
+        | inr is ↦ rw (is) (two-pow-pos bits)
+        ]
+      ]
+
+-- One more value keeps what the cycle took as it stands, and takes the new item as it stands too.
+pub kept_grows : (c : Circuit) (i : ℕ) (old values : List ℕ) (v : ℕ) (item : Item)
+    → length values ≡ i → get_elem? c i ≡ some item
+    → Kept (take i c) old values
+    → ((bits : ℕ) (name : Name) → item ≡ input name bits → v ≡ get_or old i 0)
+    → ((bits : ℕ) (name : Name) (which : Clock) (first : Option ℕ)
+        → item ≡ register name which bits first → v ≡ get_or old i 0)
+    → Kept (take (suc i) c) old (values ++ [ v ])
+kept_grows c i old values v item len at kept for_input for_register = (inputs, registers)
+  where
+    inputs : (j bits : ℕ) (name : Name) → get_elem? (take (suc i) c) j ≡ some (input name bits)
+        → get_or (values ++ [ v ]) j 0 ≡ get_or old j 0
+    inputs j bits name there = elim (old_or_last (take i c) item j (rw (take_more c i at) at there)) [
+      | inl was ↦ rw (kept_below values [ v ] j 0 (omega (at_bound (take i c) j was, length-take i c, len)))
+          (kept.0 j bits name was)
+      | inr (where_ , which) ↦
+        let place : j ≡ i = where_ ∙ length-take_of_le i c (omega (at_bound c i at)) in
+        rw (place, got (values ++ [ v ]) i 0 v (rw (sym len) (at_end values v)))
+          (for_input bits name (sym which))
+      ]
+
+    registers : (j bits : ℕ) (name : Name) (which : Clock) (first : Option ℕ)
+        → get_elem? (take (suc i) c) j ≡ some (register name which bits first)
+        → get_or (values ++ [ v ]) j 0 ≡ get_or old j 0
+    registers j bits name clk first there =
+      elim (old_or_last (take i c) item j (rw (take_more c i at) at there)) [
+      | inl was ↦ rw (kept_below values [ v ] j 0 (omega (at_bound (take i c) j was, length-take i c, len)))
+          (kept.1 j bits name clk first was)
+      | inr (where_ , way) ↦
+        let place : j ≡ i = where_ ∙ length-take_of_le i c (omega (at_bound c i at)) in
+        rw (place, got (values ++ [ v ]) i 0 v (rw (sym len) (at_end values v)))
+          (for_register bits name clk first (sym way))
+      ]
+
+-- One more value keeps what the cycle has said so far, and says the new item as well.
+pub settled_grows : (c : Circuit) (i : ℕ) (values : List ℕ) (v : ℕ) (words : List (List ℕ)) (item : Item)
+    → Sound c → length values ≡ i → get_elem? c i ≡ some item
+    → Settled (take i c) (moment values words)
+    → Holds item i (moment (values ++ [ v ]) words)
+    → Settled (take (suc i) c) (moment (values ++ [ v ]) words)
+unfolding Settled Sound
+settled_grows c i values v words item sound len at settled holds j thing there =
+  elim (old_or_last (take i c) item j (rw (take_more c i at) at there)) [
+  | inl was ↦ stays j thing was
+  | inr (where_ , which) ↦
+    subst (λ x. Holds x j (moment (values ++ [ v ]) words)) (sym which)
+      (subst (λ k. Holds item k (moment (values ++ [ v ]) words)) (sym (where_ ∙ length-take_of_le i c (omega (at_bound c i at)))) holds)
+  ]
+  where
+    low : (j : ℕ) {thing : Item} → get_elem? (take i c) j ≡ some thing → j < length values
+    low j was = omega (at_bound (take i c) j was, length-take i c, len)
+
+    fits : (j : ℕ) (name : Name) (e : Expr) → get_elem? (take i c) j ≡ some (wire name e)
+        → Fits (take j c) e
+    fits j name e was = sound j _ (at_whole c i j was)
+
+    stays : (j : ℕ) (thing : Item) → get_elem? (take i c) j ≡ some thing
+        → Holds thing j (moment (values ++ [ v ]) words)
+    stays j thing was = by thing was
+      where
+        by : (thing : Item) → get_elem? (take i c) j ≡ some thing
+            → Holds thing j (moment (values ++ [ v ]) words)
+        by (input name bits) was = rw (kept_below values [ v ] j 0 (low j was)) (settled j _ was)
+        by (register name which bits first) was = rw (kept_below values [ v ] j 0 (low j was)) (settled j _ was)
+        by (wire name e) was =
+          rw (kept_below values [ v ] j 0 (low j was),
+            sym (meaning_below c j (moment values words) (moment (values ++ [ v ]) words)
+              (λ k less. sym (kept_below values [ v ] k 0 (omega (less, low j was))))
+              (λ k place _. refl) e (fits j name e was)))
+            (settled j _ was)
+        by (memory name which bits places first) was = settled j _ was
+        by (clock name) was = tt
+        by (output name e) was = tt
+        by (drive index which e) was = tt
+        by (write index which enable address value) was = tt
+
+-- What one more value has to say, for the cycle to hold up: it is what that item holds.
+abbrev pub Works : List ℕ → List ℕ → List (List ℕ) → ℕ → Item → ℕ → Type 0
+Works old values words i (input _ _) v = v ≡ get_or old i 0
+Works old values words i (register _ _ _ _) v = v ≡ get_or old i 0
+Works old values words i (wire _ e) v = v ≡ meaning (moment values words) e
+Works _ _ _ _ _ _ = Unit {0}
+
+-- One more value carries the cycle through one more item.
+pub one_cycle : (c : Circuit) (old values : List ℕ) (words : List (List ℕ)) (i : ℕ) (item : Item) (v : ℕ)
+    → Sound c → Within c old words → Within c values words → length values ≡ i
+    → get_elem? c i ≡ some item
+    → Settled (take i c) (moment values words) → Kept (take i c) old values
+    → Works old values words i item v
+    → Within c (values ++ [ v ]) words
+      × Settled (take (suc i) c) (moment (values ++ [ v ]) words)
+      × Kept (take (suc i) c) old (values ++ [ v ])
+unfolding Sound Settled
+one_cycle c old values words i item v sound outside within len at settled kept works =
+  (within_grows c i values v words len within fresh,
+   settled_grows c i values v words item sound len at settled holds,
+   kept_grows c i old values v item len at kept for_input for_register)
+  where
+    value_at : get_or (values ++ [ v ]) i 0 ≡ v
+    value_at = got (values ++ [ v ]) i 0 v (rw (sym len) (at_end values v))
+
+    fresh : (bits : ℕ) → signal_bits c i ≡ some bits → v < 2 ^ bits
+    fresh bits sb = by item at works (sym (ap item_bits at) ∙ sb)
+      where
+        by : (thing : Item) → get_elem? c i ≡ some thing → Works old values words i thing v
+            → item_bits (some thing) ≡ some bits → v < 2 ^ bits
+        by (input _ _) _ is _ = rw (is) (outside.0 i bits sb)
+        by (register _ _ _ _) _ is _ = rw (is) (outside.0 i bits sb)
+        by (wire _ e) there is same = rw (is, sym (some-injective _ _ same))
+          (within_fits c values words within e (still_fits e (take_extends c i) (sound i _ there)))
+        by (clock _) _ _ same = absurd (cc same)
+        by (output _ _) _ _ same = absurd (cc same)
+        by (memory _ _ _ _ _) _ _ same = absurd (cc same)
+        by (drive _ _ _) _ _ same = absurd (cc same)
+        by (write _ _ _ _ _) _ _ same = absurd (cc same)
+
+    holds : Holds item i (moment (values ++ [ v ]) words)
+    holds = by item at works
+      where
+        by : (thing : Item) → get_elem? c i ≡ some thing → Works old values words i thing v
+            → Holds thing i (moment (values ++ [ v ]) words)
+        by (input _ bits) there is = rw (value_at) (fresh bits (ap item_bits there))
+        by (register _ _ bits _) there is = rw (value_at) (fresh bits (ap item_bits there))
+        by (wire _ e) there is =
+          value_at ∙ is
+            ∙ meaning_below c i (moment values words) (moment (values ++ [ v ]) words)
+              (λ k less. sym (kept_below values [ v ] k 0 (omega (less, len))))
+              (λ k place _. refl) e (sound i _ there)
+        by (memory _ _ bits _ _) there is = λ place. outside.1 i bits _ _ _ _ there place
+        by (clock _) _ _ = tt
+        by (output _ _) _ _ = tt
+        by (drive _ _ _) _ _ = tt
+        by (write _ _ _ _ _) _ _ = tt
+
+    for_input : (bits : ℕ) (name : Name) → item ≡ input name bits → v ≡ get_or old i 0
+    for_input bits name same = rw (same) at works
+
+    for_register : (bits : ℕ) (name : Name) (which : Clock) (first : Option ℕ)
+        → item ≡ register name which bits first → v ≡ get_or old i 0
+    for_register bits name which first same = rw (same) at works

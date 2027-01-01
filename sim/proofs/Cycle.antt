@@ -1,0 +1,123 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Cycle ⦃this_target : ThisTarget⦄ where
+
+use Rattle.sim.crate.needs as needs
+
+from Circuits.Circuit use Settled, Sound
+from Circuits.Growth use still_fits, take_extends
+from std.Option use some
+from Circuits.Values use Works, one_cycle
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.List use get_elem?, length, take, take-length
+from native.Numerals use add-one
+from std.List use []
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Working out one cycle
+
+-- Nothing is settled before the first item.
+pub cycle-settle-fill-requires-clause-settled {ᵍ} : needs.cycle-settle-fill-requires-clause-settled-goal {ᵍ}
+unfolding Settled
+cycle-settle-fill-requires-clause-settled known = λ j item at. absurd (cc at)
+
+-- A wire's expression fits the circuit it was built in.
+pub cycle-fill-eval-one-requires-clause-fits {ᵍ} : needs.cycle-fill-eval-one-requires-clause-fits-goal {ᵍ}
+unfolding Sound
+cycle-fill-eval-one-requires-clause-fits known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  still_fits known.in-Wire.field-1 (take_extends known.args.circuit.now known.args.i)
+    (rw (known.in-Wire.is) at (known.requires.sound known.args.i _ at))
+
+-- One more value: the numbers stay within their widths.
+pub cycle-fill-fill-requires-clause-within {ᵍ} : needs.cycle-fill-fill-requires-clause-within-goal {ᵍ}
+cycle-fill-fill-requires-clause-within known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let works : Works known.args.old.now known.args.values.old known.args.words.now known.args.i
+      known.element-value.value known.match-items.one
+    = elim known.match-items.branch [
+      | inl way ↦ rw (way.in-Input.is, way.one-is, way.value-one.ensures.value) refl
+      | inr (inl way) ↦ rw (way.in-Register.is, way.one-is, way.value-one-in-Register.ensures.value) refl
+      | inr (inr (inl way)) ↦
+        rw (way.in-Wire.is, way.one-is, way.eval-one.ensures.value, way.deref.ensures.value) refl
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Clock.is) tt
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      ] in
+  let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
+      known.args.i known.element-value.value known.match-items.one
+      known.requires.sound known.requires.outside known.requires.within known.requires.rows at
+      known.requires.settled known.requires.kept works in
+  rw (known.push.ensures.value) all.0
+
+-- One more value: what the cycle has said so far still holds.
+pub cycle-fill-fill-requires-clause-settled {ᵍ} : needs.cycle-fill-fill-requires-clause-settled-goal {ᵍ}
+cycle-fill-fill-requires-clause-settled known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let works : Works known.args.old.now known.args.values.old known.args.words.now known.args.i
+      known.element-value.value known.match-items.one
+    = elim known.match-items.branch [
+      | inl way ↦ rw (way.in-Input.is, way.one-is, way.value-one.ensures.value) refl
+      | inr (inl way) ↦ rw (way.in-Register.is, way.one-is, way.value-one-in-Register.ensures.value) refl
+      | inr (inr (inl way)) ↦
+        rw (way.in-Wire.is, way.one-is, way.eval-one.ensures.value, way.deref.ensures.value) refl
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Clock.is) tt
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      ] in
+  let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
+      known.args.i known.element-value.value known.match-items.one
+      known.requires.sound known.requires.outside known.requires.within known.requires.rows at
+      known.requires.settled known.requires.kept works in
+  rw (add-one known.args.i, known.push.ensures.value) all.1
+
+-- One more value: the inputs and registers are still taken as they stand.
+pub cycle-fill-fill-requires-clause-kept {ᵍ} : needs.cycle-fill-fill-requires-clause-kept-goal {ᵍ}
+cycle-fill-fill-requires-clause-kept known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let works : Works known.args.old.now known.args.values.old known.args.words.now known.args.i
+      known.element-value.value known.match-items.one
+    = elim known.match-items.branch [
+      | inl way ↦ rw (way.in-Input.is, way.one-is, way.value-one.ensures.value) refl
+      | inr (inl way) ↦ rw (way.in-Register.is, way.one-is, way.value-one-in-Register.ensures.value) refl
+      | inr (inr (inl way)) ↦
+        rw (way.in-Wire.is, way.one-is, way.eval-one.ensures.value, way.deref.ensures.value) refl
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Clock.is) tt
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      ] in
+  let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
+      known.args.i known.element-value.value known.match-items.one
+      known.requires.sound known.requires.outside known.requires.within known.requires.rows at
+      known.requires.settled known.requires.kept works in
+  rw (add-one known.args.i, known.push.ensures.value) all.2
+
+-- At the end of the items, what was said of the part is said of the whole.
+pub cycle-fill-returns-clause-settled {ᵍ} : needs.cycle-fill-returns-clause-settled-goal {ᵍ}
+cycle-fill-returns-clause-settled known = elim known.if-i-len.branch [
+  | inl way ↦
+    let whole : take known.args.i known.args.circuit.now ≡ known.args.circuit.now
+      = rw (way.if-i-len.is, known.len.ensures.value, known.items.ensures.value)
+          (take-length known.args.circuit.now) in
+    rw (way.end-values) (rw (whole) at known.requires.settled)
+  | inr way ↦ way.fill.ensures.settled
+  ]
+
+pub cycle-fill-returns-clause-kept {ᵍ} : needs.cycle-fill-returns-clause-kept-goal {ᵍ}
+cycle-fill-returns-clause-kept known = elim known.if-i-len.branch [
+  | inl way ↦
+    let whole : take known.args.i known.args.circuit.now ≡ known.args.circuit.now
+      = rw (way.if-i-len.is, known.len.ensures.value, known.items.ensures.value)
+          (take-length known.args.circuit.now) in
+    rw (way.end-values) (rw (whole) at known.requires.kept)
+  | inr way ↦ way.fill.ensures.kept
+  ]

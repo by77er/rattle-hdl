@@ -1,0 +1,55 @@
+//! Working out what a circuit holds in one cycle.
+
+use crate::state::{eval, value};
+use hdl::circuit::{Circuit, Item};
+use std::vec::Vec;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Values as tables };
+ghost { from native.List use get_elem?, length, take };
+
+/// What a circuit's signals hold in the cycle, from what its inputs, registers and memories hold.
+pub fn settle(circuit: &Circuit, old: &[u64], words: &[Vec<u64>]) -> Vec<u64>
+    requires sound { logic.Sound circuit.now }
+    requires small { tables.AllSmall circuit.now }
+    requires within { tables.Within circuit.now old.now words.now }
+    ensures settled { logic.Settled circuit.now (tables.moment result words.now) }
+    ensures held { tables.Within circuit.now result words.now }
+    ensures kept { tables.Kept circuit.now old.now result }
+{
+    let mut values = Vec::new();
+    fill(circuit, old, words, &mut values, 0);
+    values
+}
+
+/// Goes through the items from the i-th on, giving each signal what it holds.
+fn fill(circuit: &Circuit, old: &[u64], words: &[Vec<u64>], values: &mut Vec<u64>, i: usize)
+    requires sound { logic.Sound circuit.now }
+    requires small { tables.AllSmall circuit.now }
+    requires outside { tables.Within circuit.now old.now words.now }
+    requires rows { length values.old ≡ i }
+    requires within { tables.Within circuit.now values.old words.now }
+    requires settled { logic.Settled (take i circuit.now) (tables.moment values.old words.now) }
+    requires kept { tables.Kept (take i circuit.now) old.now values.old }
+    requires within_bound { i ≤ length circuit.now }
+    ensures settled { logic.Settled circuit.now (tables.moment values.new words.now) }
+    ensures held { tables.Within circuit.now values.new words.now }
+    ensures kept { tables.Kept circuit.now old.now values.new }
+{
+    if i == circuit.items().len() {
+    } else {
+        let one = match &circuit.items()[i] {
+            Item::Input(_, _) => value(old, i),
+            Item::Register(_, _, _, _) => value(old, i),
+            Item::Wire(_, e) => eval(values, words, circuit, e),
+            Item::Clock(_) => 0,
+            Item::Output(_, _) => 0,
+            Item::Memory(_, _, _, _, _) => 0,
+            Item::Drive(_, _, _) => 0,
+            Item::Write(_, _, _, _, _) => 0,
+        };
+        values.push(one);
+        fill(circuit, old, words, values, i + 1)
+    }
+}
