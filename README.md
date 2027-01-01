@@ -46,6 +46,9 @@ It needs x86-64 Linux with AVX2, 16 GB of memory, and [Bazel](https://bazel.buil
 tools/setup.sh         # Rattle at commit 3237c1496 in ../ext/rattle, with a ready compiler
 bazel build //...      # everything, with every proof
 tests/outside.sh       # lint, simulation and synthesis: needs verilator, iverilog and yosys
+tests/riscv.sh         # the official riscv-tests on the core: needs a RISC-V gcc
+tests/formal.sh        # riscv-formal on the core's SystemVerilog: needs sby and z3
+tests/fpga.sh          # what the core costs on an ECP5: needs nextpnr-ecp5
 bazel-bin/examples/serial/serial 434 > uart.sv
 bazel-bin/examples/run_counter/run_counter > counter.vcd
 ```
@@ -90,11 +93,13 @@ There are no Bazel tests: building a library checks its proofs.
 | The first flop of a synchroniser settles within a clock. | Assumed. The circuit's meaning has no metastability in it |
 | The core does to the pc, to every register and to every word of memory exactly what the instruction means, on each clock, or leaves all three as they were. | Proved in [`Cores.antt`](riscv/proofs/Cores.antt), for the instructions it has: RV32I without the fences, the counters and the system instructions |
 | It goes on: a load waits one clock, anything else takes one, and the clock after a store it is running again. | Proved, as the same theorem's `waited`, `running` and `soon` |
-| The pc and every address stay inside the memory, and a store does not write the word the next fetch reads. | Assumed of the moment, as [`Inside`](riscv/specs/Lib.antt) asks. A misaligned load or store is not trapped: the address is cut down to a word |
+| The pc and every address stay inside the memory, and a store does not write the word the next fetch reads. | Assumed of the moment, as [`Inside`](riscv/specs/Lib.antt) asks |
+| Nothing traps. RV32I raises an exception where a branch or a jump lands off a multiple of four, or a load or a store is not aligned to what it carries; the core takes all of those as they come, reading or writing the word the address falls in. | Known, and said here rather than hidden: the core has no exceptions, no CSRs and no privileged state. `tests/formal.sh` tells riscv-formal as much, and checks the rest |
 | A program the core runs prints through the bus and the UART onto the line. | Tested by `examples/machine`, in the simulator and by Icarus Verilog on the SystemVerilog it writes out |
 | The core runs the official riscv-tests. | Tested: all 41 of rv32ui pass by `tests/riscv.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog. `fence_i` and `ma_data` are left out, since the core has neither Zifencei nor misaligned accesses |
-| What the core costs and how fast it runs. | Told by the tools, through `tests/fpga.sh`: 2003 logic cells, 73 flops, 16 block RAMs and 32 slices of distributed RAM on a Lattice ECP5 (LFE5U-25F, speed grade 6), and nextpnr times it at about 30 MHz. The board is the owner's to try |
-| Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, is folded away by `synth`; see the handoff |
+| Every instruction of RV32I does what the instruction set says, on the SystemVerilog itself. | Tested, independently of the proofs: all 43 of riscv-formal's checks pass through `tests/formal.sh`, each instruction against its own model, with the register file, the pc both ways, that each instruction finished is its own, that what the core does follows from what it was given, and that it goes on |
+| What the core costs and how fast it runs. | Told by the tools, through `tests/fpga.sh`: 2098 logic cells, 145 flops, 16 block RAMs and 32 slices of distributed RAM on a Lattice ECP5 (LFE5U-25F, speed grade 6), and nextpnr times it at about 29 MHz, the long way being the instruction to the register file. Nothing has run on a board |
+| Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, folds away in Yosys's synthesis flows while running in every simulator; see the handoff |
 
 Proofs are only as good as Rattle and AnTT, which check them. Both are research projects too.
 

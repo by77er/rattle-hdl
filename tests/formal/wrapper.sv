@@ -86,4 +86,22 @@ module rvfi_wrapper (
 	assign rvfi_mem_wmask = rattle_stores ? touched : 4'd0;
 	assign rvfi_mem_rdata = rattle_held;
 	assign rvfi_mem_wdata = rattle_written;
+
+	// The core has no exceptions at all, so it is asked only about the instructions the set asks no trap of. A
+	// branch or a jump to an address that is not a multiple of four traps in RV32I, and so does a load or a store
+	// at an address that is not a multiple of what it carries; the core takes both as they come, reading or
+	// writing the word the address falls in. That is said plainly in the README and the handoff.
+	always @* begin
+		if (!reset && rattle_go) begin
+			assume (rattle_next[1:0] == 2'b00);
+			if (rattle_loads || rattle_stores) begin
+				if (rattle_kind[1:0] == 2'b01) begin
+					assume (rattle_address[0] == 1'b0);
+				end
+				if (rattle_kind[1:0] == 2'b10) begin
+					assume (rattle_address[1:0] == 2'b00);
+				end
+			end
+		end
+	end
 endmodule

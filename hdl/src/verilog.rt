@@ -117,13 +117,17 @@ fn push_code(out: &mut Vec<u8>, circuit: &Circuit, e: &Expr)
         Tree::Test(op, a, b) => push_pair(out, circuit, a, test_sign(*op), b),
         Tree::Shift(way, a, b) => push_pair(out, circuit, a, shift_sign(*way), b),
         Tree::Choose(when, then, otherwise) => {
+            // The width is said again around the choice. Yosys reads a cast inside one as the whole machine word,
+            // and a part of a `{…}` that is wider than it should be pushes the rest out.
             push(out, b"(");
+            push_number(out, then.width() as u64);
+            push(out, b"'((");
             push_code(out, circuit, when);
             push(out, b" ? ");
             push_code(out, circuit, then);
             push(out, b" : ");
             push_code(out, circuit, otherwise);
-            push(out, b")");
+            push(out, b")))");
         }
         Tree::Join(high, low) => {
             push(out, b"{");

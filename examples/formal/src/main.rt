@@ -17,7 +17,7 @@ ghost { from native.List use get_or };
 
 /// How many bits of word address the memory has. A small one is quicker to solve, and the contents are free
 /// anyway, so its size says nothing about what the core may be asked to run.
-const PLACES: u32 = 8;
+const PLACES: u32 = 6;
 
 /// The registers the core holds and what it is doing with them, on the ports. The outputs come in small groups,
 /// each saying what it leaves behind, because a tactic loses sight of a fact a few items back.

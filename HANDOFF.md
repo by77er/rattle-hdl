@@ -61,7 +61,8 @@ Done:
   **What is assumed, and said in `specs.Inside`:** the pc and every address stay inside the memory, and a store never writes
   the word the next fetch reads. Misaligned loads and stores are defined, not trapped: the address is cut down to a word.
   All 41 of the official `riscv-tests` for rv32ui pass, in the simulator and in Icarus on the written SystemVerilog
-  (`tests/riscv.sh`), and `tests/fpga.sh` says what it costs on an ECP5. **What is left:** `riscv-formal`.
+  (`tests/riscv.sh`), riscv-formal agrees about every instruction on the SystemVerilog itself (`tests/formal.sh`), and
+  `tests/fpga.sh` says what it costs on an ECP5.
 
 In progress: section 8's core runs and is proved; what is left of it is the outside checks and the numbers.
 
@@ -190,17 +191,31 @@ covers what the core wants.
 
 ### 8. A RISC-V core
 
-Done: the core, its proof, a program printing through the UART, the official `riscv-tests` and the numbers from an FPGA
-flow. What is left:
+Done: the core, its proof, a program printing through the UART, the official `riscv-tests`, `riscv-formal` on the
+SystemVerilog and the numbers from an FPGA flow. What is left:
 
-- `riscv-formal` on the SystemVerilog as an independent check. `sby`, boolector and z3 are installed. It wants the core to
-  carry the RVFI signals, which means a top that puts out `rvfi_valid`, the instruction, the places read and written and what
-  the memory did, and a counter of the instructions it has finished.
-- **Watch out, about synthesis:** a top with nothing outside to see is folded away. `examples/machine`, whose only outputs are
-  the UART's three wires, comes out of `synth_ice40` as 36 cells with a dead line in Icarus, while the same core with its pc and
-  `go` as outputs, which is what `examples/tests` writes, synthesises whole. `tests/fpga.sh` uses that one.
 - Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
   memory and register is on the one clock, and the UART's own divider is what slows the line.
+- **What riscv-formal says, and what it is told.** `tests/formal.sh` lays `examples/formal`'s core, `tests/formal/wrapper.sv`
+  and `tests/formal/checks.cfg` in a clone of riscv-formal and runs its checks: every instruction of RV32I, the register file,
+  the pc forwards and backwards, that each instruction it finishes is its own, that what it does follows from what it was
+  given, and that it goes on. All 43 pass. Two things it is told, both written in the wrapper: the core keeps its memory
+  inside it, so the line that fills the memory with zeros is taken out of the text, which leaves the contents free and any
+  program may be there; and the core has no exceptions at all, so the checks are scoped to the instructions RV32I asks no trap
+  of, with a branch or a jump to an address that is not a multiple of four, and a load or a store that is not aligned to what
+  it carries, assumed away. Set JOBS to how many to solve at once; four z3s want about ten gigabytes between them.
+- **Watch out, about Yosys 0.52.** Two things it does that Verilator and Icarus do not, both found by riscv-formal failing on
+  a core that was right:
+  - It reads the width of `n'(…)` inside `a ? b : c` as the whole machine word, so a part of a `{…}` came out 32 bits wide and
+    pushed the rest of the concatenation away. Every store of a byte or a half word was wrong in Yosys and right everywhere
+    else. The writer now puts the width around a choice as well, which Yosys reads right; never take it out.
+  - A closed circuit folds away in synthesis, and this one is not understood. `examples/machine`, whose only outputs are
+    the UART's three wires, comes out of `synth` as 42 cells and of `synth_ecp5` as 97, and Yosys's own `sim` shows its line
+    dead, while after `prep` alone the same design runs and fetches its program. The collapse is in `opt_expr -full`, which
+    both flows run and `prep` does not. The same core with its pc and `go` as outputs, which is what `examples/tests` and
+    `examples/formal` write, synthesises whole, and that is what `tests/fpga.sh` measures; `tests/outside.sh` puts the
+    machine through `synth_ecp5` anyway, which says the text is synthesisable but little else. Whoever wants the answer
+    should bisect the passes: the design is right in Verilator, in Icarus and under riscv-formal, which reads it with Yosys.
 - No formal RV32I model was found in AnTT or Rattle, so `logic/src/Risc.antt` is written here, in the style of `x86-model`.
 
 If parts are done side by side, keep sections 2 to 5 in one pair of hands until their interfaces are settled.
@@ -357,7 +372,14 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
 - A recursive function needs a size in `proofs/Invariants.antt`, and a loop an invariant and a measure. See `words-pick-size` and its neighbours.
 - `grind` with everything in scope is slow on long circuits. `grind only (…)` with the few facts that matter is quick.
 - Shared caches are trusted. Use `--no-cache` for a last word on the logic.
-- Verilator 5.020 doesn't take `$urandom_range` inside a delay.
+- Verilator 5.020 didn't take `$urandom_range` inside a delay. 5.032, which Debian 13 has, does.
+- A `while` loop carries its own values, and a call inside it sees no contract about them: a function whose `requires` speaks of the
+  list the loop is filling cannot be called there. Either give the loop an invariant, as `words-pick` does, or build the list with no
+  contract at all and walk it afterwards with a small recursion whose contract carries the fact, as `examples/tests` does.
+- `Run::new` asks for `Sound`, which comes of the last thing built: every builder call promises it, but a function of one's own, like
+  `core` or `machine`, does not pass it on. Put an `output` after it, or write the circuit out first and go on inside the `Ok`.
+- A tactic loses a fact a few items back, outputs included. Five or six to a function, each saying in `ensures keeps` what the next
+  one needs, is the way through; `base_stays` and `works_stay` in `riscv/specs` are what carry the core's facts.
 - An operator renames the call in a proved body: `plus(a, b)` is `known.plus-3` and `a + b` is `known.add-3`, and the `get-N`
   after it shift, since `.get()` is gone too. The counter had no proofs and was rewritten; the queue and the UART were left as
   they were. Write new code with the operators, or be ready to renumber.

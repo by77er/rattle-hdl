@@ -56,4 +56,6 @@ verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/machine.sv"
 iverilog -g2012 -o "$out/machine" "$out/machine.sv" tests/verilog/machine_tb.sv
 vvp "$out/machine" | tee "$out/machine.log"
 grep -q "Hello, Rattle!" "$out/machine.log"
-yosys -q -p "read_verilog -sv $out/machine.sv; synth -top machine; check -assert"
+# A family flow, not the plain `synth`. Either way `opt_expr -full` folds this closed circuit down to a
+# handful of cells, so the check says the text is synthesisable and little more; the handoff says the rest.
+yosys -q -p "read_verilog -sv $out/machine.sv; synth_ecp5 -top machine; check -assert; tee -o $out/machine.stat stat"

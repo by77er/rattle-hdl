@@ -65,7 +65,7 @@ mod _ (c : Circuit) (sizes : Name → ℕ) (now : Nets)
   own (invert a) f = own a f
   own (math _ a b) (f, g, w) = omega (own a f, own b g, w)
   own (test _ _ _) _ = refl
-  own (choose _ a b) (_, f, g, _, w) = omega (own a f, own b g, w)
+  own (choose _ _ _) _ = refl
   own (join a b) (f, g, _) = omega (own a f, own b g)
   own (slice _ _ _) _ = refl
   own (shift _ a _) (f, _) = own a f
@@ -89,7 +89,12 @@ mod _ (c : Circuit) (sizes : Name → ℕ) (now : Nets)
   same_number (choose s a b) (h, f, g, one, w) =
     let chosen = subst (Same s) (sym (own s h)) (same_number s h) in
     let bit : meaning (shown c now) s < 2 ^ 1 = subst (λ k. meaning (shown c now) s < 2 ^ k) one (fits s h) in
-    rw (chosen, same_number a f, subst (Same b) (sym w) (same_number b g)) (bit_choice _ _ _ bit)
+    let size : own_size sizes (Code.choose (code_of c s) (code_of c a) (code_of c b)) ≡ width a
+      = omega (own a f, own b g, w) in
+    let inner : gives sizes now (width a) (Code.choose (code_of c s) (code_of c a) (code_of c b))
+          ≡ meaning (shown c now) (choose s a b)
+      = rw (chosen, same_number a f, subst (Same b) (sym w) (same_number b g)) (bit_choice _ _ _ bit) in
+    rw (size) (ap (λ n. n % 2 ^ width a) inner ∙ small _ (width a) (fits (choose s a b) (h, f, g, one, w)))
   same_number (join a b) (f, g, _) =
     rw (own b g) (ap2 (λ x y. x * 2 ^ width b + y) (subst (Same a) (sym (own a f)) (same_number a f)) (same_number b g))
   same_number (slice low bits a) (f, _, _) =

@@ -20,7 +20,7 @@ bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/formal
 core="$src/cores/rattle"
 mkdir -p "$core"
 "$here/bazel-bin/examples/formal/formal" "$core/core.sv"
-sed -i '/for (int place = 0; place < 256; place = place + 1) ram_0\[place\] = 0;/d' "$core/core.sv"
+sed -i '/ram_0\[place\] = 0;/d' "$core/core.sv"
 cp "$here/tests/formal/wrapper.sv" "$here/tests/formal/checks.cfg" "$core/"
 cd "$core"
 rm -rf checks
