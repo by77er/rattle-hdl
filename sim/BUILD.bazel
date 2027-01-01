@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "sim",
+    logic = "//hdl:circuits",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hdl",
+        "@rattle//library/std",
+    ],
+)

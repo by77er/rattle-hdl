@@ -1,0 +1,6 @@
+//! Running a circuit, clock by clock.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod state;

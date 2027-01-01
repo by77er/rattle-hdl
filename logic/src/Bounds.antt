@@ -51,7 +51,7 @@ moved_fits : (way : Shift) (k a by : ℕ) → a < 2 ^ k → moved way k a by < 2
 moved_fits left k a by _ = mod_lt _ k
 moved_fits right k a by f = grind
 
-join_fits : (m n a b : ℕ) → a < 2 ^ m → b < 2 ^ n → a * 2 ^ n + b < 2 ^ (m + n)
+pub join_fits : (m n a b : ℕ) → a < 2 ^ m → b < 2 ^ n → a * 2 ^ n + b < 2 ^ (m + n)
 join_fits m n a b f g =
   let step : suc a * 2 ^ n ≤ 2 ^ m * 2 ^ n = mul-le-mul_right (2 ^ n) f in
   let power : 2 ^ (m + n) ≡ 2 ^ m * 2 ^ n = pow-add 2 m n in

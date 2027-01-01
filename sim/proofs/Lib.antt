@@ -1,0 +1,11 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod State
+
+from Circuits.Bounds use deeper, one_fits, zero_fits
+from Circuits.Values use small_width
+from Circuits.Growth use extends_refl, extends_trans, still_fits, still_settled, still_signal
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto, extends_trans, still_fits, still_settled, still_signal, one_fits, zero_fits, deeper, small_width)

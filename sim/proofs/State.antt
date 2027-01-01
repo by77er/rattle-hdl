@@ -1,0 +1,315 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod State ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Circuit use Fits
+from Circuits.Expr use Expr, choose, invert, join, literal, math, meaning, moved, read, shift, signal, slice, test, width
+from Circuits.Values use Small, Tables, Within, beyond, cut, got, moment, small_width, within_fits, wrapped
+from Circuits.Bits use moved-far
+from native.Bool use eqb, ltb
+from std.Bool use cond, false, true
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.List use get_or, length
+from native.Nat use mod-eq_of_lt, one-mul, pow-le-pow_right, pow-suc
+from Circuits.Bounds use join_fits
+from native.Bits use two-pow-pos
+use Rattle.sim.crate.needs as needs
+from std.List use []
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A word of so many bits, all ones
+
+pub state-mask-overflow_sub-result {ᵍ} : needs.state-mask-overflow_sub-result-goal {ᵍ}
+state-mask-overflow_sub-result known =
+  let small : 2 ^ known.args.bits < 2 ^ 64
+    = omega (pow-le-pow_right {n = 2} omega {i = suc known.args.bits} {j = 64}
+        (omega (known.requires, known.if-bits-eq64.is)), pow-suc 2 known.args.bits, two-pow-pos known.args.bits) in
+  rw (one-mul (2 ^ known.args.bits), mod-eq_of_lt small) (two-pow-pos known.args.bits)
+
+pub state-mask-returns {ᵍ} : needs.state-mask-returns-goal {ᵍ}
+state-mask-returns known = elim known.if-bits-eq64.branch [
+  | inl way ↦ rw (way.value-is, way.if-bits-eq64.is) omega
+  | inr way ↦
+    let small : 2 ^ known.args.bits < 2 ^ 64
+      = omega (pow-le-pow_right {n = 2} omega {i = suc known.args.bits} {j = 64}
+          (omega (known.requires, way.if-bits-eq64.is)), pow-suc 2 known.args.bits, two-pow-pos known.args.bits) in
+    rw (way.value-is, one-mul (2 ^ known.args.bits), mod-eq_of_lt small) refl
+  ]
+
+-- ---- What a signal and a memory hold
+
+pub state-impl-State-value-returns {ᵍ} : needs.state-impl-State-value-returns-goal {ᵍ}
+state-impl-State-value-returns known =
+  let whole : known.args.self.now.values ≡ known.fields_of-self.values
+    = ap (λ s. s.values) known.fields_of-self.is in
+  elim known.if-index-len.branch [
+  | inl way ↦ rw (way.value-is, whole)
+      (sym (got known.fields_of-self.values known.args.index 0 way.element-value.value
+        (rw (way.deref.ensures.value) at way.element-value.is)))
+  | inr way ↦ rw (way.value-is, whole)
+      (sym (beyond known.fields_of-self.values known.args.index 0
+        (omega (way.if-index-len.is, known.len.ensures.value))))
+  ]
+
+pub state-impl-State-word-returns {ᵍ} : needs.state-impl-State-word-returns-goal {ᵍ}
+state-impl-State-word-returns known =
+  let whole : known.args.self.now.words ≡ known.fields_of-self.words
+    = ap (λ s. s.words) known.fields_of-self.is in
+  elim known.if-index-len.branch [
+  | inl way ↦
+    let outer : get_or known.fields_of-self.words known.args.index [] ≡ way.element-value.value
+      = got known.fields_of-self.words known.args.index [] way.element-value.value
+          (rw (way.deref-words.ensures.value) at way.element-value.is) in
+    elim way.if-place-len.branch [
+    | inl one ↦ rw (way.value-is, one.value-is, whole, outer)
+        (sym (got way.element-value.value known.args.place 0 one.element-value-2.value
+          (rw (one.deref.ensures.value) at one.element-value-2.is)))
+    | inr one ↦ rw (way.value-is, one.value-is, whole, outer)
+        (sym (beyond way.element-value.value known.args.place 0
+          (omega (one.if-place-len.is, way.len-then-index-len.ensures.value))))
+    ]
+  | inr way ↦ rw (way.value-is, whole)
+      (sym (ap (λ xs. get_or xs known.args.place 0)
+        (beyond known.fields_of-self.words known.args.index []
+          (omega (way.if-index-len.is, known.len.ensures.value)))))
+  ]
+
+-- ---- A word cut to so many bits
+
+pub state-low-nonzero_rem-result {ᵍ} : needs.state-low-nonzero_rem-result-goal {ᵍ}
+state-low-nonzero_rem-result known =
+  let small : 2 ^ known.args.bits < 2 ^ 64
+    = omega (pow-le-pow_right {n = 2} omega {i = suc known.args.bits} {j = 64}
+        (omega (known.requires, known.if-bits-eq64.is)), pow-suc 2 known.args.bits, two-pow-pos known.args.bits) in
+  rw (one-mul (2 ^ known.args.bits), mod-eq_of_lt small) (two-pow-pos known.args.bits)
+
+pub state-low-returns {ᵍ} : needs.state-low-returns-goal {ᵍ}
+state-low-returns known = elim known.if-bits-eq64.branch [
+  | inl way ↦ rw (way.value-is, way.if-bits-eq64.is) (sym (mod-eq_of_lt known.ranges.x))
+  | inr way ↦
+    let small : 2 ^ known.args.bits < 2 ^ 64
+      = omega (pow-le-pow_right {n = 2} omega {i = suc known.args.bits} {j = 64}
+          (omega (known.requires, way.if-bits-eq64.is)), pow-suc 2 known.args.bits, two-pow-pos known.args.bits) in
+    rw (way.value-is, one-mul (2 ^ known.args.bits), mod-eq_of_lt small) refl
+  ]
+
+-- ---- What an expression stands for
+
+-- Inverting: the word of all ones is as wide as what is inverted.
+pub state-impl-State-eval-overflow_sub-result {ᵍ} : needs.state-impl-State-eval-overflow_sub-result-goal {ᵍ}
+state-impl-State-eval-overflow_sub-result known =
+  let same : known.args.e.now ≡ invert known.deref-a-in-Invert.result.now
+    = sym known.tree.ensures.value ∙ known.in-Invert.is
+      ∙ sym (ap invert known.deref-a-in-Invert.ensures.value) in
+  let fits : Fits known.args.circuit.now known.deref-a-in-Invert.result.now
+    = rw (same) at known.requires.fits in
+  let bound = within_fits known.args.circuit.now known.args.self.now known.requires.within
+    known.deref-a-in-Invert.result.now fits in
+  let wide : known.width.result ≡ width known.deref-a-in-Invert.result.now
+    = known.width.ensures.value
+      ∙ ap width (known.deref-a.ensures.value ∙ sym known.deref-a-in-Invert.ensures.value) in
+  rw (known.eval.ensures.value, known.mask.ensures.value, wide) (omega bound)
+
+-- Joining: the two words together are no wider than a machine word.
+pub state-impl-State-eval-overflow_shl-result {ᵍ} : needs.state-impl-State-eval-overflow_shl-result-goal {ᵍ}
+state-impl-State-eval-overflow_shl-result known =
+  let same : known.args.e.now ≡ join known.deref-high.result.now known.deref-low.result.now
+    = sym known.tree.ensures.value ∙ known.in-Join.is
+      ∙ sym (ap (λ x. join x known.deref-low.result.now) known.deref-high.ensures.value
+        ∙ ap (λ y. join known.in-Join.field-0 y) known.deref-low.ensures.value) in
+  let wide : known.width-in-Join.result ≡ width known.deref-low.result.now
+    = known.width-in-Join.ensures.value
+      ∙ ap width (known.deref-low-in-Join.ensures.value ∙ sym known.deref-low.ensures.value) in
+  rw (wide) ((rw (same) at known.requires.small).1)
+
+pub state-impl-State-eval-overflow_add-result {ᵍ} : needs.state-impl-State-eval-overflow_add-result-goal {ᵍ}
+state-impl-State-eval-overflow_add-result known =
+  let high = known.deref-high.result.now in
+  let low = known.deref-low.result.now in
+  let same : known.args.e.now ≡ join high low
+    = sym known.tree.ensures.value ∙ known.in-Join.is
+      ∙ sym (ap (λ x. join x low) known.deref-high.ensures.value
+        ∙ ap (λ y. join known.in-Join.field-0 y) known.deref-low.ensures.value) in
+  let wide : known.width-in-Join.result ≡ width low
+    = known.width-in-Join.ensures.value
+      ∙ ap width (known.deref-low-in-Join.ensures.value ∙ sym known.deref-low.ensures.value) in
+  let small = rw (same) at known.requires.small in
+  let fits = rw (same) at known.requires.fits in
+  let above = within_fits known.args.circuit.now known.args.self.now known.requires.within high fits.0 in
+  let below = within_fits known.args.circuit.now known.args.self.now known.requires.within low fits.1 in
+  let together : known.eval-above.result * 2 ^ width low + known.eval-below.result < 2 ^ (width high + width low)
+    = rw (known.eval-above.ensures.value, known.eval-below.ensures.value)
+        (join_fits (width high) (width low) _ _ above below) in
+  let room : 2 ^ (width high + width low) ≤ 2 ^ 64
+    = pow-le-pow_right {n = 2} omega {i = width high + width low} {j = 64} small.0 in
+  let cut_low : 2 ^ width low < 2 ^ 64
+    = omega (pow-le-pow_right {n = 2} omega {i = suc (width low)} {j = 64} (omega small.1),
+        pow-suc 2 (width low), two-pow-pos (width low)) in
+  rw (wide, one-mul (2 ^ width low), mod-eq_of_lt cut_low) (omega (together, room))
+
+pub state-impl-State-eval-overflow_mul-result {ᵍ} : needs.state-impl-State-eval-overflow_mul-result-goal {ᵍ}
+state-impl-State-eval-overflow_mul-result known = omega (state-impl-State-eval-overflow_add-result known)
+
+-- What the whole walk gives: the number the expression stands for.
+pub state-impl-State-eval-returns {ᵍ} : needs.state-impl-State-eval-returns-goal {ᵍ}
+state-impl-State-eval-returns known = elim known.match-tree.branch [
+  | inl way ↦
+    let same : known.args.e.now ≡ signal way.in-Signal.field-0 way.in-Signal.field-1
+      = sym known.tree.ensures.value ∙ way.in-Signal.is in
+    rw (way.value-is, way.value.ensures.value, same) refl
+  | inr (inl way) ↦
+    let same : known.args.e.now ≡ literal way.in-Literal.field-0 way.in-Literal.field-1
+      = sym known.tree.ensures.value ∙ way.in-Literal.is in
+    rw (way.value-is, same) refl
+  | inr (inr (inl way)) ↦
+    let address = way.deref-address.result.now in
+    let same : known.args.e.now ≡ read way.in-Read.field-0 way.in-Read.field-1 address
+      = sym known.tree.ensures.value ∙ way.in-Read.is
+        ∙ sym (ap (λ x. read way.in-Read.field-0 way.in-Read.field-1 x) way.deref-address.ensures.value) in
+    rw (way.value-is, way.word.ensures.value, way.eval-place.ensures.value, same) refl
+  | inr (inr (inr (inl way))) ↦
+    let a = way.deref-a-in-Invert.result.now in
+    let same : known.args.e.now ≡ invert a
+      = sym known.tree.ensures.value ∙ way.in-Invert.is
+        ∙ sym (ap invert way.deref-a-in-Invert.ensures.value) in
+    let wide : way.width.result ≡ width a
+      = way.width.ensures.value
+        ∙ ap width (way.deref-a.ensures.value ∙ sym way.deref-a-in-Invert.ensures.value) in
+    rw (way.value-is, way.mask.ensures.value, way.eval.ensures.value, wide, same) refl
+  | inr (inr (inr (inr (inl way)))) ↦
+    let a = way.deref-a-in-Math.result.now in
+    let b = way.deref-b.result.now in
+    let op = way.in-Math.field-0 in
+    let same : known.args.e.now ≡ math op a b
+      = sym known.tree.ensures.value ∙ way.in-Math.is
+        ∙ sym (ap (λ x. math op x b) way.deref-a-in-Math.ensures.value
+          ∙ ap (λ y. math op way.in-Math.field-1 y) way.deref-b.ensures.value) in
+    let wide : way.width-bits.result ≡ width a
+      = way.width-bits.ensures.value
+        ∙ ap width (way.deref-a-in-Math-2.ensures.value ∙ sym way.deref-a-in-Math.ensures.value) in
+    let small = rw (same) at known.requires.small in
+    let fits = rw (same) at known.requires.fits in
+    let thin : width a ≤ 64 = small_width a small.0 in
+    let under : meaning (moment known.args.self.now) b < 2 ^ width a
+      = rw (sym fits.2) at (within_fits known.args.circuit.now known.args.self.now known.requires.within b fits.1) in
+    elim way.match-op.branch [
+    | inl one ↦ rw (way.value-is, one.value-is, way.eval-first.ensures.value, way.eval-second.ensures.value,
+        same, one.in-Both.is) refl
+    | inr (inl one) ↦ rw (way.value-is, one.value-is, way.eval-first.ensures.value, way.eval-second.ensures.value,
+        same, one.in-Either.is) refl
+    | inr (inr (inl one)) ↦ rw (way.value-is, one.value-is, way.eval-first.ensures.value, way.eval-second.ensures.value,
+        same, one.in-Differ.is) refl
+    | inr (inr (inr (inl one))) ↦
+      rw (way.value-is, one.value-is, one.low.ensures.value, one.wrapping_add.ensures.value, wide,
+        way.eval-first.ensures.value, way.eval-second.ensures.value, same, one.in-Add.is)
+        (cut (meaning (moment known.args.self.now) a + meaning (moment known.args.self.now) b) (width a) thin)
+    | inr (inr (inr (inr (inl one)))) ↦
+      rw (way.value-is, one.value-is, one.low-in-Sub.ensures.value, one.wrapping_sub.ensures.value, wide,
+        way.eval-first.ensures.value, way.eval-second.ensures.value, same, one.in-Sub.is)
+        (wrapped (meaning (moment known.args.self.now) a) (meaning (moment known.args.self.now) b) (width a) thin under)
+    | inr (inr (inr (inr (inr one)))) ↦
+      rw (way.value-is, one.value-is, one.low-in-Mul.ensures.value, one.wrapping_mul.ensures.value, wide,
+        way.eval-first.ensures.value, way.eval-second.ensures.value, same, one.in-Mul.is)
+        (cut (meaning (moment known.args.self.now) a * meaning (moment known.args.self.now) b) (width a) thin)
+    ]
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+    let a = way.deref-a-in-Test.result.now in
+    let b = way.deref-b-in-Test.result.now in
+    let op = way.in-Test.field-0 in
+    let same : known.args.e.now ≡ test op a b
+      = sym known.tree.ensures.value ∙ way.in-Test.is
+        ∙ sym (ap (λ x. test op x b) way.deref-a-in-Test.ensures.value
+          ∙ ap (λ y. test op way.in-Test.field-1 y) way.deref-b-in-Test.ensures.value) in
+    elim way.match-op-in-Test.branch [
+    | inl one ↦ elim way.if-holds.branch [
+      | inl two ↦
+        let shown = rw (way.eval-first-in-Test.ensures.value, way.eval-second-in-Test.ensures.value)
+          at (sym (one.holds-is ∙ one.holds.is) ∙ two.if-holds.is) in
+        rw (way.value-is, two.value-is, same, one.in-Equal.is, shown) refl
+      | inr two ↦
+        let shown = rw (way.eval-first-in-Test.ensures.value, way.eval-second-in-Test.ensures.value)
+          at (sym (one.holds-is ∙ one.holds.is) ∙ two.if-holds.is) in
+        rw (way.value-is, two.value-is, same, one.in-Equal.is, shown) refl
+      ]
+    | inr one ↦ elim way.if-holds.branch [
+      | inl two ↦
+        let shown = rw (way.eval-first-in-Test.ensures.value, way.eval-second-in-Test.ensures.value)
+          at (sym (one.holds-is ∙ one.holds.is) ∙ two.if-holds.is) in
+        rw (way.value-is, two.value-is, same, one.in-Less.is, shown) refl
+      | inr two ↦
+        let shown = rw (way.eval-first-in-Test.ensures.value, way.eval-second-in-Test.ensures.value)
+          at (sym (one.holds-is ∙ one.holds.is) ∙ two.if-holds.is) in
+        rw (way.value-is, two.value-is, same, one.in-Less.is, shown) refl
+      ]
+    ]
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+    let when_ = way.deref-when.result.now in
+    elim way.if-eval-eq1.branch [
+    | inl one ↦
+      let same : known.args.e.now ≡ choose when_ one.deref-then.result.now way.in-Choose.field-2
+        = sym known.tree.ensures.value ∙ way.in-Choose.is
+          ∙ sym (ap (λ x. choose x one.deref-then.result.now way.in-Choose.field-2) way.deref-when.ensures.value
+            ∙ ap (λ y. choose way.in-Choose.field-0 y way.in-Choose.field-2) one.deref-then.ensures.value) in
+      rw (way.value-is, one.value-is, one.eval-then-eval-eq1.ensures.value, same,
+        sym (way.eval-in-Choose.ensures.value), one.if-eval-eq1.is) refl
+    | inr one ↦
+      let same : known.args.e.now ≡ choose when_ way.in-Choose.field-1 one.deref-otherwise.result.now
+        = sym known.tree.ensures.value ∙ way.in-Choose.is
+          ∙ sym (ap (λ x. choose x way.in-Choose.field-1 one.deref-otherwise.result.now) way.deref-when.ensures.value
+            ∙ ap (λ z. choose way.in-Choose.field-0 way.in-Choose.field-1 z) one.deref-otherwise.ensures.value) in
+      let no : eqb way.eval-in-Choose.result 1 ≡ false = grind (one.if-eval-eq1.is) in
+      rw (way.value-is, one.value-is, one.eval-else-eval-eq1.ensures.value, same,
+        sym (way.eval-in-Choose.ensures.value), no) refl
+    ]
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+    let high = way.deref-high.result.now in
+    let low_ = way.deref-low.result.now in
+    let same : known.args.e.now ≡ join high low_
+      = sym known.tree.ensures.value ∙ way.in-Join.is
+        ∙ sym (ap (λ x. join x low_) way.deref-high.ensures.value
+          ∙ ap (λ y. join way.in-Join.field-0 y) way.deref-low.ensures.value) in
+    let wide : way.width-in-Join.result ≡ width low_
+      = way.width-in-Join.ensures.value
+        ∙ ap width (way.deref-low-in-Join.ensures.value ∙ sym way.deref-low.ensures.value) in
+    let small = rw (same) at known.requires.small in
+    let cut_low : 2 ^ width low_ < 2 ^ 64
+      = omega (pow-le-pow_right {n = 2} omega {i = suc (width low_)} {j = 64} (omega small.1),
+          pow-suc 2 (width low_), two-pow-pos (width low_)) in
+    rw (way.value-is, way.eval-above.ensures.value, way.eval-below.ensures.value, wide,
+      one-mul (2 ^ width low_), mod-eq_of_lt cut_low, same) refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+    let a = way.deref-a-in-Slice.result.now in
+    let same : known.args.e.now ≡ slice way.in-Slice.field-0 way.in-Slice.field-1 a
+      = sym known.tree.ensures.value ∙ way.in-Slice.is
+        ∙ sym (ap (λ x. slice way.in-Slice.field-0 way.in-Slice.field-1 x) way.deref-a-in-Slice.ensures.value) in
+    rw (way.value-is, way.low-in-Slice.ensures.value, way.eval-word.ensures.value, same) refl
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦
+    let v = way.deref-value.result.now in
+    let amount = way.deref-amount.result.now in
+    let op = way.in-Shift.field-0 in
+    let same : known.args.e.now ≡ shift op v amount
+      = sym known.tree.ensures.value ∙ way.in-Shift.is
+        ∙ sym (ap (λ x. shift op x amount) way.deref-value.ensures.value
+          ∙ ap (λ y. shift op way.in-Shift.field-1 y) way.deref-amount.ensures.value) in
+    let small = rw (same) at known.requires.small in
+    let fits = rw (same) at known.requires.fits in
+    let thin : width v ≤ 64 = small_width v small.0 in
+    let bound = within_fits known.args.circuit.now known.args.self.now known.requires.within v fits.0 in
+    elim way.if-by-ge64.branch [
+    | inl one ↦
+      rw (way.value-is, one.value-is, same, sym way.eval-word-in-Shift.ensures.value, sym way.eval-by.ensures.value)
+        (sym (moved-far op (width v) way.eval-word-in-Shift.result way.eval-by.result
+          (rw (sym way.eval-word-in-Shift.ensures.value) at bound) (omega (thin, one.if-by-ge64.is))))
+    | inr one ↦ elim one.match-way.branch [
+      | inl two ↦
+        let wide : two.width-in-Left.result ≡ width v
+          = two.width-in-Left.ensures.value
+            ∙ ap width (two.deref-value-in-Left.ensures.value ∙ sym way.deref-value.ensures.value) in
+        rw (way.value-is, one.value-is, two.value-is, two.low-in-Left.ensures.value,
+          two.wrapping_shl.ensures.value, wide, mod-eq_of_lt one.if-by-ge64.is,
+          way.eval-word-in-Shift.ensures.value, way.eval-by.ensures.value, same, two.in-Left.is)
+          (cut (meaning (moment known.args.self.now) v * 2 ^ meaning (moment known.args.self.now) amount) (width v) thin)
+      | inr two ↦ rw (way.value-is, one.value-is, two.value-is,
+          way.eval-word-in-Shift.ensures.value, way.eval-by.ensures.value, same, two.in-Right.is) refl
+      ]
+    ]
+  ]

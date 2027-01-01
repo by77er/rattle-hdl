@@ -1,0 +1,102 @@
+-- A moment held as lists of numbers, which is how a program runs a circuit, and the expressions whose every value fits
+-- in one machine word.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Circuits.Circuit use Circuit, Clock, Fits, IsMemory, Settled, memory, signal_bits
+from Circuits.Expr use
+    Expr, Moment, join, invert, choose, literal, math, meaning, read, shift, signal, slice, test, width
+from Circuits.Bounds use meaning_fits
+from native.List use get_or, get_elem?, length
+from native.Nat use add-mul-mod_self_left, div-add-mod, mul-sub, pow-add, pow-le-pow_right
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The numbers a circuit holds while it runs: the value of each signal, and the words of each memory.
+pub record Tables : Type 0 where
+  pub values : List ℕ
+  pub words : List (List ℕ)
+
+-- The moment that those numbers stand for.
+abbrev pub moment : Tables → Moment
+moment t = record {
+  value = λ i. get_or t.values i 0;
+  word = λ i place. get_or (get_or t.words i []) place 0;
+}
+
+-- Every value of the expression fits in 64 bits, so a program can hold it in one machine word.
+abbrev pub Small : Expr → Type 0
+Small (signal bits _) = bits ≤ 64
+Small (literal bits _) = bits ≤ 64
+Small (read bits _ address) = (bits ≤ 64) × Small address
+Small (invert a) = Small a
+Small (math _ a b) = Small a × Small b
+Small (test _ a b) = Small a × Small b
+Small (choose when then otherwise) = Small when × Small then × Small otherwise
+Small (join high low) = (width high + width low ≤ 64) × (width low < 64) × Small high × Small low
+Small (slice _ bits a) = (bits ≤ 64) × Small a
+Small (shift _ value amount) = Small value × Small amount
+
+-- What a table has to say of a circuit for the expressions of that circuit to mean what they should: every signal's
+-- value and every memory's words are within their widths.
+abbrev pub Within : Circuit → Tables → Type 0
+Within c t =
+  ((i bits : ℕ) → signal_bits c i ≡ some bits → (moment t).value i < 2 ^ bits)
+  × ((i bits places : ℕ) (name : List ℕ) (which : Clock) (first : Option (List ℕ))
+      → get_elem? c i ≡ some (memory name which bits places first)
+      → (place : ℕ) → (moment t).word i place < 2 ^ bits)
+
+-- So every expression of that circuit means a number within its own width.
+pub within_fits : (c : Circuit) (t : Tables) → Within c t → (e : Expr) → Fits c e → meaning (moment t) e < 2 ^ width e
+within_fits c t w = meaning_fits c (moment t) w.0 w.1
+
+-- Such an expression is itself no wider than a machine word.
+pub small_width : (e : Expr) → Small e → width e ≤ 64
+small_width (signal _ _) h = h
+small_width (literal _ _) h = h
+small_width (read _ _ _) h = h.0
+small_width (invert a) h = small_width a h
+small_width (math _ a _) h = small_width a h.0
+small_width (test _ _ _) _ = omega
+small_width (choose _ then _) h = small_width then h.1
+small_width (join _ _) h = h.0
+small_width (slice _ _ _) h = h.0
+small_width (shift _ value _) h = small_width value h.0
+
+-- What a table says where there is an element, and where there is none.
+pub got : {A : Type 0} (xs : List A) (i : ℕ) (d x : A) → get_elem? xs i ≡ some x → get_or xs i d ≡ x
+got [] i d x h = absurd (cc h)
+got (y ∷ ys) zero d x h = some-injective y x h
+got (y ∷ ys) (suc i) d x h = got ys i d x h
+
+pub beyond : {A : Type 0} (xs : List A) (i : ℕ) (d : A) → length xs ≤ i → get_or xs i d ≡ d
+beyond [] i d _ = refl
+beyond (y ∷ ys) zero d h = absurd (omega h)
+beyond (y ∷ ys) (suc i) d h = beyond ys i d (omega h)
+
+-- ---- Cutting numbers down to so many bits
+
+-- A machine word cut to so many bits is the number itself cut to them.
+pub cut : (x bits : ℕ) → bits ≤ 64 → x % 2 ^ 64 % 2 ^ bits ≡ x % 2 ^ bits
+cut x bits h =
+  let same_power : 64 ≡ bits + (64 - bits) = omega h in
+  let split : 2 ^ 64 ≡ 2 ^ bits * 2 ^ (64 - bits)
+    = ap (λ k. 2 ^ k) same_power ∙ pow-add 2 bits (64 - bits) in
+  let parts : x ≡ x % 2 ^ 64 + 2 ^ bits * (2 ^ (64 - bits) * (x / 2 ^ 64))
+    = grind (div-add-mod x (2 ^ 64), split) in
+  sym (ap (λ y. y % 2 ^ bits) parts
+    ∙ add-mul-mod_self_left (x % 2 ^ 64) (2 ^ bits) (2 ^ (64 - bits) * (x / 2 ^ 64)))
+
+-- Taking a number away in machine words and taking it away in so many bits come to the same, cut to those bits.
+pub wrapped : (a b bits : ℕ) → bits ≤ 64 → b < 2 ^ bits
+    → (a + 2 ^ 64 - b) % 2 ^ 64 % 2 ^ bits ≡ (a + (2 ^ bits - b)) % 2 ^ bits
+wrapped a b bits h k =
+  let same_power : 64 ≡ bits + (64 - bits) = omega h in
+  let split : 2 ^ 64 ≡ 2 ^ bits * 2 ^ (64 - bits)
+    = ap (λ k. 2 ^ k) same_power ∙ pow-add 2 bits (64 - bits) in
+  let room : 2 ^ bits * (2 ^ (64 - bits) - 1) ≡ 2 ^ 64 - 2 ^ bits
+    = mul-sub (2 ^ bits) (2 ^ (64 - bits)) 1 ∙ grind (split) in
+  let same : a + 2 ^ 64 - b ≡ a + (2 ^ bits - b) + 2 ^ bits * (2 ^ (64 - bits) - 1)
+    = omega (room, k, pow-le-pow_right {n = 2} omega {i = bits} {j = 64} h) in
+  cut (a + 2 ^ 64 - b) bits h ∙ ap (λ y. y % 2 ^ bits) same
+    ∙ add-mul-mod_self_left (a + (2 ^ bits - b)) (2 ^ bits) (2 ^ (64 - bits) - 1)

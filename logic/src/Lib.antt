@@ -6,6 +6,7 @@ pub mod Growth
 pub mod Bounds
 pub mod Runs
 pub mod Signed
+pub mod Values
 pub mod Time
 pub mod Fifo
 pub mod Ring
