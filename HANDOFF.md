@@ -682,16 +682,21 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   to the other's search.
 - **Every record in a contract costs a lemma and a clause.** `HasCarried`, `HasAccess`, `HasFetched`, `HasIssued` and
   `HasDeep` each needed a `*_stays` lemma written out field by field, and every function that takes one needs a `keeps`
-  clause and a proof that chains `extends_trans` through its own items by hand. That is most of the proof text written
-  so far and none of it says anything about a RISC-V core. A derived `stays` for a record of `Has`es, and a `keeps` that
-  defaults to "everything this function was given", would remove nearly all of it.
+  clause and a proof that chains `extends_trans` through its own items by hand, and none of it says anything about a
+  RISC-V core. When this entry was written it was most of the proof text; it is now 265 of `Pipelines.antt`'s 909
+  lines, and 23 of its 54 proofs, because the meaning has since overtaken the plumbing -- but the plumbing did not
+  shrink, and it is still the first thing anyone adding a stage would have to write again. A derived `stays` for a
+  record of `Has`es, and a `keeps` that defaults to "everything this function was given", would remove nearly all of
+  it.
 - **A `Next` cannot be dropped, so a function takes the registers it drives one at a time.** `step_issued` was written
   to take the whole `IssuedEnds` and drive three of its five registers, which the compiler refuses: "a value that can't
   be dropped is lost here". So it takes `pc_end`, `ir_end` and `valid_end` as three arguments, and `step_issued_words`
   takes the other two. That pulls straight against the six-item ceiling above — the ceiling wants small functions, and
-  this wants long argument lists — and the deeper core's wiring ends up as `wiring_edges`, which takes twenty-five
-  arguments because it may take neither a record it would split nor more items than it can hold. Something like "drive
-  these three and hand the rest back" is what is missing.
+  this wants long argument lists — and the deeper core's wiring ends up as `wiring_edges`, which takes every end of
+  every register at once because it may take neither a record it would split nor more items than it can hold. It is
+  thirteen arguments today, five of them records of ends that it passes on whole; it was twenty-five before those
+  records existed, and making them was the only way to get it under the ceiling. Something like "drive these three and
+  hand the rest back" is what is missing.
 - **A contract cannot say a width the caller can use, unless a function says it.** `decode::fields` ends in twenty-two
   equalities in a row, so every caller that wants the `HasFields` record has to build it from `at.0` to `at.21`; and a
   wire made from `and(a.get(), b.get())` has width `width (math both a b)`, which the caller has to rewrite back to 1
