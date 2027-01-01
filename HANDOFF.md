@@ -591,12 +591,16 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
   constant, is served from the cache like anything else: `no-cache` is not honoured for the local action cache here.
   What does work is changing the execution info, since that is part of the key:
 
-      bazel build --modify_execution_info=AnttCheck\|RattleLogic=+no-remote //...        # then, next time,
-      bazel build --modify_execution_info=AnttCheck\|RattleLogic=+no-remote-cache //...  # and alternate
+      bazel build --modify_execution_info='Rattle.*|Antt.*=+no-remote' //...        # then, next time,
+      bazel build --modify_execution_info='Rattle.*|Antt.*=+no-remote-cache' //...  # and alternate
 
-  Each run re-executes exactly the AnTT and Rattle actions -- 6 of them for `//logic`, with the other 270 still cache
-  hits -- and neither key changes anything in a local-only build. Alternate the two; the same one twice is a no-op.
-  This is a trick and not a feature, which is the next entry's point.
+  Each run re-executes every Rattle and AnTT action and leaves the rest of the cache alone: 179 sandboxed executions
+  against 351 hits, three and a half minutes for the whole repository. Alternate the two keys; the same one twice is
+  a no-op, and neither means anything in a local-only build. Take the mnemonics from `bazel aquery //... --output=text`
+  and not from a guess -- the step that checks a crate's proofs is `RattleTheorem`, and a first attempt here named
+  `AnttCheck|RattleLogic`, which re-executed the `.antt` logic, reported 25 sandboxed actions, and served every
+  theorem in the repository out of the cache. A verdict forced over the wrong mnemonics looks exactly like one forced
+  over the right ones. This is a trick and not a feature, which is the next entry's point.
 - A binary can't have the name of a library that it depends on. That is why the example is `serial` and not `uart`.
 - There is no `rat.toml` and no CI yet. `by77er/rattle-ci` is a GitHub action that checks Rattle projects, and
   `by77er/rattle-derive-args` shows its use.
