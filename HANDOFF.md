@@ -598,6 +598,30 @@ why the owner said yes to a second core: every place where something was reached
 to be said more clumsily than it should be, every proof that went through a case analysis that better primitives would have
 avoided. Nothing here is a complaint; each entry is a candidate for the library's next piece.
 
+- **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
+  means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
+  promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the
+  instruction set, and needs only enough of a contract to connect the wires. A proof has nothing else to read, so every
+  wire has to say what it is. The two kinds of checking ask different things of the same hardware, and the gap between
+  them is most of what writing this core cost -- twenty-seven clauses that riscv-formal never needed. Anyone choosing
+  between a solver and a proof for a piece of hardware should know that before starting, and nothing in this library
+  says it.
+- **This library says what a circuit does from its own reset; every tool around it has an opinion about what is true
+  before that, and they do not agree.** Four times in this work the cost was a disagreement about the starting state,
+  never about the circuit:
+  - A memory's `initial` block leaves the words outside the program as `x`, which Verilator and Icarus read as unknown
+    and Yosys reads as don't-care and optimises against.
+  - `examples/machine` is closed -- no inputs but the clock and the reset -- so once a reading bug loses the bus write,
+    Yosys's x-optimisations fold the whole design away, and the fold is reported as a cell count rather than as a bug.
+  - riscv-formal starts the core in an arbitrary state, which is how it found a write to x0 that cannot happen from
+    reset but can from a state where `rd` and `writes` disagree. That was a real bug in the core and the best thing the
+    solver gave us.
+  - The library's own two back ends disagree at time zero: a written-out item puts its starting words in with an
+    `initial` block, while the same item as gates loads them at the reset. So the same circuit through two of this
+    library's own back ends is not equivalent at time zero, and no miter with `-set-init-zero` will ever say it is. That
+    is not the ROM example being awkward; it is two back ends with two ideas of the start.
+  What is missing is one statement of the starting state that every back end and every outside tool is held to. `Starts`
+  and `Made` say it inside the library, and nothing carries them out.
 - **A function that makes more than about six items loses its facts, and nothing says where the edge is.** The eleven
   registers of a stage boundary in one function left every goal unproved, including `grows`, which is only a chain of
   `extends_trans`; the same registers in two records of six and five went through at once. A function of seven wires
