@@ -26,12 +26,15 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`parts/`](parts/src) | Counters, queues, delays, synchronisers and edge detectors |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Words built from single gates. Turning whole circuits into gates isn't finished |
-| [`examples/`](examples) | A decade counter and the UART, written out as SystemVerilog |
+| [`examples/`](examples) | A decade counter, the UART and a small memory, written out as SystemVerilog |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
-A circuit is a list of items that only grows: ports, wires, registers, memories, and what drives them. There is one clock and
-one synchronous reset. A memory is read in the same clock and has one write port. An expression can read only what is there
-already, so a loop that no register breaks can't be built. A mismatch of widths is refused when the program is compiled.
+A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
+and a synchronous reset of its own, and may take more clocks in; each register and memory says which one it waits on, and what
+waits on another keeps what it holds. A memory is read as it stands, in the same clock, so a read of the address being written
+gives the old word; a read on a clock is that read driven into a register. A memory has one write port, and may start with
+known words. An expression can read only what is there already, so a loop that no register breaks can't be built. A mismatch of
+widths is refused when the program is compiled.
 
 ## Building
 
@@ -66,6 +69,11 @@ There are no Bazel tests: building a library checks its proofs.
 | That meaning is the standard's, and a tool reads the text as that module. | Assumed. It was written from IEEE 1800-2017 and has two values for a bit, without x and z. Nothing proves that the text can be read only one way |
 | Tools agree on the SystemVerilog. | Tested with Verilator's lint, Icarus Verilog and Yosys, by `tests/outside.sh` |
 | A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
+| The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
+| A comparison of two words read as signed numbers is the order on antt's own integers. | Proved in [`Signed.antt`](logic/src/Signed.antt) |
+| An arithmetic right shift keeps the sign. | Neither proved nor tested. The circuit is built; what it means is not proved yet |
+| A register on a clock that comes in from outside moves only on that clock's edge. | Proved, for any pattern of edges |
+| A signal of one clock read in another settles. | Assumed, as metastability is. Nothing yet refuses such a circuit |
 | The first flop of a synchroniser settles within a clock. | Assumed. The circuit's meaning has no metastability in it |
 | Timing, power, and the synthesis tool itself. | Neither proved nor tested |
 

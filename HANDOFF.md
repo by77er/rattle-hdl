@@ -6,8 +6,8 @@ Delete it when the work is done.
 
 ## Where it stands
 
-`main` is green: `bazel build //...` checks every proof, and `tests/outside.sh` passes. There is no other branch, since nothing
-was left half written.
+`main` is green: `bazel build //...` checks every proof. `tests/outside.sh` has not been run here, since Yosys, Verilator and
+Icarus Verilog are not installed on this machine. There is no other branch, since nothing was left half written.
 
 Done:
 
@@ -23,9 +23,13 @@ Done:
   circuit.
 - Easier writing, the first half of section 2: the operators (`hdl/src/ops.rt`) and the connectives (`hdl/src/connect.rt`). An
   expression now carries its width (`hdl/src/expr.rt`), which is what lets an operator make a literal as wide as the other side.
+- Signed numbers (`hdl/src/signed.rt`, `logic/src/Signed.antt`), the third point of section 2.
+- Several clocks, section 5's first point: a `clock` item, a clock on each register, memory, drive and write, and
+  `Steps c ticks now next`, where `ticks` says which clocks have an edge. `Follows`, in which all of them tick, is what it was.
+- Memories that start with known words, section 4's third point: `memory_with`, an `initial` block in the written text, and
+  `Made`, what the circuit says of the moment it is made, proved of that text by `made` in `logic/src/Faithful.antt`.
 
-In progress: **turning a whole circuit into gates.** What is left is going through the items, the whole theorem, and an
-example. See step 1 below, which is now only its later parts.
+In progress: nothing. The last thing done was signed numbers; the next is whatever the order below names.
 
 ## What to build, in order
 
@@ -35,9 +39,10 @@ The order may change where the work says so, and here it does: **settle the new 
 Items and moments are about to change, and the proof about gates goes through every kind of item, so it would be written twice.
 Turning expressions into gates hardly depends on that and can be done at any time.
 
-Modules turned out not to change the items at all (section 3 says why), so what is left of the new core is memories and clocks.
-The order from here: what is left of section 2, then 4 and 5 together, since both change the items and the migration is then made
-once, then the gates, then 6, 7 and 8. Modules can be slotted in wherever: nothing waits on them.
+Modules turned out not to change the items at all (section 3 says why), and memories and clocks are in, so the new core of the
+language is settled but for the rest of section 2, which adds no items. **The order from here: the gates (section 1, steps 2 to
+5), then 6, 7 and 8.** What is left of 2, 3 and 5 changes nothing that the proofs about items go through, so it can be slotted in
+wherever: nothing waits on it.
 
 ### 1. Gates
 
@@ -69,8 +74,13 @@ Settle this early, since everything after it is written in it.
 - ~~A literal takes the width of the other operand.~~ Done, in those impls.
 - Constants of any width. A literal and a register's first value hold a `u64` now. Plan: a `Number` of 64-bit limbs whose model is
   a natural number, and hexadecimal digits in the text, which need no long division.
-- Signed numbers as another reading of the same bits, in two's complement, with theorems in `ℤ`. Less-than, arithmetic right shift and
-  widening can be built from what is there, with no new kind of expression.
+- ~~Signed numbers as another reading of the same bits, in two's complement, with theorems in `ℤ`.~~ Done: `hdl/src/signed.rt`
+  and `logic/src/Signed.antt`. `native.Int` is mounted in every antt library, so the integers need not be written again, and its
+  `omega linear` reads `diff a b` together with naturals, which is what makes the four sign cases go. `less_signed` adds half the
+  range to both words, which turns the signed order into the plain one, and `less_signed_means` proves that is the order on the
+  integers. `right_signed` is built but **its meaning is not proved**: an arithmetic shift asks for the word split into quotient
+  and remainder, which `omega` will not do, so it wants a proof by hand with the division lemmas of `native.Nat`. Widening was
+  already there as `widened_signed`.
 - Bundles: named groups of signals, as Rattle structs, with a trait that gives the width and packs and unpacks them. Look at what
   Rattle's derives can do.
 - Connectives, half done: `hdl/src/connect.rt` has `bit`, `zeros`, `ones`, `widened`, `widened_signed`, `any_bit`, `all_bits`
@@ -102,16 +112,24 @@ nesting that was planned here was dropped.
 
 ### 4. Memories
 
-- Clocked reads and more ports, in forms that Yosys maps to block RAM for iCE40 and ECP5. Check that it does, by counting cells.
-- State what happens when one address is read and written in the same clock.
-- Starting contents, which a core needs for its program.
-- More than one write port, with a stated order if two write the same place. Byte enables, or one memory for each byte.
+- ~~A read that takes a clock.~~ It needs no item of its own: it is a register driven by a plain `read`, whose value is the word
+  as it was at the edge. That is the shape Yosys maps to a block RAM. **Counting the cells is still to do**, and needs Yosys.
+- ~~State what happens when one address is read and written in the same clock.~~ The read gives the old word: a `read` is
+  combinational and a `write` only shows in the next moment. Say it in the README.
+- ~~Starting contents, which a core needs for its program.~~ Done: `memory_with`.
+- More than one write port was **dropped**: two ports want an order between them in the meaning and a true dual-port cell in the
+  text, and a mux on the address and value does the same work for a core. Byte enables are one memory for each byte.
 
 ### 5. Clocks
 
-- A meaning for several clocks with no known relation.
+- ~~A meaning for several clocks with no known relation.~~ Done: `Steps c ticks now next`, where `ticks` says which clocks have
+  an edge, and what waits on any other keeps what it holds. Nothing is said about when the edges fall, which is what "no known
+  relation" means. `circuit.clock`, `register_on`, `memory_on`, `drive_on` and `write_on` build them.
 - Crossings with proofs: a handshake, and an asynchronous queue with Gray-coded pointers. Metastability is a stated assumption.
-- A circuit that reads a signal of another clock without a crossing has to be refused before anything is written out.
+- A circuit that reads a signal of another clock without a crossing has to be refused before anything is written out. A plan that
+  needs no new item: a `drive` on one clock may read a register or memory of another only when its expression is that signal
+  alone, which is the sample into the first flop of a synchroniser; anything else is refused. That a second flop follows is then
+  the writer's part, like metastability, and the README should say so.
 
 ### 6. Simulator
 
