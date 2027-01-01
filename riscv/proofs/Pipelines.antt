@@ -3,7 +3,7 @@ mod Pipelines ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bounds use one_fits, signal_fits, zero_fits
 from Circuits.Ring use and_bit, or_bit
-from Circuits.Plain use is_one
+from Circuits.Plain use both_bit, either_bit, is_one
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Path use refl, ◌≡◌
@@ -389,6 +389,16 @@ pipeline-wiring_edges-wiring_back-requires-clause-words known =
   , has_stays known.memory_words-landed.result.1 32 after known.memory_words-landed.ensures.at.1
   )
 
+-- A mux that gives 0 where the register is 0 and the enable otherwise: it lets a write through exactly where the
+-- register is not 0, the instruction writes one, the stage carries a real one, and this is that register. Both the
+-- register file's own write and each forwarding path are built that way.
+which_one : (z a b c : Bool)
+    → eqb (cond (eqb (cond z 1 0) 1) 0 (cond (a && b) 1 0)) 1 && c ≡ not z && a && b && c
+which_one true a b c = refl
+which_one false true true c = refl
+which_one false true false c = refl
+which_one false false b c = refl
+
 -- ---- What the edge leaves in the front of the core
 
 -- Where the fetch stage reads from next. The two wires are read at this clock, so each is settled here, and the
@@ -537,15 +547,7 @@ pipeline-step_regs-returns-clause-moves known = λ now next follows i.
         (eqb (now.value known.args.retiring.valid.index) 1)
         (eqb i (now.value known.args.retiring.rd.index)))
     at (known.write.ensures.moves now next follows i)
-  where
-    -- A mux that gives 0 where the register is 0 and the enable otherwise: the write lands exactly where the
-    -- register is not 0, the instruction writes one, the stage carries a real one, and this is that register.
-    which_one : (z a b c : Bool)
-        → eqb (cond (eqb (cond z 1 0) 1) 0 (cond (a && b) 1 0)) 1 && c ≡ not z && a && b && c
-    which_one true a b c = refl
-    which_one false true true c = refl
-    which_one false true false c = refl
-    which_one false false b c = refl
+
 
 -- The four edges at the back, as one record. Each was driven at its own point in the circuit, so each clock of the
 -- whole is a clock of the part that drove it.
@@ -570,4 +572,109 @@ pipeline-wiring_back-returns-clause-moves known = λ now next follows.
     ram = λ a. rw (known.requires.tied.1) at (ram a);
     regs = λ i. rw (known.requires.tied.0) at (known.step_regs.ensures.moves now next follows i);
   }
+
+-- ---- What execute works out
+
+-- Which word the instruction puts in a register. The arithmetic covers both the register form and the immediate
+-- one, so those two kinds share a mux, and the `or` between them is the `||` of the two.
+pub pipeline-picked_word-returns-clause-shows {𝓁} : needs.pipeline-picked_word-returns-clause-shows-goal {𝓁}
+pipeline-picked_word-returns-clause-shows known = λ now settled.
+  let g4 = known.wire.ensures.grows in
+  let sound = known.wire.ensures.sound in
+  let kinds = known.requires.fields.1 in
+  let whole = extends_trans known.wire-or_after.ensures.grows
+    (extends_trans known.wire-or_upper.ensures.grows (extends_trans known.wire-sums.ensures.grows g4)) in
+  let after_is = rw (known.mux.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      known.get-3.ensures.value)
+    at (known.wire-or_after.ensures.holds now
+      (still_settled (extends_trans known.wire-or_upper.ensures.grows
+        (extends_trans known.wire-sums.ensures.grows g4)) settled)) in
+  let upper_is = rw (known.mux-2.ensures.value, known.get-4.ensures.value, known.get-5.ensures.value,
+      known.get-6.ensures.value, after_is)
+    at (known.wire-or_upper.ensures.holds now
+      (still_settled (extends_trans known.wire-sums.ensures.grows g4) settled)) in
+  let sums_is = rw (known.or.ensures.value, known.get-7.ensures.value, known.get-8.ensures.value,
+      or_bit (now.value known.args.k.reg.index) (now.value known.args.k.imm.index)
+        (signal_fits _ sound settled known.args.k.reg.index 1 (still_signal whole kinds.reg.0))
+        (signal_fits _ sound settled known.args.k.imm.index 1 (still_signal whole kinds.imm.0)))
+    at (known.wire-sums.ensures.holds now (still_settled g4 settled)) in
+  rw (known.mux-3.ensures.value, known.get-9.ensures.value, known.get-10.ensures.value,
+      known.get-11.ensures.value, sums_is, upper_is,
+      is_one (eqb (now.value known.args.k.reg.index) 1 || eqb (now.value known.args.k.imm.index) 1))
+    at (known.wire.ensures.holds now settled)
+
+-- Whether a stage is about to write the register being read. Four one-bit wires meet here: the instruction writes
+-- one, the stage carries a real instruction, the register is not 0, and it is this register.
+pub pipeline-hits-returns-clause-shows {𝓁} : needs.pipeline-hits-returns-clause-shows-goal {𝓁}
+pipeline-hits-returns-clause-shows known = λ now settled.
+  let g5 = known.wire.ensures.grows in
+  let sound = known.wire.ensures.sound in
+  let stage = known.requires.stage in
+  let after_writing = extends_trans known.wire-zero.ensures.grows
+    (extends_trans known.wire-real.ensures.grows (extends_trans known.wire-same.ensures.grows g5)) in
+  let whole = extends_trans known.wire-writing.ensures.grows after_writing in
+  let writing_is = rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      and_bit (now.value known.args.stage.writes.index) (now.value known.args.stage.valid.index)
+        (signal_fits _ sound settled known.args.stage.writes.index 1 (still_signal whole stage.writes.0))
+        (signal_fits _ sound settled known.args.stage.valid.index 1 (still_signal whole stage.valid.0)))
+    at (known.wire-writing.ensures.holds now (still_settled after_writing settled)) in
+  let zero_is = rw (known.equal.ensures.value, known.get-3.ensures.value, known.lit.ensures.value)
+    at (known.wire-zero.ensures.holds now
+      (still_settled (extends_trans known.wire-real.ensures.grows
+        (extends_trans known.wire-same.ensures.grows g5)) settled)) in
+  let real_is = rw (known.mux.ensures.value, known.get-4.ensures.value, known.lit-2.ensures.value,
+      known.get-5.ensures.value, zero_is, writing_is)
+    at (known.wire-real.ensures.holds now
+      (still_settled (extends_trans known.wire-same.ensures.grows g5) settled)) in
+  let same_is = rw (known.equal-2.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value)
+    at (known.wire-same.ensures.holds now (still_settled g5 settled)) in
+  rw (known.and-2.ensures.value, known.get-8.ensures.value, known.get-9.ensures.value,
+      and_bit (now.value known.wire-real.result.index) (now.value known.wire-same.result.index)
+        (signal_fits _ sound settled known.wire-real.result.index 1
+          (still_signal (extends_trans known.wire-same.ensures.grows g5)
+            (rw (known.wire-real.ensures.fits, known.mux.ensures.value,
+              known.lit-2.ensures.value) refl)))
+        (signal_fits _ sound settled known.wire-same.result.index 1
+          (still_signal g5 (rw (known.wire-same.ensures.fits, known.equal-2.ensures.value) refl))),
+      real_is, same_is,
+      is_one (eqb (now.value known.args.stage.rd.index) (now.value known.args.which.index)),
+      which_one (eqb (now.value known.args.stage.rd.index) 0)
+        (eqb (now.value known.args.stage.writes.index) 1)
+        (eqb (now.value known.args.stage.valid.index) 1)
+        (eqb (now.value known.args.stage.rd.index) (now.value known.args.which.index)))
+    at (known.wire.ensures.holds now settled)
+
+-- Whether the front waits a clock: execute holds a load that writes a register, decode holds a real instruction,
+-- and that instruction reads the register the load is writing.
+pub pipeline-holds_back-returns-clause-shows {𝓁} : needs.pipeline-holds_back-returns-clause-shows-goal {𝓁}
+pipeline-holds_back-returns-clause-shows known = λ now settled.
+  let g5 = known.wire.ensures.grows in
+  let sound = known.wire.ensures.sound in
+  let after_first = extends_trans known.wire-second.ensures.grows
+    (extends_trans known.wire-wanted.ensures.grows (extends_trans known.wire-live.ensures.grows g5)) in
+  let whole = extends_trans known.wire-first.ensures.grows after_first in
+  let first_is = rw (known.equal.ensures.value, known.get.ensures.value, known.get-2.ensures.value)
+    at (known.wire-first.ensures.holds now (still_settled after_first settled)) in
+  let second_is = rw (known.equal-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value)
+    at (known.wire-second.ensures.holds now
+      (still_settled (extends_trans known.wire-wanted.ensures.grows
+        (extends_trans known.wire-live.ensures.grows g5)) settled)) in
+  let wanted_is = rw (known.or.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value,
+      first_is, second_is,
+      either_bit (eqb (now.value known.args.x_rd.index) (now.value known.args.rs1.index))
+        (eqb (now.value known.args.x_rd.index) (now.value known.args.rs2.index)))
+    at (known.wire-wanted.ensures.holds now
+      (still_settled (extends_trans known.wire-live.ensures.grows g5) settled)) in
+  let live_is = rw (known.and.ensures.value, known.get-7.ensures.value, known.get-8.ensures.value,
+      and_bit (now.value known.args.loading.index) (now.value known.args.d_valid.index)
+        (signal_fits _ sound settled known.args.loading.index 1
+          (still_signal whole known.requires.flags.0.0))
+        (signal_fits _ sound settled known.args.d_valid.index 1
+          (still_signal whole known.requires.flags.1.0)))
+    at (known.wire-live.ensures.holds now (still_settled g5 settled)) in
+  rw (known.and-2.ensures.value, known.get-9.ensures.value, known.get-10.ensures.value, live_is, wanted_is,
+      both_bit (eqb (now.value known.args.loading.index) 1 && eqb (now.value known.args.d_valid.index) 1)
+        (eqb (now.value known.args.x_rd.index) (now.value known.args.rs1.index)
+          || eqb (now.value known.args.x_rd.index) (now.value known.args.rs2.index)))
+    at (known.wire.ensures.holds now settled)
 

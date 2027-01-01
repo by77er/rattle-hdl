@@ -322,6 +322,14 @@ pub record Moved (now next : Moment) (b : core-Base) (f : decode-Fields) (k : co
           && eqb a (now.value w.address.index / 4 % 2 ^ places))
         (now.value w.written.index) (now.word b.ram.index a)
 
+-- Whether a stage of the deeper core is about to put a newer word in the register that is being read: it carries
+-- a real instruction, that instruction writes a register, and that register is this one. Register 0 is never
+-- written, so a stage never aims at it.
+abbrev pub aims_at : Moment → pipeline-Carried → circuit-Signal → Bool
+aims_at now stage which =
+  not (eqb (now.value stage.rd.index) 0) && eqb (now.value stage.writes.index) 1
+    && eqb (now.value stage.valid.index) 1 && eqb (now.value stage.rd.index) (now.value which.index)
+
 -- ---- What a clock of the deeper core leaves behind
 
 -- Where the fetch stage reads from next: four on, where it was if the front waits a clock, or where a jump in

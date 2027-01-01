@@ -82,6 +82,12 @@ one_step held count depth value push pop is =
       ≡ cond pop (drop 1 held) held ++ cond (push && ltb (length held) depth) [ value ] []) is
     (ap (λ l. l ++ cond (push && ltb (length held) depth) [ value ] []) (nothing_taken held pop))
 
+pub both_bit : (a b : Bool) → bit_and (cond a 1 0) (cond b 1 0) ≡ cond (a && b) 1 0
+both_bit true true = refl
+both_bit true false = refl
+both_bit false true = refl
+both_bit false false = refl
+
 pub either_bit : (a b : Bool) → bit_or (cond a 1 0) (cond b 1 0) ≡ cond (a || b) 1 0
 either_bit true true = refl
 either_bit true false = refl

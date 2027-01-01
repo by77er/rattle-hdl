@@ -20,6 +20,7 @@ ghost { from native.List use get_or };
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Rattle.riscv.specs as specs };
+ghost { use Circuits.Risc as risc };
 ghost { from Circuits.Growth use Extends };
 
 /// What the fetch stage hands on: the instruction it read and where it came from. `valid` is 0 for a bubble.
@@ -424,6 +425,10 @@ fn hits(circuit: &mut Circuit, which: Signal, stage: Carried) -> Signal
     ensures grows { Extends circuit.old circuit.new }
     ensures keeps { specs.Has circuit.new which 5 × specs.HasCarried circuit.new stage }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ cond (specs.aims_at now stage which) 1 0
+    }
 {
     let writing = circuit.wire("writing", and(stage.writes.get(), stage.valid.get()));
     let zero = circuit.wire("rd_is_zero", equal(stage.rd.get(), lit(5, 0)));
@@ -440,6 +445,12 @@ fn read_now(circuit: &mut Circuit, regs: Memory, which: Signal, retiring: Carrie
     requires retiring { specs.HasCarried circuit.old retiring }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (specs.aims_at now retiring which) (now.value retiring.value.index)
+            (now.word regs.index (now.value which.index))
+    }
 {
     let held = circuit.wire("file_word", regs.at(which.get()));
     let hit = hits(circuit, which, retiring);
@@ -453,6 +464,12 @@ fn forwarded(circuit: &mut Circuit, which: Signal, word: Signal, accessing: Carr
     requires stages { specs.HasCarried circuit.old accessing × specs.HasCarried circuit.old retiring }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (specs.aims_at now accessing which) (now.value accessing.value.index)
+            (cond (specs.aims_at now retiring which) (now.value retiring.value.index) (now.value word.index))
+    }
 {
     let from_m = hits(circuit, which, accessing);
     let from_w = hits(circuit, which, retiring);
@@ -466,6 +483,12 @@ fn writes_one(circuit: &mut Circuit, f: Fields, k: Kinds) -> Signal
     ensures grows { Extends circuit.old circuit.new }
     ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        now.value f.rd.index ≡ risc.rd w →
+        specs.KindsShow now k (risc.opcode w) →
+        now.value result.index ≡ cond (risc.writes w) 1 0
+    }
 {
     let sums = circuit.wire("writes_sums", or(or(k.reg.get(), k.imm.get()), or(k.lui.get(), k.auipc.get())));
     let jumps = circuit.wire("writes_jumps", or(or(k.jal.get(), k.jalr.get()), k.load.get()));
@@ -482,6 +505,14 @@ fn operand(circuit: &mut Circuit, f: Fields, k: Kinds, second: Signal) -> (Signa
     ensures grows { Extends circuit.old circuit.new }
     ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
     ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+          ≡ cond (eqb (now.value k.reg.index) 1) (now.value second.index) (now.value f.imm_i.index))
+        × (now.value result.1.index
+          ≡ cond (eqb (now.value k.reg.index) 1) (now.value f.alt.index)
+            (cond (eqb (now.value f.funct3.index) 5) (now.value f.alt.index) 0))
+    }
 {
     let other = circuit.wire("alu_b", mux(k.reg.get(), second.get(), f.imm_i.get()));
     let shifts = circuit.wire("alu_shift", equal(f.funct3.get(), lit(3, 5)));
@@ -501,6 +532,13 @@ fn worked_out(circuit: &mut Circuit, pc: Signal, f: Fields, k: Kinds, first: Sig
         specs.Has circuit.new pc 32 × specs.HasFields circuit.new f × specs.HasKinds circuit.new k
     }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w word : ℕ) →
+        specs.FieldsShow now f w → specs.KindsShow now k (risc.opcode w) →
+        eqb (risc.opcode w) risc.op_load ≡ false →
+        now.value result.index
+          ≡ risc.result_from w (now.value pc.index) (now.value first.index) (now.value second.index) word
+    }
 {
     let (other, way) = operand(circuit, f, k, second);
     let sum = arith(circuit, f.funct3, way, first, other);
@@ -518,6 +556,13 @@ fn picked_word(circuit: &mut Circuit, f: Fields, k: Kinds, sum: Signal, upper: S
     ensures grows { Extends circuit.old circuit.new }
     ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (eqb (now.value k.reg.index) 1 || eqb (now.value k.imm.index) 1) (now.value sum.index)
+            (cond (eqb (now.value k.lui.index) 1) (now.value f.imm_u.index)
+            (cond (eqb (now.value k.auipc.index) 1) (now.value upper.index) (now.value after.index)))
+    }
 {
     let or_after = circuit.wire("or_after", mux(k.auipc.get(), upper.get(), after.get()));
     let or_upper = circuit.wire("or_upper", mux(k.lui.get(), f.imm_u.get(), or_after.get()));
@@ -532,6 +577,16 @@ fn goes_away(circuit: &mut Circuit, f: Fields, k: Kinds, first: Signal, second: 
     ensures grows { Extends circuit.old circuit.new }
     ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        now.value f.funct3.index ≡ risc.funct3 w →
+        specs.KindsShow now k (risc.opcode w) →
+        now.value result.index
+          ≡ cond (eqb (risc.opcode w) risc.op_jal || eqb (risc.opcode w) risc.op_jalr
+              || (eqb (risc.opcode w) risc.op_branch
+                && risc.taken (risc.funct3 w) (now.value first.index) (now.value second.index)))
+            1 0
+    }
 {
     let hit = branches(circuit, f.funct3, first, second);
     let taken = circuit.wire("branch_taken", and(k.branch.get(), hit.get()));
@@ -550,6 +605,15 @@ fn goes_to(circuit: &mut Circuit, pc: Signal, f: Fields, k: Kinds, address: Sign
         specs.Has circuit.new pc 32 × specs.HasFields circuit.new f × specs.HasKinds circuit.new k
     }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (eqb (now.value k.jalr.index) 1)
+            (now.value address.index / 2 * 2 % 2 ^ 32)
+            ((now.value pc.index
+                + cond (eqb (now.value k.jal.index) 1) (now.value f.imm_j.index) (now.value f.imm_b.index))
+              % 2 ^ 32)
+    }
 {
     let offset = circuit.wire("jump_offset", mux(k.jal.get(), f.imm_j.get(), f.imm_b.get()));
     let target = circuit.wire("jump_target", plus(pc.get(), offset.get()));
@@ -562,6 +626,13 @@ fn aligned_parts(circuit: &mut Circuit, address: Signal, held: Signal) -> (Signa
     requires words { specs.Has circuit.old address 32 × specs.Has circuit.old held 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result.0 8 × specs.Has circuit.new result.1 16 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+          ≡ now.value held.index / 2 ^ (8 * (now.value address.index % 4)) % 2 ^ 8)
+        × (now.value result.1.index
+          ≡ now.value held.index / 2 ^ (8 * (now.value address.index % 4)) % 2 ^ 16)
+    }
 {
     let amount = circuit.wire("byte_place", join(slice(address.get(), 0, 2), lit(3, 0)));
     let lined = circuit.wire("lined_up", right(held.get(), amount.get()));
@@ -578,12 +649,50 @@ fn load_choice(circuit: &mut Circuit, f: Fields, held: Signal, byte: Signal, hal
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (eqb (now.value f.funct3.index) 0) (risc.widen 8 (now.value byte.index))
+            (cond (eqb (now.value f.funct3.index) 1) (risc.widen 16 (now.value half.index))
+            (cond (eqb (now.value f.funct3.index) 4) (now.value byte.index)
+            (cond (eqb (now.value f.funct3.index) 5) (now.value half.index) (now.value held.index))))
+    }
+{
+    let (wide_byte, wide_half) = load_signed(circuit, byte, half);
+    let (plain_byte, plain_half) = load_plain(circuit, byte, half);
+    load_picked(circuit, f, held, plain_byte, plain_half, wide_byte, wide_half)
+}
+
+/// A byte and a halfword with their sign carried up, for LB and LH.
+fn load_signed(circuit: &mut Circuit, byte: Signal, half: Signal) -> (Signal, Signal)
+    requires words { specs.Has circuit.old byte 8 × specs.Has circuit.old half 16 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ risc.widen 8 (now.value byte.index))
+        × (now.value result.1.index ≡ risc.widen 16 (now.value half.index))
+    }
 {
     let wide_byte = circuit.wire("signed_byte", widened_signed(byte, 32));
     let wide_half = circuit.wire("signed_half", widened_signed(half, 32));
-    let unsigned_half = circuit.wire("plain_half", widened(half.get(), 32));
-    let unsigned_byte = circuit.wire("plain_byte", widened(byte.get(), 32));
-    load_picked(circuit, f, held, unsigned_byte, unsigned_half, wide_byte, wide_half)
+    (wide_byte, wide_half)
+}
+
+/// And with 0s above them, for LBU and LHU.
+fn load_plain(circuit: &mut Circuit, byte: Signal, half: Signal) -> (Signal, Signal)
+    requires words { specs.Has circuit.old byte 8 × specs.Has circuit.old half 16 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ now.value byte.index)
+        × (now.value result.1.index ≡ now.value half.index)
+    }
+{
+    let plain_byte = circuit.wire("plain_byte", widened(byte.get(), 32));
+    let plain_half = circuit.wire("plain_half", widened(half.get(), 32));
+    (plain_byte, plain_half)
 }
 
 /// The five readings, by the three bits that say which.
@@ -604,6 +713,14 @@ fn load_picked(
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (eqb (now.value f.funct3.index) 0) (now.value wide_byte.index)
+            (cond (eqb (now.value f.funct3.index) 1) (now.value wide_half.index)
+            (cond (eqb (now.value f.funct3.index) 4) (now.value plain_byte.index)
+            (cond (eqb (now.value f.funct3.index) 5) (now.value plain_half.index) (now.value held.index))))
+    }
 {
     let or_word = circuit.wire(
         "or_word",
@@ -629,6 +746,12 @@ fn loaded_word(circuit: &mut Circuit, f: Fields, address: Signal, held: Signal) 
     requires words { specs.Has circuit.old address 32 × specs.Has circuit.old held 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        now.value f.funct3.index ≡ risc.funct3 w →
+        now.value result.index
+          ≡ risc.loaded (risc.funct3 w) (now.value address.index) (now.value held.index)
+    }
 {
     let (byte, half) = aligned_parts(circuit, address, held);
     load_choice(circuit, f, held, byte, half)
@@ -641,6 +764,13 @@ fn store_parts(circuit: &mut Circuit, f: Fields, address: Signal, second: Signal
     requires words { specs.Has circuit.old address 32 × specs.Has circuit.old second 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result.0 4 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+          ≡ risc.store_strobe (now.value f.funct3.index) (now.value address.index))
+        × (now.value result.1.index
+          ≡ risc.store_value (now.value f.funct3.index) (now.value second.index))
+    }
 {
     let byte = circuit.wire("store_byte", slice(second.get(), 0, 8));
     let half = circuit.wire("store_half", slice(second.get(), 0, 16));
@@ -655,6 +785,10 @@ fn store_strobe(circuit: &mut Circuit, f: Fields, address: Signal) -> Signal
     requires address { specs.Has circuit.old address 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 4 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ risc.store_strobe (now.value f.funct3.index) (now.value address.index)
+    }
 {
     let one = circuit.wire("strobe_byte", left(lit(4, 1), slice(address.get(), 0, 2)));
     let two = circuit.wire("strobe_half", left(lit(4, 3), slice(address.get(), 0, 2)));
@@ -670,6 +804,12 @@ fn store_word(circuit: &mut Circuit, f: Fields, byte: Signal, half: Signal, seco
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value byte.index ≡ now.value second.index % 2 ^ 8 →
+        now.value half.index ≡ now.value second.index % 2 ^ 16 →
+        now.value result.index ≡ risc.store_value (now.value f.funct3.index) (now.value second.index)
+    }
 {
     let fours = circuit.wire("store_fours", repeated(byte, 4));
     let twos = circuit.wire("store_twos", repeated(half, 2));
@@ -684,6 +824,11 @@ fn store_merged(circuit: &mut Circuit, strobe: Signal, word: Signal, held: Signa
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ risc.put (now.value strobe.index) (now.value word.index) (now.value held.index)
+    }
 {
     let high = circuit.wire(
         "merge_high",
@@ -713,6 +858,14 @@ fn holds_back(circuit: &mut Circuit, loading: Signal, x_rd: Signal, d_valid: Sig
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond (eqb (now.value loading.index) 1 && eqb (now.value d_valid.index) 1
+              && (eqb (now.value x_rd.index) (now.value rs1.index)
+                || eqb (now.value x_rd.index) (now.value rs2.index)))
+            1 0
+    }
 {
     let first = circuit.wire("wants_rs1", equal(x_rd.get(), rs1.get()));
     let second = circuit.wire("wants_rs2", equal(x_rd.get(), rs2.get()));
@@ -1086,6 +1239,11 @@ fn address_of(circuit: &mut Circuit, f: Fields, k: Kinds, a: Signal) -> Signal
     requires a { specs.Has circuit.old a 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        specs.FieldsShow now f w → specs.KindsShow now k (risc.opcode w) →
+        now.value result.index ≡ risc.address_from w (now.value a.index)
+    }
 {
     let offset = circuit.wire("x_offset", mux(k.store.get(), f.imm_s.get(), f.imm_i.get()));
     circuit.wire("x_address", plus(a.get(), offset.get()))
