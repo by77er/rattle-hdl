@@ -64,7 +64,15 @@ Done:
   (`tests/riscv.sh`), riscv-formal agrees about every instruction on the SystemVerilog itself (`tests/formal.sh`), and
   `tests/fpga.sh` says what it costs on an ECP5.
 
-In progress: section 8's core runs and is proved; what is left of it is the outside checks and the numbers.
+- A second, deeper core, the rest of section 8 (`riscv/src/pipeline.rt`): five stages, forwarding from the memory and
+  writeback stages, a one-bubble load-use interlock, and branches settled in execute with the two instructions behind them
+  thrown away. It runs the official riscv-tests and riscv-formal agrees about every instruction, and **it is proved**:
+  `specs.DeepRuns`, through `deep_runs`, says that a clock of it moves the machine on by the instruction the memory stage
+  was holding and leaves the core holding the next one, and `deep` ensures both that and the invariant at reset. See the
+  deeper core's own part of section 8 below for what the theorem is made of.
+
+In progress: nothing. Section 8 is done, both cores proved, and the awkwardness list at the end of this file is what the
+second core was for.
 
 ## What to build, in order
 
@@ -329,31 +337,44 @@ two-stage core's `before now b = machine regs ram pc` a one-liner. Three ways ou
   the proof, and write it in `riscv/specs/Lib.antt` beside `Runs` so that the two cores' theorems can be read side by
   side.
 
-**Where the retirement theorem stands.** The second way out was taken: the hardware is untouched and the pending
-register write is carried in the abstraction. `riscv/specs/Lib.antt` holds the whole of it, beside `Runs`:
+**Where the retirement theorem stands: it is proved, for one clock, from reset.** The second way out was taken -- the
+hardware is untouched and the pending register write is carried in the abstraction. `riscv/specs/Lib.antt` holds the
+whole of it, beside `Runs`:
 
-- `seen now d` is the machine as everything that has retired left it — the register file and the memory as they stand,
+- `seen now d` is the machine as everything that has retired left it -- the register file and the memory as they stand,
   at the place the front is fetching from. `after_m now d` is that machine stepped by the instruction the memory stage
   is holding, and `after_x now d` is *that* stepped by the instruction execute is holding. The overlay is these two
-  `step_on`s, and nothing else: a read of a register goes through `value_of (after_m now d)`, which is the register
-  file as the instruction in execute should see it.
+  `step_on`s and nothing else: a read of a register goes through `value_of (after_m now d)`, which is the register file
+  as the instruction in execute should see it.
 - `DeepStep` says what one clock does to the state alone, field by field, with no wire named; `wiring_edges` and `deep`
   ensure it. `WiresShow` does the same for the combinational wires of a clock. Both are records, so a clock can be read
   in one piece.
 - `DeepValues` is what the core has right of the words it is working with, and `DeepFront` what it has right of where
-  it is in the program; `DeepHolds` is the two together. `DeepFits` is what the memory's size asks of it.
-- `deep_runs` is the theorem for one clock, and it is proved: with the invariant and `DeepStep`, the machine moves on
-  by the instruction the memory stage was holding, and the core is left holding the next one. `deep_reads` is the
-  forwarding lemma it leans on — what execute works from is what the machine would read — and it came out of the
-  invariant rather than being assumed.
-
-What is left: `DeepFits` across the edge, then bounded progress (every instruction fetched retires within a bounded
-number of clocks), and then the run over many clocks that `Runs` is for the other core.
+  it is in the program; `DeepHolds` is the two together. The split is what made the front provable: the forwarding
+  lemma needs only the first, so the first can be carried across the edge whole and then used to reason about the
+  second. `DeepFits` is what the memory's size asks of it, and is assumed of each moment, as `Inside` is for the other
+  core.
+- `deep_runs` is the theorem for one clock: with the invariant and `DeepStep`, the machine moves on by the instruction
+  the memory stage was holding, and the core is left holding the next one. `deep` ensures it as `runs`.
+- `deep_holds_start` shows the invariant holds the moment the core is let go, from `DeepStarts`, what the registers
+  reset to; `deep` ensures it as `holds`. So nothing is assumed of the core's own state any more: the invariant is
+  there on the first clock and every clock leaves it for the next.
+- `deep_reads` is the forwarding lemma -- what execute works from is what the machine would read -- and it came out of
+  the invariant rather than being assumed, which is what the handoff hoped for.
+- Progress: `waits_once` says a stall never lasts two clocks running, since the edge puts a bubble behind the load that
+  caused it and a bubble asks for nothing; `waits_moves` says a flush cannot follow a stall and the front holds the
+  same instruction across it; and `deep_soon` says that once the front lets an instruction go, the memory stage is
+  holding it two clocks later, whatever else is on. Three clocks from fetched to worked out, and no more.
 
 The front was the hard half, and three clocks in one. A stall holds the fetched place and the decoded one where they
 are, and leans on a load being no jump, so `waits_stays` shows a stall and a flush never fall together. A flush throws
 the front away and the place read next is the one execute worked out. Otherwise the front moves on by four. A bubble in
 execute is the quiet case, where `after_x` is `after_m` and nothing is claimed of what the stage carries.
+
+What is not proved, and would be the next thing: a statement over a whole run rather than a clock -- "after n clocks the
+machine has retired the first k instructions". The pieces are all here (the invariant at reset, a clock that keeps it,
+and a bound on how long an instruction takes), but the library has no n-fold `Follows` to say it over, and neither core
+says anything of that shape. That is a gap in the library, not in the core.
 
 What is left around the old core:
 
