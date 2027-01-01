@@ -1,6 +1,7 @@
 from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, signal_bits
 from Circuits.Expr use Moment
 from Circuits.Ring use ring
+from Circuits.Growth use Extends, still_register_on, still_signal
 from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Expr use meaning
 from Rattle.parts.types use axi-Manager, axi-Slots, axi-Subordinate, flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
@@ -111,15 +112,14 @@ HasSubordinate c s places =
   × IsMemory c s.memory.index 32 places × (s.memory.bits ≡ 32) × (s.memory.places ≡ places)
 
 -- A manager's signals are in the circuit, with the widths the bus asks for.
-abbrev pub HasSlots : Circuit → axi-Slots → Type 0
-HasSlots c s =
-  HasFlow c s.aw s.aw.data.bits × HasFlow c s.w 36 × HasFlow c s.ar s.aw.data.bits
+abbrev pub HasSlots : Circuit → axi-Slots → (places : ℕ) → Type 0
+HasSlots c s places = HasFlow c s.aw places × HasFlow c s.w 36 × HasFlow c s.ar places
 
 -- What those places still lack: what is driven into them.
-abbrev pub LacksSlots : Circuit → axi-Slots → Type 0
-LacksSlots c s =
-  LacksStage c s.aw s.aw_ends s.aw.data.bits × LacksStage c s.w s.w_ends 36
-  × LacksStage c s.ar s.ar_ends s.aw.data.bits
+abbrev pub LacksSlots : Circuit → axi-Slots → (places : ℕ) → Type 0
+LacksSlots c s places =
+  LacksStage c s.aw s.aw_ends places × LacksStage c s.w s.w_ends 36
+  × LacksStage c s.ar s.ar_ends places
 
 -- A manager's signals are in the circuit, with the widths the bus asks for.
 abbrev pub HasManager : Circuit → axi-Manager → (places : ℕ) → Type 0
@@ -128,6 +128,34 @@ HasManager c m places =
   × (signal_bits c m.ready.index ≡ some 1) × (m.ready.bits ≡ 1)
   × (signal_bits c m.done.index ≡ some 1) × (m.done.bits ≡ 1)
   × (signal_bits c m.data.index ≡ some 32) × (m.data.bits ≡ 32)
+
+-- ---- Carrying what is in a circuit over to a bigger one
+
+-- A stream that is in one circuit is in any circuit that grows out of it.
+pub flow_stays : {old new : Circuit} (f : flow-Flow) (bits : ℕ) → Extends old new
+    → HasFlow old f bits → HasFlow new f bits
+flow_stays f bits up has = (still_signal up has.0, has.1, still_signal up has.2, has.3)
+
+-- So is a stage that is still to be filled.
+pub stage_stays : {old new : Circuit} (f : flow-Flow) (ends : flow-StageEnds) (bits : ℕ)
+    → Extends old new → LacksStage old f ends bits → LacksStage new f ends bits
+stage_stays f ends bits up lacks =
+  (still_register_on up lacks.0, lacks.1, still_register_on up lacks.2, lacks.3)
+
+-- And so are a manager's three places, filled or not.
+pub slots_stay : {old new : Circuit} (s : axi-Slots) (places : ℕ) → Extends old new
+    → HasSlots old s places → HasSlots new s places
+slots_stay s places up has =
+  (flow_stays _ _ up has.0, flow_stays _ _ up has.1, flow_stays _ _ up has.2)
+
+-- The same for what they still lack.
+pub lacks_stay : {old new : Circuit} (s : axi-Slots) (places : ℕ) → Extends old new
+    → LacksSlots old s places → LacksSlots new s places
+lacks_stay s places up lacks =
+  ( stage_stays s.aw s.aw_ends _ up lacks.0
+  , stage_stays s.w s.w_ends _ up lacks.1
+  , stage_stays s.ar s.ar_ends _ up lacks.2
+  )
 
 -- ---- The bus rules over a whole run
 

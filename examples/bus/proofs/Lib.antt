@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.bus.crate.needs as needs
+use Rattle.parts.specs as specs
+from Rattle.parts.specs use flow_stays, lacks_stay, slots_stay
+from Prim.Native.Nat use ℕ, ◌+◌
+use Circuits.Circuit as logic
+from std.Path use subst
+from std.Option use some
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register, still_register_on, still_settled, still_signal,
+    still_starts, one_fits, zero_fits)
+
+-- The three places the manager holds its words in are still there once the subordinate is built.
+pub main-drive-man-requires-clause-slots {ᵍ} : needs.main-drive-man-requires-clause-slots-goal {ᵍ}
+main-drive-man-requires-clause-slots known =
+  let up = extends_trans known.wire-always.ensures.grows (extends_trans known.wire-strobe.ensures.grows
+      (extends_trans known.wire-low.ensures.grows known.subordinate-sub.ensures.grows)) in
+  subst (λ n. specs.HasSlots known.borrow-subordinate.new known.slots-held.result n
+        × specs.LacksSlots known.borrow-subordinate.new known.slots-held.result n)
+      (sym known.slots-held.ensures.has.0.3)
+    ( slots_stay known.slots-held.result _ up known.slots-held.ensures.has
+    , lacks_stay known.slots-held.result _ up known.slots-held.ensures.lacks
+    )
+
+-- And the request that comes in is as wide as the manager asks for.
+pub main-drive-man-requires-clause-request {ᵍ}
+    : needs.main-drive-man-requires-clause-request-goal {ᵍ}
+main-drive-man-requires-clause-request known =
+  let up = extends_trans known.slots-held.ensures.grows (extends_trans known.wire-always.ensures.grows
+      (extends_trans known.wire-strobe.ensures.grows (extends_trans known.wire-low.ensures.grows
+        known.subordinate-sub.ensures.grows))) in
+  subst (λ n. specs.HasFlow known.borrow-subordinate.new
+        (record { valid = known.input-valid.result; «data» = known.input-word.result }) (37 + n)
+          × logic.IsWidth n)
+      (sym known.slots-held.ensures.has.0.3)
+    ( ( still_signal (extends_trans known.input-word.ensures.grows up) known.input-valid.ensures.fits
+      , known.input-valid.ensures.at.1
+      , still_signal up known.input-word.ensures.fits
+      , known.input-word.ensures.at.1
+      )
+    , (omega, omega)
+    )
+

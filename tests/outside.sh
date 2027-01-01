@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates
+bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus
 bazel-bin/examples/counter/counter > "$out/decade.sv"
 verilator --lint-only -Wall "$out/decade.sv"
 iverilog -g2012 -o "$out/decade" "$out/decade.sv" tests/verilog/decade_tb.sv
@@ -23,6 +23,14 @@ yosys -q -p "read_verilog -sv $out/decade.sv; prep -top decade; design -stash go
   miter -equiv -flatten -make_assert gold gate miter; prep -top miter; \
   sat -tempinduct -set-init-zero -prove-asserts -verify miter"
 echo "the counter and its gates hold the same values, by Yosys"
+
+# A manager and a subordinate on one AXI4-Lite bus. Running it also writes four words and reads them back, in the
+# simulator, which is what the exit code says; the SystemVerilog goes to stdout.
+bazel-bin/examples/bus/bus > "$out/bus.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/bus.sv"
+yosys -q -p "read_verilog -sv $out/bus.sv; synth -top bus; check -assert; tee -o $out/bus.stat stat"
+grep -E "Number of cells" -A 14 "$out/bus.stat" | grep -E "cells|mem|DFF" | head -5
+echo "the bus holds together, by Verilator and Yosys"
 
 for pair in 16/16 64/64 64/62 64/66; do
   period=${pair%/*} other=${pair#*/}

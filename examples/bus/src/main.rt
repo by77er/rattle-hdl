@@ -1,0 +1,112 @@
+//! A manager and a subordinate on one AXI4-Lite bus, run in the simulator: a few words written, then read back.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::expr::{lit, slice};
+use hdl::verilog;
+use parts::axi::{drive, slots, subordinate};
+use parts::flow::Flow;
+use sim::run::Run;
+use std::io::Write;
+
+/// One request word: the highest bit says write, then four strobe bits, then the word, then the address.
+fn request_of(write: bool, address: u64, word: u64) -> u64 {
+    let head = if write { (1 << 40) | (15 << 36) } else { 0 };
+    head | (word << 4) | address
+}
+
+/// Runs until `done` is 1, and gives back what came in. Gives up after sixteen clocks.
+#[unconfined]
+fn wait(run: &mut Run, done: usize, data: usize) -> Option<u64> {
+    let mut left = 16;
+    while left > 0 {
+        if run.value(done) == 1 {
+            let word = run.value(data);
+            run.cycle();
+            return Some(word);
+        }
+        run.cycle();
+        left -= 1;
+    }
+    None
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut circuit = Circuit::new();
+    let valid = circuit.input("req_valid", 1);
+    let word = circuit.input("req_word", 41);
+    let places = 4;
+    let held = slots(&mut circuit, "m", places);
+    let aw = held.aw;
+    let w_valid = held.w.valid;
+    let w_data = held.w.data;
+    let ar = held.ar;
+    let always = circuit.wire("always", lit(1, 1));
+    let strobe = circuit.wire("strobe", slice(w_data.get(), 32, 4));
+    let low = circuit.wire("wdata", slice(w_data.get(), 0, 32));
+    let sub = subordinate(&mut circuit, "s", places, aw, Flow { valid: w_valid, data: low },
+        strobe, always, ar, always);
+    let man = drive(&mut circuit, held, Flow { valid, data: word },
+        sub.awready, sub.wready, sub.arready, sub.b, sub.r);
+    circuit.output("ready", man.ready.get());
+    circuit.output("done", man.done.get());
+    circuit.output("data", man.data.get());
+    match verilog::write(&circuit, "bus") {
+        Err(_) => return 2,
+        Ok(text) => match std::io::stdout().write_all(&text) {
+            Err(_) => return 1,
+            Ok(()) => (),
+        },
+    }
+    match Run::new(circuit) {
+        None => 3,
+        Some(mut run) => {
+            let mut place = 0;
+            while place < 4 {
+                let value = 0x11111111 * (place + 1);
+                if !run.put(word.index, request_of(true, place, value)) {
+                    return 4;
+                }
+                if !run.put(valid.index, 1) {
+                    return 4;
+                }
+                run.cycle();
+                if !run.put(valid.index, 0) {
+                    return 4;
+                }
+                match wait(&mut run, man.done.index, man.data.index) {
+                    None => return 5,
+                    Some(_) => eprintln!("wrote {} at {}", value, place),
+                }
+                place += 1;
+            }
+            let mut at = 0;
+            while at < 4 {
+                if !run.put(word.index, request_of(false, at, 0)) {
+                    return 4;
+                }
+                if !run.put(valid.index, 1) {
+                    return 4;
+                }
+                run.cycle();
+                if !run.put(valid.index, 0) {
+                    return 4;
+                }
+                match wait(&mut run, man.done.index, man.data.index) {
+                    None => return 5,
+                    Some(back) => {
+                        eprintln!("read {} at {}", back, at);
+                        if back != 0x11111111 * (at + 1) {
+                            return 6;
+                        }
+                    }
+                }
+                at += 1;
+            }
+            eprintln!("ok: four words written and read back");
+            0
+        }
+    }
+}

@@ -3,6 +3,7 @@ mod Buses ⦃this_target : ThisTarget⦄ where
 
 use Rattle.parts.crate.needs as needs
 use Rattle.parts.specs as specs
+from Rattle.parts.specs use flow_stays, stage_stays
 
 use Circuits.Circuit as logic
 from Circuits.Circuit use Circuit, signal_bits
@@ -13,19 +14,6 @@ from native.Bool use eqb
 from std.Bool use cond, ◌&&◌, ◌||◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-from Rattle.parts.types use flow-Flow, flow-StageEnds
-from Circuits.Growth use Extends, still_register_on
-
--- A stream that is in one circuit is in any circuit that grows out of it.
-flow_stays : {old new : Circuit} (f : flow-Flow) (bits : ℕ) → Extends old new
-    → specs.HasFlow old f bits → specs.HasFlow new f bits
-flow_stays f bits up has = (still_signal up has.0, has.1, still_signal up has.2, has.3)
-
--- So is a stage that is still to be filled.
-stage_stays : {old new : Circuit} (f : flow-Flow) (ends : flow-StageEnds) (bits : ℕ) → Extends old new
-    → specs.LacksStage old f ends bits → specs.LacksStage new f ends bits
-stage_stays f ends bits up lacks =
-  (still_register_on up lacks.0, lacks.1, still_register_on up lacks.2, lacks.3)
 
 -- The wire that says the read way is free to take a word.
 pub axi-subordinate-wire-r_free-requires {ᵍ} : needs.axi-subordinate-wire-r_free-requires-goal {ᵍ}

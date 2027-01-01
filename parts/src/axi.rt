@@ -161,8 +161,8 @@ pub struct Manager {
 pub fn slots(circuit: &mut Circuit, name: &str, places: u32) -> Slots
     requires places { logic.IsWidth places }
     ensures grows { Extends circuit.old circuit.new }
-    ensures has { specs.HasSlots circuit.new result }
-    ensures lacks { specs.LacksSlots circuit.new result }
+    ensures has { specs.HasSlots circuit.new result places }
+    ensures lacks { specs.LacksSlots circuit.new result places }
     ensures starts {
         (now : expr.Moment) → logic.Starts circuit.new now →
         (now.value result.aw.valid.index ≡ 0) × (now.value result.w.valid.index ≡ 0)
@@ -182,7 +182,10 @@ pub fn slots(circuit: &mut Circuit, name: &str, places: u32) -> Slots
 /// holds `bready` and `rready` at 1 for the subordinate, since a response can always be taken.
 pub fn drive(circuit: &mut Circuit, slots: Slots, request: Flow,
     awready: Signal, wready: Signal, arready: Signal, b: Flow, r: Flow) -> Manager
-    requires slots { specs.HasSlots circuit.old slots × specs.LacksSlots circuit.old slots }
+    requires slots {
+        specs.HasSlots circuit.old slots slots.aw.data.bits
+            × specs.LacksSlots circuit.old slots slots.aw.data.bits
+    }
     requires request {
         specs.HasFlow circuit.old request (37 + slots.aw.data.bits) × logic.IsWidth slots.aw.data.bits
     }
