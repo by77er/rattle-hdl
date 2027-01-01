@@ -1,0 +1,6 @@
+#!/bin/bash
+# glance FILE: what is wrong in one file of the logic, such as logic/src/Gates.antt, in a few lines. Nothing printed means
+# that it passes. Needs `tools/setup.sh --antt`. LINES is how many lines to show for each error.
+cd "$(dirname "$0")/.." || exit 1
+here=$PWD; folder=${1%/src/*}
+cd "$folder" && { "$here/antt/target/release/antt" check "src/${1##*/src/}" 2>/dev/null | python3 "$here/tools/proofs/goals.py" "${WIDTH:-220}" "${LINES_EACH:-5}" | head -"${MOST:-40}"; }

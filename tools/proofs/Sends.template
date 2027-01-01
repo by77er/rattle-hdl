@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sends ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use value_fits
+from Circuits.Circuit use Sound
+from Circuits.Expr use width
+from Circuits.Plain use power_held
+from Circuits.Growth use extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_settled, still_signal, still_starts
+use Rattle.uart.crate.needs as needs
+from Rattle.uart.specs use Offers, SenderKeeps, ahead
+from Prim.Native.Nat use ◌+◌, ◌<◌
+from native.Bits use two-pow-pos
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from Serial.Flops use sender_clock, sender_shows, sender_start
+
+pub send-sender-overflow_sub-shift {𝓁} : needs.send-sender-overflow_sub-shift-goal {𝓁}
+send-sender-overflow_sub-shift known = rw (power_held known.all.result 64 grind) (two-pow-pos known.all.result)
+
+pub send-sender-returns-clause-grows {𝓁} : needs.send-sender-returns-clause-grows-goal {𝓁}
+send-sender-returns-clause-grows known =
+@@ send-sender grows
+  grown
+
+pub send-sender-returns-clause-at {𝓁} : needs.send-sender-returns-clause-at-goal {𝓁}
+send-sender-returns-clause-at known =
+@@ send-sender grows
+  (rw (known.slice.ensures.value) at (still_signal to_wire_line known.wire-line.ensures.fits), rw (known.slice.ensures.value) at known.wire-line.ensures.at.1,
+   rw (known.equal.ensures.value) at (still_signal to_wire_idle known.wire-idle.ensures.fits), rw (known.equal.ensures.value) at known.wire-idle.ensures.at.1)
+
+pub send-sender-returns-clause-starts {𝓁} : needs.send-sender-returns-clause-starts-goal {𝓁}
+unfolding SenderKeeps ahead
+send-sender-returns-clause-starts known now starts =
+@@ send-sender starts
+  let all : known.all.result ≡ width known.args.word + 2 = grind in
+  let few : width known.args.word + 2 < 64 = grind in
+  sender_start _ _ _ _ _ known.requires.period starts_register_left starts_register_ticks
+    (starts_register_shift ∙ rw (all, power_held (width known.args.word + 2) 64 few) refl)
+
+pub send-sender-returns-clause-shows {𝓁} : needs.send-sender-returns-clause-shows-goal {𝓁}
+unfolding SenderKeeps ahead
+send-sender-returns-clause-shows known now settled keeps =
+@@ send-sender shows
+  sender_shows _ _ _ _ _ keeps is_wire_idle is_wire_line
+
+pub send-sender-returns-clause-moves {𝓁} : needs.send-sender-returns-clause-moves-goal {𝓁}
+unfolding SenderKeeps ahead Offers
+send-sender-returns-clause-moves known now next waiting follows keeps offers =
+@@ send-sender moves
+  let word = known.args.word in
+@@ send-sender grows
+@@ send-sender names
+  let all : known.all.result ≡ width known.args.word + 2 = grind in
+  let small = value_fits _ known.drive-3.ensures.sound (follows_settled follows) word (still_fits word grown known.requires.word.0) in
+  sender_clock known.args.period (width word) known.bits_for-count.result known.bits_for-time.result waiting _ _ _ _ _ known.requires.period known.bits_for-time.ensures.holds (rw all at known.bits_for-count.ensures.holds) small offers keeps
+    is_wire_offered is_wire_idle is_wire_last
+    (rw (all, bits_register_left, same_register_left) at is_drive_2) (rw (bits_register_ticks, same_register_ticks) at is_drive_3) (rw (known.width-bits.ensures.value, same_register_shift) at is_drive)

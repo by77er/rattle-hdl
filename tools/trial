@@ -1,0 +1,9 @@
+#!/bin/bash
+# trial TARGET: a quick check of a crate's own proofs, as in `tools/trial gates`: each error in a few lines, then the
+# goals that are left. The whole output goes to /tmp/trial-TARGET, which tools/facts reads. Only `bazel build` is a verdict.
+cd "$(dirname "$0")/.." || exit 1
+name=${1##*/}; out=/tmp/trial-$name
+bazel run --ui_event_filters=-info,-debug --noshow_progress "//$1:$name.dev" > "$out" 2>&1
+grep -v "has goals that its tactic" "$out" | grep -E "^error|passes" -A"${CONTEXT:-8}" \
+  | grep -vE "^ *\||^--$|^    goal|^ +[a-z_A-Z0-9-]+ : \{" | cut -c1-"${WIDTH:-300}" | head -"${MOST:-60}"
+grep -oE "^error: .* has goals|^    goal [^:]*" "$out" | head -40

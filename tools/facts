@@ -1,0 +1,4 @@
+#!/bin/bash
+# facts TARGET FUNCTION [WIDTH]: the names of the facts in each goal of a function, from the last `tools/trial TARGET`
+sed -n "/^error: .$2. has/,/if a goal/p" "/tmp/trial-${1##*/}" | grep -E "^ +[a-z][a-zA-Z0-9_-]* :|goal|inl|inr|is :" \
+  | grep -vE "ranges|drop-|dropped|borrow" | cut -c1-"${3:-170}"

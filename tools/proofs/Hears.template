@@ -1,0 +1,65 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Hears ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use one_fits, value_fits, zero_fits
+from Circuits.Circuit use Sound, signal_bits
+from Circuits.Expr use meaning, signal
+from Circuits.Growth use extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_register, still_settled, still_signal, still_starts
+use Rattle.uart.crate.needs as needs
+from Serial.Flops use receiver_clock, receiver_shows
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub receive-receiver-drive-requires {𝓁} : needs.receive-receiver-drive-requires-goal {𝓁}
+receive-receiver-drive-requires known =
+@@ receive-receiver close@drive known.requires known.all.is known.bits_for-count.ensures known.bits_for-time.ensures one_fits zero_fits
+
+pub receive-receiver-drive-2-requires {𝓁} : needs.receive-receiver-drive-2-requires-goal {𝓁}
+receive-receiver-drive-2-requires known =
+@@ receive-receiver close@drive-2 known.requires known.all.is known.bits_for-count.ensures known.bits_for-time.ensures one_fits zero_fits
+
+pub receive-receiver-drive-3-requires {𝓁} : needs.receive-receiver-drive-3-requires-goal {𝓁}
+receive-receiver-drive-3-requires known =
+@@ receive-receiver close@drive-3 known.requires known.all.is known.bits_for-count.ensures known.bits_for-time.ensures one_fits zero_fits
+
+pub receive-receiver-drive-4-requires {𝓁} : needs.receive-receiver-drive-4-requires-goal {𝓁}
+receive-receiver-drive-4-requires known =
+@@ receive-receiver close@drive-4 known.requires known.all.is known.bits_for-count.ensures known.bits_for-time.ensures one_fits zero_fits
+
+pub receive-receiver-returns-clause-grows {𝓁} : needs.receive-receiver-returns-clause-grows-goal {𝓁}
+receive-receiver-returns-clause-grows known =
+@@ receive-receiver grows
+  grown
+
+pub receive-receiver-returns-clause-at {𝓁} : needs.receive-receiver-returns-clause-at-goal {𝓁}
+receive-receiver-returns-clause-at known =
+@@ receive-receiver signals
+  (has_wire_valid ∙ ap some (bits_wire_valid ∙ bits_wire_ends), bits_wire_valid ∙ bits_wire_ends, has_wire_word ∙ ap some bits_wire_word, bits_wire_word,
+   has_wire_broken ∙ ap some (bits_wire_broken ∙ bits_wire_ends), bits_wire_broken ∙ bits_wire_ends)
+
+pub receive-receiver-returns-clause-starts {𝓁} : needs.receive-receiver-returns-clause-starts-goal {𝓁}
+receive-receiver-returns-clause-starts known now starts =
+@@ receive-receiver starts
+  (starts_register_left, starts_register_last)
+
+pub receive-receiver-returns-clause-shows {𝓁} : needs.receive-receiver-returns-clause-shows-goal {𝓁}
+receive-receiver-returns-clause-shows known now settled =
+@@ receive-receiver shows
+@@ receive-receiver signals
+  let grown = extends_trans known.register-left.ensures.grows to_register_left in
+  let final : Sound known.args.circuit.new = known.drive-4.ensures.sound in
+  let bit = rw (known.requires.line.1) at (value_fits _ final settled known.args.line (still_fits known.args.line grown known.requires.line.0)) in
+  receiver_shows known.args.bits (meaning now known.args.line) _ _ _ bit is_wire_level is_wire_look is_wire_ends is_wire_valid
+    (rw (bits_wire_level, known.requires.line.1) at is_wire_broken) is_wire_word
+
+pub receive-receiver-returns-clause-moves {𝓁} : needs.receive-receiver-returns-clause-moves-goal {𝓁}
+receive-receiver-returns-clause-moves known now next follows =
+@@ receive-receiver moves
+@@ receive-receiver signals
+  let grown = extends_trans known.register-left.ensures.grows to_register_left in
+  let final : Sound known.args.circuit.new = known.drive-4.ensures.sound in
+  let bit = rw (known.requires.line.1) at (value_fits _ final (follows_settled follows) known.args.line (still_fits known.args.line grown known.requires.line.0)) in
+  receiver_clock known.args.period known.args.half known.args.bits known.bits_for-count.result known.bits_for-time.result (meaning now known.args.line) _ _ _ _
+    bit (rw (bits_register_last) at (value_fits _ final (follows_settled follows) (signal _ _) has_register_last)) (rw (bits_register_left) at (value_fits _ final (follows_settled follows) (signal _ _) has_register_left)) (rw (bits_register_ticks) at (value_fits _ final (follows_settled follows) (signal _ _) has_register_ticks)) is_wire_level is_wire_idle is_wire_look is_wire_falls (rw (known.all.is) at is_wire_gives_up)
+    (rw (known.all.is, bits_register_left, same_register_left) at is_drive) (rw (bits_register_ticks, same_register_ticks) at is_drive_2)
+    (rw (same_register_seen) at is_drive_3) (rw (same_register_last) at is_drive_4)
