@@ -394,6 +394,13 @@ pub eqb-flip : (a b : ℕ) → eqb a b ≡ eqb b a
 eqb-flip a b = grind
 
 -- Register 0 is never written: an instruction that names it writes nothing.
+pub rd_not_zero : (w : ℕ) → writes w ≡ true → eqb (rd w) 0 ≡ false
+rd_not_zero w writing = sorted (eqb (rd w) 0) refl
+  where
+    sorted : (named : Bool) → eqb (rd w) 0 ≡ named → eqb (rd w) 0 ≡ false
+    sorted true e = absurd (grind only (rw (e) at writing))
+    sorted false e = e
+
 pub writes_rd : (w : ℕ) (t : Bool) → not (eqb (rd w) 0) && writes w && t ≡ writes w && t
 writes_rd w t = sorted (eqb (rd w) 0) refl
   where

@@ -6,7 +6,7 @@ from Circuits.Expr use Moment, meaning
 use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
-    op_reg, op_store, and_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
+    op_reg, op_store, and_left, and_right, not_true, rd_not_zero, and_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
     address_of, store_value, result_of, writes_rd, eqb-flip, loaded
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
@@ -609,6 +609,10 @@ after_x now d =
 -- core elsewhere; where it is, the edge throws the front away, and those clauses say nothing.
 pub record DeepHolds (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
   pub zero : now.word d.regs.index 0 ≡ 0
+  -- What decode read out of the register file is what the file holds now: the write it was read on top of has
+  -- landed since, and anything newer is still in flight, where the forwarding paths find it.
+  pub x_first : now.value d.issued.first.index ≡ now.word d.regs.index (rs1 (x_word now d))
+  pub x_second : now.value d.issued.second.index ≡ now.word d.regs.index (rs2 (x_word now d))
   pub x_place : eqb (now.value d.issued.valid.index) 1 ≡ true
       → now.value d.issued.pc.index ≡ (after_m now d).pc
   pub d_place : eqb (now.value d.fetched.valid.index) 1 ≡ true → deep_leaves now d ≡ false
@@ -652,8 +656,7 @@ pub record DeepHolds (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 
       ≡ cond (Risc.writes (now.value d.retiring.ir.index) && eqb (now.value d.retiring.valid.index) 1) 1 0
   -- A load's word is not worked out until the end of the memory stage, so nothing in execute may be waiting on
   -- it. The stall is what keeps this true: it holds decode back for the clock where it would have been.
-  pub no_load_use : eqb (now.value d.accessing.valid.index) 1 ≡ true
-      → eqb (opcode (now.value d.accessing.ir.index)) op_load ≡ true
+  pub no_load_use : eqb (opcode (now.value d.accessing.ir.index)) op_load ≡ true
       → eqb (now.value d.issued.valid.index) 1 ≡ true
       → (aims_at_reg now d.accessing (rs1 (x_word now d)) ≡ false)
         × (aims_at_reg now d.accessing (rs2 (x_word now d)) ≡ false)
@@ -674,9 +677,7 @@ pub record DeepFits (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 w
 -- happens to it, and nothing else does; a bubble there leaves it where it was. The core has the rest right again
 -- on the next clock, so the two together say the core runs the program, one instruction to a clock where it can.
 pub record DeepRuns (now next : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
-  pub place : (seen next d).pc ≡ (after_m now d).pc
-  pub regs : (i : ℕ) → (seen next d).reg i ≡ (after_m now d).reg i
-  pub memory : (a : ℕ) → (seen next d).memory a ≡ (after_m now d).memory a
+  pub ran : seen next d ≡ after_m now d
   pub holds : DeepHolds next d places
 
 -- The memory after the edge is the memory after the memory stage's instruction: a store lands where that
@@ -828,6 +829,151 @@ deep_ran_place now next d places holds step = sorted (eqb (now.value d.issued.va
             ap (λ t. cond t ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc)) empty in
           fresh ∙ holds.place gone ∙ unfetched ∙ no_x
 
+
+-- The machine the core stands for after the edge is the machine after the memory stage's instruction: the place,
+-- the registers and the memory, all at once. This is the clock's whole effect on the machine.
+pub deep_ran : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → seen next d ≡ after_m now d
+deep_ran now next d places holds fits step =
+  λ i. record
+    { pc = deep_ran_place now next d places holds step i
+    ; reg = λ x. deep_ran_regs now next d places holds fits step x i
+    ; memory = λ a. deep_ran_memory now next d places holds fits step a i
+    }
+
+-- Whether a stage is about to write a register comes down to the instruction it carries: whether that writes a
+-- register at all, and whether it is this one. `writes` is false for register 0, so that case needs no saying.
+pub aim_shape : (now : Moment) (d : pipeline-Deep) (places : ℕ) → DeepHolds now d places → (r : ℕ)
+    → eqb (now.value d.accessing.valid.index) 1 ≡ true
+    → aims_at_reg now d.accessing r
+      ≡ Risc.writes (now.value d.accessing.ir.index)
+        && eqb (Risc.rd (now.value d.accessing.ir.index)) r
+aim_shape now d places holds r live =
+  rw (holds.m_rd, holds.m_writes, live,
+      and_right_true (Risc.writes (now.value d.accessing.ir.index)),
+      bit_test (Risc.writes (now.value d.accessing.ir.index)),
+      and_right_true (not (eqb (Risc.rd (now.value d.accessing.ir.index)) 0)
+        && Risc.writes (now.value d.accessing.ir.index)),
+      writes_rd (now.value d.accessing.ir.index) (eqb (Risc.rd (now.value d.accessing.ir.index)) r))
+    refl
+
+-- What execute works with is what the machine would read: the memory stage's word where that stage is about to
+-- write the register, then writeback's, and otherwise the file's own, which is what decode read out of it. This
+-- is the forwarding, and it leans on there being no load in the memory stage that execute is waiting for.
+pub deep_reads : (now : Moment) (d : pipeline-Deep) (places : ℕ) → DeepHolds now d places
+    → eqb (now.value d.issued.valid.index) 1 ≡ true
+    → (deep_a now d ≡ value_of (after_m now d) (rs1 (x_word now d)))
+      × (deep_b now d ≡ value_of (after_m now d) (rs2 (x_word now d)))
+deep_reads now d places holds live =
+  ( one (rs1 (x_word now d)) (now.value d.issued.first.index) holds.x_first
+      (λ is_load. (holds.no_load_use is_load live).0)
+  , one (rs2 (x_word now d)) (now.value d.issued.second.index) holds.x_second
+      (λ is_load. (holds.no_load_use is_load live).1)
+  )
+  where
+    word : ℕ
+    word = now.value d.accessing.ir.index
+
+    shape : (r : ℕ) → eqb (now.value d.accessing.valid.index) 1 ≡ true
+        → aims_at_reg now d.accessing r ≡ Risc.writes word && eqb (Risc.rd word) r
+    shape r live_m = aim_shape now d places holds r live_m
+
+    -- where the memory stage is not about to write this register, the machine after it holds what it held
+    no_aim : (r : ℕ) → aims_at_reg now d.accessing r ≡ false
+        → (after_m now d).reg r ≡ (seen now d).reg r
+    no_aim r astray = sorted (eqb (now.value d.accessing.valid.index) 1) refl
+      where
+        sorted : (live_m : Bool) → eqb (now.value d.accessing.valid.index) 1 ≡ live_m
+            → (after_m now d).reg r ≡ (seen now d).reg r
+        sorted false away = rw (away) refl
+        sorted true live_m =
+          rw (live_m, ← eqb-flip (Risc.rd word) r,
+              ← cond_swap (Risc.writes word) (eqb (Risc.rd word) r) _ _,
+              sym (shape r live_m) ∙ astray)
+            refl
+
+    -- and where it is, the word it leaves is the word that instruction works out
+    aimed : (r : ℕ) → aims_at_reg now d.accessing r ≡ true
+        → eqb (opcode word) op_load ≡ false
+        → now.value d.accessing.value.index ≡ value_of (after_m now d) r
+    aimed r aiming plain = sorted (eqb (now.value d.accessing.valid.index) 1) refl
+      where
+        sorted : (live_m : Bool) → eqb (now.value d.accessing.valid.index) 1 ≡ live_m
+            → now.value d.accessing.value.index ≡ value_of (after_m now d) r
+        sorted false away =
+          let never : aims_at_reg now d.accessing r ≡ false =
+            rw (away, and_right_false (not (eqb (now.value d.accessing.rd.index) 0)
+                && eqb (now.value d.accessing.writes.index) 1))
+              refl in
+          absurd (grind only (aiming, never))
+        sorted true live_m =
+          let both : Risc.writes word && eqb (Risc.rd word) r ≡ true = sym (shape r live_m) ∙ aiming in
+          let writing : Risc.writes word ≡ true =
+            and_left (Risc.writes word) (eqb (Risc.rd word) r) both in
+          let names : r ≡ Risc.rd word =
+            sym ((eqb-eq-true_iff (Risc.rd word) r).0
+              (and_right (Risc.writes word) (eqb (Risc.rd word) r) both)) in
+          let not_zero : eqb r 0 ≡ false = rw (names) (rd_not_zero word writing) in
+          let same : eqb r (Risc.rd word) ≡ true = (eqb-eq-true_iff r (Risc.rd word)).1 names in
+          rw (live_m, same, not_zero, writing, holds.m_value live_m plain, plain) refl
+
+    -- with the memory stage out of the way, writeback's word, and otherwise the file's
+    later : (r read : ℕ) → read ≡ now.word d.regs.index r
+        → cond (aims_at_reg now d.retiring r) (now.value d.retiring.value.index) read
+          ≡ value_of (seen now d) r
+    later r read was = sorted (aims_at_reg now d.retiring r) refl
+      where
+        not_zero-r : aims_at_reg now d.retiring r ≡ true → eqb r 0 ≡ false
+        not_zero-r aiming =
+          rw (← ((eqb-eq-true_iff (now.value d.retiring.rd.index) r).0
+              (and_right (not (eqb (now.value d.retiring.rd.index) 0)
+                  && eqb (now.value d.retiring.writes.index) 1
+                  && eqb (now.value d.retiring.valid.index) 1)
+                (eqb (now.value d.retiring.rd.index) r) aiming)))
+            (not_true (eqb (now.value d.retiring.rd.index) 0)
+              (and_left (not (eqb (now.value d.retiring.rd.index) 0))
+                (eqb (now.value d.retiring.writes.index) 1)
+                (and_left (not (eqb (now.value d.retiring.rd.index) 0)
+                    && eqb (now.value d.retiring.writes.index) 1)
+                  (eqb (now.value d.retiring.valid.index) 1)
+                  (and_left (not (eqb (now.value d.retiring.rd.index) 0)
+                      && eqb (now.value d.retiring.writes.index) 1
+                      && eqb (now.value d.retiring.valid.index) 1)
+                    (eqb (now.value d.retiring.rd.index) r) aiming))))
+
+        zero_too : (named : Bool) → eqb r 0 ≡ named
+            → now.word d.regs.index r ≡ cond (eqb r 0) 0 (now.word d.regs.index r)
+        zero_too true e = rw (e, (eqb-eq-true_iff r 0).0 e) holds.zero
+        zero_too false e = rw (e) refl
+
+        sorted : (aims : Bool) → aims_at_reg now d.retiring r ≡ aims
+            → cond (aims_at_reg now d.retiring r) (now.value d.retiring.value.index) read
+              ≡ value_of (seen now d) r
+        sorted true aiming = rw (aiming, not_zero-r aiming) refl
+        sorted false astray = rw (astray, was) (zero_too (eqb r 0) refl)
+
+    one : (r read : ℕ) → read ≡ now.word d.regs.index r
+        → (eqb (opcode word) op_load ≡ true → aims_at_reg now d.accessing r ≡ false)
+        → cond (aims_at_reg now d.accessing r) (now.value d.accessing.value.index)
+            (cond (aims_at_reg now d.retiring r) (now.value d.retiring.value.index) read)
+          ≡ value_of (after_m now d) r
+    one r read was no_use = sorted (aims_at_reg now d.accessing r) refl
+      where
+        plain_load : aims_at_reg now d.accessing r ≡ true → eqb (opcode word) op_load ≡ false
+        plain_load aiming = sorted_load (eqb (opcode word) op_load) refl
+          where
+            sorted_load : (is_load : Bool) → eqb (opcode word) op_load ≡ is_load
+                → eqb (opcode word) op_load ≡ false
+            sorted_load true reads = absurd (grind only (aiming, no_use reads))
+            sorted_load false plain = plain
+
+        sorted : (aims : Bool) → aims_at_reg now d.accessing r ≡ aims
+            → cond (aims_at_reg now d.accessing r) (now.value d.accessing.value.index)
+                (cond (aims_at_reg now d.retiring r) (now.value d.retiring.value.index) read)
+              ≡ value_of (after_m now d) r
+        sorted true aiming = rw (aiming) (aimed r aiming (plain_load aiming))
+        sorted false astray = rw (astray, no_aim r astray) (later r read was)
 
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
