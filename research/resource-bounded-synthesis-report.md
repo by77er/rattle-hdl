@@ -219,6 +219,15 @@ the product in moment `t + 1 + steps`, which at eight steps is `t + 9`. Under a 
 consumer that always takes, acceptances are two clocks apart for the parallel one and `steps + 2` — ten — for the
 iterative one.
 
+**The handshake, and `parts/src/flow.rt`.** The brief asks for the existing ready/valid part to be used where
+practical. The convention it fixes is used — a word moves on a clock at which both `valid` and `ready` are 1, and
+neither side waits on the other to speak first — but its `stage` is not instantiated, because a `stage` is a buffer
+between two parts and there is nothing here for it to buffer: the handshake is the multiplier's own registers. A
+`stage` in front of the operands or behind the product would add a clock of latency and a word of registers to hide a
+handshake the registers already implement. What *would* be worth reusing is `flow.rt`'s own specification, so that a
+`Promised` multiplier and a `stage` could be composed and the latencies added; that is not done, and the two
+specifications do not yet meet.
+
 **The three latencies, kept apart.** Availability latency is proved, and is the `wait` above. Initiation interval is
 proved, as `again` and `direct_again` in `Circuits.Multiply`, conditional on sustained readiness, which is the only
 form it can take. Transfer latency — from acceptance to the consumer actually taking the word — is *not* bounded, and
