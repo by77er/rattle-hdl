@@ -150,6 +150,33 @@ pub struct Between {
     pub turn: Signal,
 }
 
+/// Two streams into one, the first always ahead of the second: fixed priority, and no state. Where neither side
+/// should be left waiting for ever, use `between`, which takes turns and proves it.
+pub fn ahead(circuit: &mut Circuit, first: Flow, second: Flow, out_ready: Signal) -> Between
+    requires first { specs.HasFlow circuit.old first first.data.bits }
+    requires second { specs.HasFlow circuit.old second first.data.bits }
+    requires ready { logic.signal_bits circuit.old out_ready.index ≡ Some 1 × out_ready.bits ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has {
+        specs.HasFlow circuit.new result.out first.data.bits
+        × (logic.signal_bits circuit.new result.first_ready.index ≡ Some 1)
+        × (result.first_ready.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.second_ready.index ≡ Some 1)
+        × (result.second_ready.bits ≡ 1)
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.first_ready.index ≡ specs.both now first.valid out_ready
+    }
+{
+    let valid = circuit.wire("valid", or(first.valid.get(), second.valid.get()));
+    let data = circuit.wire("data", mux(first.valid.get(), first.data.get(), second.data.get()));
+    let first_ready = circuit.wire("ready", and(first.valid.get(), out_ready.get()));
+    let waiting = circuit.wire("waiting", and(not(first.valid.get()), second.valid.get()));
+    let second_ready = circuit.wire("ready", and(waiting.get(), out_ready.get()));
+    Between { out: Flow { valid, data }, first_ready, second_ready, turn: first.valid }
+}
+
 /// Lets two streams take turns at one consumer, so that neither can be shut out.
 ///
 /// Whoever was served last gives up its priority, so a stream that keeps a word ready waits at most one word of the

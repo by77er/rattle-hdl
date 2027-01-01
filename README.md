@@ -23,11 +23,11 @@ Whoever calls it reasons from that and not from the registers inside.
 |---|---|
 | [`logic/`](logic/src) | What a circuit is and means, in AnTT: [expressions](logic/src/Expr.antt), [circuits](logic/src/Circuit.antt), the [SystemVerilog subset](logic/src/Verilog.antt) |
 | [`hdl/`](hdl/src) | Circuits and expressions as Rattle values, and the writer of SystemVerilog |
-| [`parts/`](parts/src) | Counters, queues, delays, synchronisers and edge detectors |
+| [`parts/`](parts/src) | Counters, queues, delays, synchronisers, edge detectors, registers that wait, shift registers, clock dividers, ready/valid streams and an AXI4-Lite bus |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
 | [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
-| [`examples/`](examples) | A decade counter, the UART, a small memory and the counter as gates, written out as SystemVerilog, and the counter run in the simulator |
+| [`examples/`](examples) | A decade counter, the UART, a small memory and the counter as gates, written out as SystemVerilog, and the counter and a bus run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -78,6 +78,10 @@ There are no Bazel tests: building a library checks its proofs.
 | A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit with no memory and one clock, which is all that `lower` accepts |
 | The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
 | A comparison of two words read as signed numbers is the order on antt's own integers. | Proved in [`Signed.antt`](logic/src/Signed.antt) |
+| A stream holds its word until the other side takes it, on both sides of the AXI4-Lite bus, at every clock of a run. | Proved, as [`ObeysBus`](parts/specs/Lib.antt) over a run, from what each side promises one clock at a time |
+| Two streams taking turns at one consumer: neither waits longer than one word of the other's. | Proved |
+| A write over the bus leaves the word the strobes ask for, and a read gives what the memory holds. | Proved of the subordinate's own signals, one clock at a time |
+| Words written over the bus come back when they are read. | Tested, by `examples/bus` in the simulator |
 | An arithmetic right shift keeps the sign. | Neither proved nor tested. The circuit is built; what it means is not proved yet |
 | A register on a clock that comes in from outside moves only on that clock's edge. | Proved, for any pattern of edges |
 | A signal of one clock read in another settles. | Assumed, as metastability is. Nothing yet refuses such a circuit |

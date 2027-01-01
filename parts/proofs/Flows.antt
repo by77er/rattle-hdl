@@ -122,3 +122,17 @@ flow-joined-returns-clause-shows known = λ now settled.
           ready_fits high_fits)
       at (known.wire-low_ready.ensures.holds now settled)
   )
+
+-- The wire that says the stream that is ahead has its word taken.
+pub flow-ahead-returns-clause-shows {ᵍ} : needs.flow-ahead-returns-clause-shows-goal {ᵍ}
+flow-ahead-returns-clause-shows known = λ now settled.
+  let after = extends_trans known.wire-waiting.ensures.grows known.wire-second_ready.ensures.grows in
+  let whole = extends_trans known.wire-valid.ensures.grows (extends_trans known.wire-data.ensures.grows
+      (extends_trans known.wire-first_ready.ensures.grows after)) in
+  let raw = rw (known.and.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value)
+      at (known.wire-first_ready.ensures.holds now (still_settled after settled)) in
+  anded known.args.circuit.new now known.wire-first_ready.result.index
+    known.args.first.valid.index known.args.out_ready.index
+    known.wire-second_ready.ensures.sound settled
+    (still_signal whole known.requires.first.0) (still_signal whole known.requires.ready.0) raw
+

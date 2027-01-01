@@ -38,10 +38,19 @@ Done:
   meaning** (`Follows`), with the invariants carried as ghost fields. `vcd.rt` writes the waves. `examples/run_counter` runs the
   decade counter and prints both. The logic it rests on is `logic/src/Values.antt` (settling) and `logic/src/Edges.antt` (the
   edge). What is not there: memories are not in the dump, nothing reads a dump back, and there is no test bench language.
+- The rest of the library, section 7 (`parts/`): registers with enable and clear and a set/clear latch (`hold.rt`), shift
+  registers, clock dividers and baud ticks, the skid buffer (`queue.rt`), ready/valid streams (`flow.rt`): `stage` and `feed`,
+  which is where the handshake rules are proved once and for all, `forked`, `joined`, `ahead` (fixed priority) and `between`
+  (taking turns, with `waits_one` for fairness), and AXI4-Lite on both sides (`axi.rt`): `subordinate` is a memory on the bus,
+  `slots` and `drive` are the manager, and `specs.ObeysBus` with `bus_holds` puts the two sides' promises together as the bus
+  rules over a whole run. `examples/bus` wires the two together, writes four words and reads them back in the simulator, and
+  writes the whole thing out as SystemVerilog, which `tests/outside.sh` lints and synthesises.
+  **What is not said:** nothing is promised about the manager's `ready` and `done` wires beyond their width, which a proof of
+  progress through the bus would need; and a response is always OKAY, since nothing can go wrong in what is here.
 - Memories that start with known words, section 4's third point: `memory_with`, an `initial` block in the written text, and
   `Made`, what the circuit says of the moment it is made, proved of that text by `made` in `logic/src/Faithful.antt`.
 
-In progress: nothing. The last thing done was the simulator; the next is whatever the order below names, which is section 7.
+In progress: nothing. The last thing done was the rest of the library; the next is the core, section 8.
 
 ## What to build, in order
 
@@ -52,7 +61,7 @@ Items and moments are about to change, and the proof about gates goes through ev
 Turning expressions into gates hardly depends on that and can be done at any time.
 
 Modules turned out not to change the items at all (section 3 says why), and memories and clocks are in, so the new core of the
-language is settled but for the rest of section 2, which adds no items. **The order from here: section 7, then 8.** The gates are done but for memories as flops
+language is settled but for the rest of section 2, which adds no items. **The order from here: section 8.** The gates are done but for memories as flops
 (step 2), which only the UART as gates waits on, and the simulator is in. What is left of 2, 3 and 5 changes nothing that the proofs about items go through, so it can be slotted in
 wherever: nothing waits on it.
 
@@ -158,9 +167,8 @@ test benches in Rattle instead of SystemVerilog.
 
 ### 7. The rest of the library
 
-- Registers with enable and clear, shift registers, clock dividers and baud ticks, memories.
-- Ready/valid: pipeline stages, skid buffers, fork, join, arbiters with fixed priority and round robin, with fairness proved.
-- A bus: AXI4-Lite first, both sides, with its rules as a predicate on runs.
+Done; see "Where it stands". Memories as a part of their own were not needed: `circuit.memory` with `queue.rt` and `axi.rt`
+covers what the core wants.
 
 ### 8. A RISC-V core
 
