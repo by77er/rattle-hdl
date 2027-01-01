@@ -57,7 +57,7 @@ statements_of _ _ (clock _) = []
 statements_of c _ (output n e) = [ verilog.assign n (code_of c e) ]
 statements_of c i (wire n e) = [ verilog.declare (width e) (numbered n i), verilog.assign (numbered n i) (code_of c e) ]
 statements_of _ i (register n _ bits _) = [ verilog.declare bits (numbered n i) ]
-statements_of _ i (memory n _ bits places _) = [ verilog.declare_memory bits places (numbered n i) ]
+statements_of _ i (memory n _ bits places first) = [ verilog.declare_memory bits places (numbered n i) first ]
 statements_of c _ (drive r which e) =
   [ verilog.clocked (clock_name c which) (name_at c r) (first_of (get_elem? c r)) (code_of c e) ]
 statements_of c _ (write m which enable address value) =

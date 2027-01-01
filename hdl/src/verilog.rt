@@ -42,7 +42,7 @@ fn push_item_name(out: &mut Vec<u8>, i: usize, item: &Item)
         Item::Output(name, _) => push(out, name.as_bytes()),
         Item::Wire(name, _) => push_numbered(out, name.as_bytes(), i),
         Item::Register(name, _, _, _) => push_numbered(out, name.as_bytes(), i),
-        Item::Memory(name, _, _, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Memory(name, _, _, _, _) => push_numbered(out, name.as_bytes(), i),
         Item::Drive(_, _, _) => {}
         Item::Write(_, _, _, _, _) => {}
     }
@@ -176,7 +176,7 @@ fn push_declare(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize)
 
 fn push_declare_memory(out: &mut Vec<u8>, bits: u32, places: u32, name: &[u8], i: usize)
     requires { 0 < bits × places ≤ 32 }
-    ensures { out.new ≡ out.old ++ verilog.statement_text (verilog.declare_memory bits places (written.numbered name.now i)) }
+    ensures { out.new ≡ out.old ++ verilog.memory_text (written.numbered name.now i) bits places }
 {
     push(out, b"  ");
     push_declaration(out, bits);
@@ -184,6 +184,40 @@ fn push_declare_memory(out: &mut Vec<u8>, bits: u32, places: u32, name: &[u8], i
     push(out, b" [0:");
     push_number(out, (1u64 << places) - 1);
     push(out, b"];\n");
+}
+
+/// One line of the `initial` block that fills a memory.
+fn push_words(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize, place: usize, words: &[u64])
+    requires room { place + length words.now < 2 ^ 64 }
+    ensures { out.new ≡ out.old ++ verilog.words_text (written.numbered name.now i) bits place words.now }
+{
+    match words {
+        [] => {}
+        [word, rest @ ..] => {
+            push(out, b"    ");
+            push_numbered(out, name, i);
+            push(out, b"[");
+            push_number(out, place as u64);
+            push(out, b"] = ");
+            push_literal(out, bits, *word);
+            push(out, b";\n");
+            push_words(out, bits, name, i, place + 1, rest);
+        }
+    }
+}
+
+/// The `initial` block of a memory that starts with known words.
+fn push_first(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize, first: &Option<Vec<u64>>)
+    ensures { out.new ≡ out.old ++ verilog.first_text (written.numbered name.now i) bits first.now }
+{
+    match first {
+        None => {}
+        Some(words) => {
+            push(out, b"  initial begin\n");
+            push_words(out, bits, name, i, 0, words);
+            push(out, b"  end\n");
+        }
+    }
 }
 
 fn push_assign(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item, e: &Expr)
@@ -295,7 +329,10 @@ fn push_statements(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item)
             push_assign(out, circuit, i, item, e);
         }
         Item::Register(name, _, bits, _) => push_declare(out, *bits, name.as_bytes(), i),
-        Item::Memory(name, _, bits, places) => push_declare_memory(out, *bits, *places, name.as_bytes(), i),
+        Item::Memory(name, _, bits, places, first) => {
+            push_declare_memory(out, *bits, *places, name.as_bytes(), i);
+            push_first(out, *bits, name.as_bytes(), i, first);
+        }
         Item::Drive(r, which, e) => push_drive(out, circuit, *r, which, e),
         Item::Write(m, which, enable, address, value) => push_write(out, circuit, *m, which, enable, address, value),
     }
@@ -464,7 +501,7 @@ fn keeps(item: &Item) -> bool
 {
     match item {
         Item::Register(_, _, _, _) => true,
-        Item::Memory(_, _, _, _) => true,
+        Item::Memory(_, _, _, _, _) => true,
         _ => false,
     }
 }

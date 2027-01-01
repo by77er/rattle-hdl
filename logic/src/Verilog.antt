@@ -7,6 +7,7 @@ from Circuits.Expr use Math, Shift, Test, add, both, compute, differ, either, eq
 from Circuits.Text use ascii, decimal
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from native.Bool use eqb, leb
+from native.List use get_or
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -29,7 +30,7 @@ pub data Code : Type 0 where
 
 pub data Statement : Type 0 where
   declare : (bits : ℕ) → Name → Statement
-  declare_memory : (bits places : ℕ) → Name → Statement
+  declare_memory : (bits places : ℕ) → Name → (first : Option (List ℕ)) → Statement
   assign : Name → Code → Statement
   clocked : (clock : Name) → Name → (first : Option (ℕ × ℕ)) → Code → Statement
   clocked_write : (clock : Name) → Name → (enable address value : Code) → Statement
@@ -84,6 +85,20 @@ logic_text bits = ascii "logic [" ++ decimal (bits - 1) ++ ascii ":0] "
 abbrev pub edge_text : Name → List ℕ
 edge_text k = ascii "  always_ff @(posedge " ++ k ++ ascii ") "
 
+-- The `initial` block that fills a memory when the circuit is made.
+abbrev pub words_text : Name → (bits index : ℕ) → List ℕ → List ℕ
+words_text _ _ _ [] = []
+words_text n bits i (w ∷ rest) =
+  ascii "    " ++ n ++ ascii "[" ++ decimal i ++ ascii "] = " ++ number_text bits w ++ ascii ";\n"
+  ++ words_text n bits (suc i) rest
+
+abbrev pub memory_text : Name → (bits places : ℕ) → List ℕ
+memory_text n bits places = ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" ++ decimal (2 ^ places - 1) ++ ascii "];\n"
+
+abbrev pub first_text : Name → (bits : ℕ) → Option (List ℕ) → List ℕ
+first_text _ _ none = []
+first_text n bits (some first) = ascii "  initial begin\n" ++ words_text n bits 0 first ++ ascii "  end\n"
+
 -- What a write says, after its clock's edge.
 abbrev pub write_text : Name → (enable address value : Code) → List ℕ
 write_text n enable address value =
@@ -92,8 +107,7 @@ write_text n enable address value =
 
 abbrev pub statement_text : Statement → List ℕ
 statement_text (declare bits n) = ascii "  " ++ logic_text bits ++ n ++ ascii ";\n"
-statement_text (declare_memory bits places n) =
-  ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" ++ decimal (2 ^ places - 1) ++ ascii "];\n"
+statement_text (declare_memory bits places n first) = memory_text n bits places ++ first_text n bits first
 statement_text (assign n a) = ascii "  assign " ++ n ++ ascii " = " ++ code_text a ++ ascii ";\n"
 statement_text (clocked k n none a) = edge_text k ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
 statement_text (clocked k n (some first) a) =
@@ -182,7 +196,7 @@ port_bits (output bits n ∷ rest) x = cond (same n x) (some bits) (port_bits re
 abbrev pub body_bits : List Statement → Name → Option ℕ
 body_bits [] _ = none
 body_bits (declare bits n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
-body_bits (declare_memory bits _ n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
+body_bits (declare_memory bits _ n _ ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
 body_bits (assign _ _ ∷ rest) x = body_bits rest x
 body_bits (clocked _ _ _ _ ∷ rest) x = body_bits rest x
 body_bits (clocked_write _ _ _ _ _ ∷ rest) x = body_bits rest x
@@ -238,7 +252,7 @@ stores sizes now bits a = gives sizes now (max bits (own_size sizes a)) a % 2 ^ 
 -- waits on any other clock stays as it was.
 abbrev pub Says : (Name → ℕ) → Statement → (ticks : Name → Bool) → (now next : Nets) → Type 0
 Says _ (declare bits n) _ now _ = now.value n < 2 ^ bits
-Says _ (declare_memory bits _ n) _ now _ = (place : ℕ) → now.word n place < 2 ^ bits
+Says _ (declare_memory bits _ n _) _ now _ = (place : ℕ) → now.word n place < 2 ^ bits
 Says sizes (assign n a) _ now _ = now.value n ≡ stores sizes now (sizes n) a
 Says sizes (clocked k n none a) ticks now next =
   next.value n ≡ cond (ticks k) (stores sizes now (sizes n) a) (now.value n)
@@ -254,6 +268,20 @@ Says sizes (clocked_write k n enable address value) ticks now next =
         (cond (eqb place (gives sizes now (own_size sizes address) address)) (stores sizes now (sizes n) value) (now.word n place)))
       (now.word n place)
 
+-- What a statement puts there when the circuit is made. An `initial` assignment to a variable of so many bits cuts
+-- what is wider, as any assignment does.
+abbrev pub Begins : Statement → (now : Nets) → Type 0
+Begins (declare_memory bits _ n (some first)) now = (place : ℕ) → now.word n place ≡ get_or first place 0 % 2 ^ bits
+Begins (declare_memory _ _ _ none) _ = Unit
+Begins (declare _ _) _ = Unit
+Begins (assign _ _) _ = Unit
+Begins (clocked _ _ _ _) _ = Unit
+Begins (clocked_write _ _ _ _ _) _ = Unit
+
+abbrev pub AllBegin : List Statement → (now : Nets) → Type 0
+AllBegin [] _ = Unit
+AllBegin (s ∷ rest) now = Begins s now × AllBegin rest now
+
 abbrev pub PortSays : Port → (now : Nets) → Type 0
 PortSays (input bits n) now = now.value n < 2 ^ bits
 PortSays (output bits n) now = now.value n < 2 ^ bits
@@ -265,6 +293,10 @@ AllSay sizes (s ∷ rest) ticks now next = Says sizes s ticks now next × AllSay
 abbrev pub AllPortsSay : List Port → (now : Nets) → Type 0
 AllPortsSay [] _ = Unit
 AllPortsSay (p ∷ rest) now = PortSays p now × AllPortsSay rest now
+
+-- What the module's `initial` blocks put there, in the moment the circuit is made.
+abbrev pub Filled : Module → (now : Nets) → Type 0
+Filled m now = AllBegin m.body now
 
 -- One step of a module, in which the clocks in `ticks` have an edge.
 abbrev pub Runs : Module → (ticks : Name → Bool) → (now next : Nets) → Type 0

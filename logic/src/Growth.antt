@@ -1,12 +1,12 @@
 -- What was true of a circuit stays true as it grows.
 
 from Circuits.Circuit use
-    Allows, Circuit, Clock, Fits, Follows, Holds, IsClock, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, Item, Moves, Settled, Sound,
+    Allows, Circuit, Clock, Fits, Follows, Holds, IsClock, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, Item, Made, Moves, Settled, Sound,
     Starts, Steps, clock, item_bits, sets, times_set, memory, register, signal_bits
 from Circuits.Expr use
     Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, get_elem?-eq-none, length, length-append, take, take-append-drop, take-append_of_le, drop
+from native.List use get_or, get_elem?, get_elem?-eq-none, length, length-append, take, take-append-drop, take-append_of_le, drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -177,6 +177,17 @@ pub last_starts : (c : Circuit) (name : List ℕ) (which : Clock) (bits first : 
     → Starts (c ++ [ register name which bits (some first) ]) now → now.value (length c) ≡ first
 unfolding Starts
 last_starts c name which bits first s = s (length c) (register name which bits (some first)) (at_end c _)
+
+pub last_made : (c : Circuit) (name : List ℕ) (which : Clock) (bits places : ℕ) (first : List ℕ) {now : Moment}
+    → Made (c ++ [ memory name which bits places (some first) ]) now
+    → (place : ℕ) → now.word (length c) place ≡ get_or first place 0
+unfolding Made
+last_made c name which bits places first m = m (length c) (memory name which bits places (some first)) (at_end c _)
+
+-- What the circuit held when it was made, it held when it was shorter.
+pub made_before : (old : Circuit) (more : Circuit) {now : Moment} → Made (old ++ more) now → Made old now
+unfolding Made
+made_before old more m i item at = m i item (stays_at old more i at)
 
 pub sound_empty : Sound []
 unfolding Sound

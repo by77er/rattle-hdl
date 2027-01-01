@@ -3,20 +3,21 @@
 from Circuits.Bounds use at_or_not, meaning_fits
 from Circuits.Circuit use
     IsMemory, IsMemoryOn, Allows, Circuit, Clock, Complete, Fits, Holds, Item, Moves, Settled, Sound, StartsAt, Starts, Steps, clock, drive,
-    input, item_bits, memory, output, register, signal_bits, sets, wire, write, IsRegister, IsRegisterOn
+    input, item_bits, Made, MadeAt, memory, output, register, signal_bits, sets, wire, write, IsRegister, IsRegisterOn
 from Circuits.Declared use body_size, declared_size, port_size
 from Circuits.Growth use at_whole, fits_whole, register_whole, setter
 from Circuits.Expr use
     Expr, Math, Moment, Shift, Test, choose, compute, holds, invert, join, left, less, literal, math, meaning, moved, read,
     right, shift, signal, slice, test, width
 from Circuits.Text use ascii
-from Circuits.Verilog use AllPortsSay, AllSay, Code, Module, Name, Nets, PortSays, Runs, Says, Statement, gives, own_size, size_in, stores
+from Circuits.Verilog use
+    AllBegin, AllPortsSay, AllSay, Code, Module, Name, Nets, PortSays, Runs, Says, Statement, gives, own_size, size_in, stores
 use Circuits.Verilog as verilog
 from Circuits.Written use
     Distinct, body_from, clock_name, code_of, first_of, item_name, name_at, numbered, port_of, ports_from, statements_of, written
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use get_elem?, length, take
+from native.List use get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
@@ -161,6 +162,47 @@ tick_choice : (t : Bool) (s : ℕ) (here : Bool) (x y : ℕ) → s < 2 ^ 1
     → cond t (cond (eqb s 0) y (cond here x y)) y ≡ cond (t && eqb s 1 && here) x y
 tick_choice true s here x y h = write_choice s here x y h
 tick_choice false _ _ _ _ _ = refl
+
+front_begins : (one two : List Statement) {now : Nets} → AllBegin (one ++ two) now → AllBegin one now
+front_begins [] _ _ = tt
+front_begins (_ ∷ one) two (this, rest) = (this, front_begins one two rest)
+
+back_begins : (one two : List Statement) {now : Nets} → AllBegin (one ++ two) now → AllBegin two now
+back_begins [] _ all = all
+back_begins (_ ∷ one) two (_, rest) = back_begins one two rest
+
+begins_at : (c : Circuit) (list : List Item) (k i j : ℕ) {item : Item} {now : Nets} → i ≡ k + j
+    → AllBegin (body_from c k list) now → get_elem? list j ≡ some item → AllBegin (statements_of c i item) now
+begins_at _ [] _ _ _ _ _ at = absurd cc
+begins_at c (head ∷ rest) k i zero {item} {now} place all at =
+  let begun = front_begins (statements_of c k head) _ all in
+  let same_place : k ≡ i = omega in
+  let same_item : head ≡ item = cc in
+  subst (λ x. AllBegin (statements_of c i x) now) same_item
+    (subst (λ m. AllBegin (statements_of c m head) now) same_place begun)
+begins_at c (head ∷ rest) k i (suc j) place all at =
+  begins_at c rest (suc k) i j omega (back_begins (statements_of c k head) _ all) at
+
+-- What the `initial` blocks of the written module put there is what the circuit starts with.
+pub made : (title : Name) (c : Circuit) {now : Nets} → Sound c → verilog.Filled (written title c) now → Made c (shown c now)
+unfolding Made Sound
+made title c {now} sound filled i item at = by item at
+  where
+    begun : (item : Item) → get_elem? c i ≡ some item → AllBegin (statements_of c i item) now
+    begun item at = begins_at c c 0 i i omega filled at
+
+    by : (item : Item) → get_elem? c i ≡ some item → MadeAt item i (shown c now)
+    by (memory n which bits places (some first)) at = λ p.
+      ap (λ x. now.word x p) (sym (ap (item_name i) (sym at)))
+        ∙ (begun _ at).0 p ∙ small (get_or first p 0) bits ((sound i _ at).4 p)
+    by (memory _ _ _ _ none) _ = tt
+    by (register _ _ _ _) _ = tt
+    by (input _ _) _ = tt
+    by (clock _) _ = tt
+    by (output _ _) _ = tt
+    by (wire _ _) _ = tt
+    by (drive _ _ _) _ = tt
+    by (write _ _ _ _ _) _ = tt
 
 mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ticks : Name → Bool) {now next : Nets}
     (runs : Runs (written title c) ticks now next) where

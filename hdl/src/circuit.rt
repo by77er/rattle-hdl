@@ -6,6 +6,7 @@ use std::marker::Model;
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { from Circuits.Growth use Extends };
+ghost { from native.List use get_or };
 
 #[derive(Drop)]
 #[total]
@@ -15,7 +16,7 @@ pub enum Item {
     Output(String, Expr),
     Wire(String, Expr),
     Register(String, Option<usize>, u32, Option<u64>),
-    Memory(String, Option<usize>, u32, u32),
+    Memory(String, Option<usize>, u32, u32, Option<Vec<u64>>),
     Drive(usize, Option<usize>, Expr),
     Write(usize, Option<usize>, Expr, Expr, Expr),
 }
@@ -27,7 +28,7 @@ impl Model for Item {
     ghost Output = { logic.output };
     ghost Wire = { logic.wire };
     ghost Register = { logic.register };
-    ghost Memory = { λ name which bits places. logic.memory name which bits places None };
+    ghost Memory = { logic.memory };
     ghost Drive = { logic.drive };
     ghost Write = { logic.write };
 }
@@ -237,7 +238,29 @@ impl Circuit {
         ensures on { logic.IsMemoryOn self.new result.0.index None bits places }
     {
         let index = self.items.len();
-        self.items.push(Item::Memory(String::from(name), None, bits, places));
+        self.items.push(Item::Memory(String::from(name), None, bits, places, None));
+        (Memory { bits, places, index }, Port { bits, places, index })
+    }
+
+    /// Adds a memory that holds those words, and 0 beyond them, when the circuit is made. A reset does not load it
+    /// again.
+    pub fn memory_with(&mut self, name: &str, bits: u32, places: u32, first: Vec<u64>) -> (Memory, Port)
+        requires { logic.IsWidth bits × 0 < places × places ≤ 32 }
+        requires words { (place : ℕ) → get_or first place 0 < 2 ^ bits }
+        ensures { self.new ≡ self.old ++ [ logic.memory name.now None bits places (Some first) ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) × (result.0.places ≡ places) }
+        ensures port { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) × (result.1.places ≡ places) }
+        ensures has { logic.IsMemory self.new result.0.index bits places }
+        ensures on { logic.IsMemoryOn self.new result.0.index None bits places }
+        ensures holds {
+            (now : expr.Moment) → logic.Made self.new now → (place : ℕ) →
+            now.word result.0.index place ≡ get_or first place 0
+        }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Memory(String::from(name), None, bits, places, Some(first)));
         (Memory { bits, places, index }, Port { bits, places, index })
     }
 
@@ -254,7 +277,7 @@ impl Circuit {
         ensures on { logic.IsMemoryOn self.new result.0.index (Some on.index) bits places }
     {
         let index = self.items.len();
-        self.items.push(Item::Memory(String::from(name), Some(on.index), bits, places));
+        self.items.push(Item::Memory(String::from(name), Some(on.index), bits, places, None));
         (Memory { bits, places, index }, Port { bits, places, index })
     }
 

@@ -83,6 +83,19 @@ StartsAt (wire _ _) _ _ = Unit
 StartsAt (drive _ _ _) _ _ = Unit
 StartsAt (write _ _ _ _ _) _ _ = Unit
 
+-- What an item says of the moment in which the circuit is made, before any clock: a memory holds the words it starts
+-- with. A reset does not load a memory, so this is not in `StartsAt`.
+abbrev pub MadeAt : Item → (index : ℕ) → (now : Moment) → Type 0
+MadeAt (memory _ _ _ _ (some first)) i now = (place : ℕ) → now.word i place ≡ get_or first place 0
+MadeAt (memory _ _ _ _ none) _ _ = Unit
+MadeAt (input _ _) _ _ = Unit
+MadeAt (clock _) _ _ = Unit
+MadeAt (output _ _) _ _ = Unit
+MadeAt (wire _ _) _ _ = Unit
+MadeAt (register _ _ _ _) _ _ = Unit
+MadeAt (drive _ _ _) _ _ = Unit
+MadeAt (write _ _ _ _ _) _ _ = Unit
+
 -- Every item holds in a cycle.
 unfoldable pub Settled : Circuit → Moment → Type 0
 Settled circuit now = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Holds item i now
@@ -95,6 +108,10 @@ Steps circuit ticks now next =
 -- One clock of a circuit whose clocks all tick together, which is what a circuit of one clock does.
 unfoldable pub Follows : Circuit → (now next : Moment) → Type 0
 Follows circuit now next = Steps circuit (λ _. true) now next
+
+-- What holds in the moment the circuit is made.
+unfoldable pub Made : Circuit → Moment → Type 0
+Made circuit now = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → MadeAt item i now
 
 -- What holds right after a reset.
 unfoldable pub Starts : Circuit → Moment → Type 0

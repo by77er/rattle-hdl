@@ -47,6 +47,9 @@ verilog-push_code-size _ _ e = size e.now * 2
 abbrev pub verilog-push_pair-size : MutValue (List ℕ) → RefValue Circuit → RefValue Expr → RefValue (List ℕ) → RefValue Expr → ℕ
 verilog-push_pair-size _ _ a _ b = (size a.now + size b.now) * 2 + 1
 
+abbrev pub verilog-push_words-size : MutValue (List ℕ) → ℕ → RefValue (List ℕ) → ℕ → ℕ → RefValue (List ℕ) → ℕ
+verilog-push_words-size _ _ _ _ _ words = length words.now
+
 abbrev pub verilog-push_number-size : MutValue (List ℕ) → ℕ → ℕ
 verilog-push_number-size _ n = n
 
