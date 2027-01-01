@@ -6,8 +6,8 @@ Delete it when the work is done.
 
 ## Where it stands
 
-`main` is green: `bazel build //...` checks every proof. `tests/outside.sh` has not been run here, since Yosys, Verilator and
-Icarus Verilog are not installed on this machine. There is no other branch, since nothing was left half written.
+`main` is green: `bazel build //...` checks every proof. `tests/outside.sh` has not been run here yet, though Yosys, Verilator and
+Icarus Verilog are now installed (see the tools table at the end). There is no other branch, since nothing was left half written.
 
 Done:
 
@@ -70,8 +70,8 @@ wherever: nothing waits on it.
    completeness, so nothing is added by saying it again.
 5. Half done: `examples/as_gates` writes the counter as gates. The UART waits on memories as flops. Linting them, running the
    same test benches and having Yosys prove the gates equal to the SystemVerilog (`equiv_make`, `equiv_induct`, or a miter with
-   `sat -tempinduct`; registers have to be matched by name, so give the flops names that say register and bit) all wait on
-   Yosys, Verilator and Icarus Verilog, which are not installed here.
+   `sat -tempinduct`; registers have to be matched by name, so give the flops names that say register and bit) can all be done now:
+   Yosys, Verilator and Icarus Verilog are installed (see the tools table at the end).
 
 ### 2. Easier writing
 
