@@ -1,0 +1,98 @@
+//! Connectives that read well in hardware.
+//!
+//! Each builds an expression out of the ones in `expr`, so none of them is a new kind of expression. A word that is
+//! read twice has to be a signal, since an expression is used up where it is put: wire it first.
+
+use crate::circuit::Signal;
+use crate::expr::{equal, join, lit, mux, not, slice, Expr};
+use std::marker::Model;
+use std::vec::Vec;
+
+ghost { use Circuits.Expr as logic };
+
+/// One bit of a word, counting the lowest as 0.
+pub fn bit(a: Expr, place: u32) -> Expr
+    ensures { result ≡ logic.slice place 1 a }
+{
+    slice(a, place, 1)
+}
+
+/// So many bits, all 0.
+pub fn zeros(bits: u32) -> Expr
+    ensures { result ≡ logic.literal bits 0 }
+{
+    lit(bits, 0)
+}
+
+/// So many bits, all 1. Unlike a literal, this needs no number, so it has no width to fit in.
+pub fn ones(bits: u32) -> Expr
+    ensures { result ≡ logic.invert (logic.literal bits 0) }
+{
+    not(lit(bits, 0))
+}
+
+/// `a` with 0s above it, in `bits` bits.
+pub fn widened(a: Expr, bits: u32) -> Expr
+    requires { logic.width a < bits × bits ≤ 65536 }
+    ensures { result ≡ logic.join (logic.literal (bits - logic.width a) 0) a }
+{
+    let above = bits - a.width();
+    join(zeros(above), a)
+}
+
+/// `a` with its highest bit repeated above it, in `bits` bits: the same number read with a sign.
+pub fn widened_signed(a: Signal, bits: u32) -> Expr
+    requires { 0 < a.bits × a.bits < bits × bits ≤ 65536 }
+    ensures {
+        result ≡ logic.join
+            (logic.choose
+                (logic.slice (a.bits - 1) 1 (logic.signal a.bits a.index))
+                (logic.invert (logic.literal (bits - a.bits) 0))
+                (logic.literal (bits - a.bits) 0))
+            (logic.signal a.bits a.index)
+    }
+{
+    let above = bits - a.bits;
+    let sign = bit(a.get(), a.bits - 1);
+    join(mux(sign, ones(above), zeros(above)), a.get())
+}
+
+/// 1 if any bit of `a` is 1, else 0.
+pub fn any_bit(a: Expr) -> Expr
+    ensures { result ≡ logic.invert (logic.test logic.equal a (logic.literal (logic.width a) 0)) }
+{
+    let bits = a.width();
+    not(equal(a, zeros(bits)))
+}
+
+/// 1 if every bit of `a` is 1, else 0.
+pub fn all_bits(a: Expr) -> Expr
+    ensures { result ≡ logic.test logic.equal a (logic.invert (logic.literal (logic.width a) 0)) }
+{
+    let bits = a.width();
+    equal(a, ones(bits))
+}
+
+/// A value and the one-bit expression that picks it.
+#[derive(Drop)]
+pub struct Choice {
+    pub guard: Expr,
+    pub value: Expr,
+}
+
+impl Model for Choice {
+    ghost Value = { logic.Choice };
+    ghost Choice = { λ guard value. record { guard = guard; value = value } };
+}
+
+/// The value of the first choice whose guard is 1, else `other`. An earlier choice wins, so the guards needn't
+/// rule each other out.
+pub fn first_of(mut choices: Vec<Choice>, other: Expr) -> Expr
+    ensures { result ≡ logic.chosen choices other }
+{
+    let mut out = other;
+    while let Some(choice) = choices.pop() {
+        out = mux(choice.guard, choice.value, out);
+    }
+    out
+}

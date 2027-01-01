@@ -1,7 +1,7 @@
 //! Counters.
 
 use hdl::circuit::{Circuit, Signal};
-use hdl::expr::{Expr, less, lit, mux, plus};
+use hdl::expr::{Expr, less, lit, mux};
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
@@ -23,11 +23,7 @@ pub fn counter(circuit: &mut Circuit, name: &str, bits: u32, last: u64, enable: 
     }
 {
     let (count, next) = circuit.register(name, bits, Some(0));
-    let up = mux(
-        less(count.get(), lit(bits, last)),
-        plus(count.get(), lit(bits, 1)),
-        lit(bits, 0),
-    );
+    let up = mux(less(count.get(), lit(bits, last)), count + 1, lit(bits, 0));
     circuit.drive(next, mux(enable, up, count.get()));
     count
 }

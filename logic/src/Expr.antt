@@ -3,7 +3,8 @@
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
-from std.Path use refl, ◌≡◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
 
 -- Two operands of one width, and a result of that width. Adding, subtracting and multiplying wrap around.
 pub data Math : Type 0 where
@@ -82,3 +83,20 @@ meaning now (choose when then otherwise) = cond (eqb (meaning now when) 1) (mean
 meaning now (join high low) = meaning now high * 2 ^ width low + meaning now low
 meaning now (slice low bits a) = meaning now a / 2 ^ low % 2 ^ bits
 meaning now (shift way value amount) = moved way (width value) (meaning now value) (meaning now amount)
+
+-- ---- Choosing among many
+
+-- A value and the one-bit expression that picks it.
+pub record Choice : Type 0 where
+  pub guard : Expr
+  pub value : Expr
+
+-- The value of the first choice whose guard is 1, else `other`.
+abbrev pub chosen : List Choice → Expr → Expr
+chosen [] other = other
+chosen (first ∷ rest) other = choose first.guard first.value (chosen rest other)
+
+-- The last choice can move into the default.
+pub chosen_last : (l : List Choice) (c : Choice) (other : Expr) → chosen (l ++ [ c ]) other ≡ chosen l (choose c.guard c.value other)
+chosen_last [] c other = refl
+chosen_last (first ∷ rest) c other = ap (λ e. choose first.guard first.value e) (chosen_last rest c other)

@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Expr use
-    Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
+    Expr, choose, chosen, invert, join, literal, math, read, shift, signal, slice, test
 from Circuits.Circuit use Circuit, Item, drive, input, memory, output, register, wire, write
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 from std.List use List
@@ -14,7 +14,7 @@ from Circuits.Circuit use keeps, times_set
 from Circuits.Verilog use is_legal
 from std.Bool use true
 from std.Logic use ◌≢◌
-from Rattle.hdl.crate.given use verilog-push_body-given, verilog-push_ports-given, verilog-times_set-given, verilog-bad_name-given, verilog-named_before-given, verilog-names-given, verilog-same_name-given, verilog-unset-given
+from Rattle.hdl.crate.given use verilog-push_body-given, verilog-push_ports-given, verilog-times_set-given, verilog-bad_name-given, verilog-named_before-given, verilog-names-given, verilog-same_name-given, verilog-unset-given, connect-first_of-given
 from native.List use drop, get_elem?, length
 from std.List use ◌++◌
 from std.Option use some
@@ -116,4 +116,10 @@ verilog-unset = record {
   loop-i = λ now. (k : ℕ) (item : Item) → k < now.i → get_elem? now.circuit.now k ≡ some item → keeps item ≡ true
     → times_set now.circuit.now k ≡ 1;
   loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub connect-first_of {𝓁} : connect-first_of-given {𝓁, _}
+connect-first_of = record {
+  loop-choices = λ now. chosen now.choices-initial now.out-initial ≡ chosen now.choices now.out;
+  loop-choices-measure = λ now. length now.choices;
 }

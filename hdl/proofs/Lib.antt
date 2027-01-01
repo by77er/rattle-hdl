@@ -4,19 +4,19 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 from Circuits.Bounds use power_fits, proper_item, width_fits, zero_fits
 from Circuits.Circuit use Circuit, Complete, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
 from Circuits.Declared use is_same
-from Circuits.Expr use width
+from Circuits.Expr use Choice, choose, chosen, chosen_last, width
 from Circuits.Written use DiffersBefore, Legal, all_differ, name_at
 from Circuits.Growth use
     at_end, at_front, grows, last_follows, last_memory, last_register, last_settled, last_starts, sound_empty, sound_grows
 from Circuits.Text use decimal_step
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
+from Prim.Native.Nat use suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.hdl.crate.needs as needs
 from Circuits.Verilog use body_text-append, is_legal, taken, ports_text-append
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
-from native.List use get_elem?, get_elem?-eq-none, length, length-append
+from native.List use get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, length-append, take, take-suc, take_of_length-le
 from std.List use List, append-nil, append_assoc, ◌++◌, [], ◌∷◌
-from std.Option use none, some, Option
+from std.Option use none, some, some-injective, Option
 from std.Path use refl, subst, sym, ap, ◌∙◌, ◌≡◌
 from std.Logic use ◌⊎◌, inl, inr
 
@@ -74,3 +74,41 @@ verilog-names-loop-i-preserved known =
     subst (λ all. get_elem? all k ≡ some (name_at known.args.circuit.now k)) (sym pushed)
       (named_so_far known.args.circuit.now known.loop-i.all known.loop-i.i size so_far k
         (subst (λ n. k < n) known.i.is within)))
+
+-- ---- first_of
+
+pub connect-first_of-loop-choices-preserved {𝓁} : needs.connect-first_of-loop-choices-preserved-goal {𝓁}
+connect-first_of-loop-choices-preserved known =
+  let got : get_elem? known.loop-choices.choices (length known.loop-choices.choices - 1)
+          ≡ some known.in-Some.field-0 =
+        sym known.pop.ensures.last ∙ known.in-Some.is in
+  let cases : (length known.loop-choices.choices - 1 < length known.loop-choices.choices)
+            ⊎ (length known.loop-choices.choices ≤ length known.loop-choices.choices - 1) = omega in
+  let within : length known.loop-choices.choices - 1 < length known.loop-choices.choices =
+        elim cases [
+          | inl good ↦ good
+          | inr bad ↦
+              let no : none ≡ some known.in-Some.field-0 =
+                    sym (get_elem?-eq-none known.loop-choices.choices bad) ∙ got in
+              absurd cc
+        ] in
+  let head : get_or known.loop-choices.choices (length known.loop-choices.choices - 1) known.in-Some.field-0
+           ≡ known.in-Some.field-0 =
+        some-injective _ _
+          (sym (get_elem?-eq-get_or known.loop-choices.choices known.in-Some.field-0 within) ∙ got) in
+  let split : known.loop-choices.choices
+            ≡ take (length known.loop-choices.choices - 1) known.loop-choices.choices
+              ++ [ known.in-Some.field-0 ] =
+        sym (take_of_length-le known.loop-choices.choices
+              {i = suc (length known.loop-choices.choices - 1)} omega)
+        ∙ take-suc known.loop-choices.choices (length known.loop-choices.choices - 1)
+            known.in-Some.field-0 within
+        ∙ ap (λ c. take (length known.loop-choices.choices - 1) known.loop-choices.choices ++ [ c ]) head in
+  let step : chosen known.args.choices known.args.other
+           ≡ chosen (take (length known.loop-choices.choices - 1) known.loop-choices.choices)
+               (choose known.in-Some.field-0.guard known.in-Some.field-0.value known.loop-choices.out) =
+        known.loop-choices.invariant
+        ∙ ap (λ l. chosen l known.loop-choices.out) split
+        ∙ chosen_last (take (length known.loop-choices.choices - 1) known.loop-choices.choices)
+            known.in-Some.field-0 known.loop-choices.out in
+  rw (known.pop.ensures.rest, known.mux-out.ensures.value) (rw (known.fields_of-choice.is) at step)
