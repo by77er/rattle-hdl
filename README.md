@@ -82,7 +82,7 @@ There are no Bazel tests: building a library checks its proofs.
 | Two streams taking turns at one consumer: neither waits longer than one word of the other's. | Proved |
 | A write over the bus leaves the word the strobes ask for, and a read gives what the memory holds. | Proved of the subordinate's own signals, one clock at a time |
 | Words written over the bus come back when they are read. | Tested, by `examples/bus` in the simulator |
-| An arithmetic right shift keeps the sign. | Neither proved nor tested. The circuit is built; what it means is not proved yet |
+| An arithmetic right shift keeps the sign. | Proved: what `right_signed` builds, read as a signed number, is the signed number divided by two to the shift, rounded towards minus infinity |
 | A register on a clock that comes in from outside moves only on that clock's edge. | Proved, for any pattern of edges |
 | A signal of one clock read in another settles. | Assumed, as metastability is. The writer refuses such a circuit unless what is read is a bare register or memory, the sample into a synchroniser |
 | What was written out reads no signal of another clock, except such a sample. | Proved: `Writable` asks for it, and `verilog::write` works the marks out and checks them |

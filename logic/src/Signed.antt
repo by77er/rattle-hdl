@@ -2,11 +2,20 @@
 
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
-from Circuits.Expr use Expr, Moment, add, less, literal, math, meaning, test, width
+from Circuits.Expr use
+    Expr, Moment, add, choose, invert, less, literal, math, meaning, right, shift, slice, test, width
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, true
 from native.Int use diff, linear, ℤ, ◌<◌ as ◌<ℤ◌
-from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, one-le-pow, pow-succ'
+from native.Int use
+    abs, diff-eq, diff-mul-of_nat, div-mod_unique, of_nat, of_nat-div,
+    ◌*◌ as ◌*ℤ◌, ◌+◌ as ◌+ℤ◌, ◌/◌ as ◌/ℤ◌, ◌≤◌ as ◌≤ℤ◌
+from native.Int use mul_comm as mul_commℤ
+from native.Nat use
+    div-add-mod, div-eq_of_lt, div-eq_of_lt-le, div-le_self, div-lt_iff_lt-mul, mod-eq-sub-mod, mod-eq_of_lt,
+    div-one, mod-lt, mul_comm, mul-sub, pow-zero, one-le-pow, pow-add, pow-le-pow_right, pow-succ'
+from std.Bool use not
+from std.Logic use inl, inr, ◌⊎◌
 from std.Logic use ◌↔◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -87,3 +96,128 @@ less_signed_means bits a b now positive wa wb fits_a fits_b =
     both x y fx fy =
       let core = signed_less bits x y positive fx fy in
       ((λ h. core.0 ((tested _ _).0 h)), (λ h. (tested _ _).1 (core.1 h)))
+
+
+-- ---- The arithmetic shift
+
+-- The top bit of a word that fits: 1 exactly when the word is at least half the range.
+pub sign_bit : (bits x : ℕ) → 0 < bits → x < 2 ^ bits
+    → eqb (x / 2 ^ (bits - 1) % 2 ^ 1) 1 ≡ not (ltb x (2 ^ (bits - 1)))
+sign_bit bits x positive fits = by (ltb x (2 ^ (bits - 1))) refl
+  where
+    by : (t : Bool) → ltb x (2 ^ (bits - 1)) ≡ t → eqb (x / 2 ^ (bits - 1) % 2 ^ 1) 1 ≡ not t
+    by true is =
+      let below : x < 2 ^ (bits - 1) = (ltb-eq-true_iff x (2 ^ (bits - 1))).0 is in
+      let none : x / 2 ^ (bits - 1) ≡ 0 = div-eq_of_lt below in
+      rw (none) refl
+    by false is =
+      let above : 2 ^ (bits - 1) ≤ x = (ltb-eq-false_iff x (2 ^ (bits - 1))).0 is in
+      let step : bits ≡ suc (bits - 1) = omega in
+      let two : 2 ^ bits ≡ 2 * 2 ^ (bits - 1) = ap (λ n. 2 ^ n) step ∙ pow-succ' 2 (bits - 1) in
+      let range : x < 2 * 2 ^ (bits - 1) = rw (two) at fits in
+      let one : x / 2 ^ (bits - 1) ≡ 1 = div-eq_of_lt-le (2 ^ (bits - 1)) omega omega in
+      rw (one) refl
+
+-- A word shifted right by `k`, with the sign carried into the top as `right_signed` builds it, read as a signed
+-- number, is the signed number divided by 2 ^ k and rounded towards minus infinity: an arithmetic shift.
+pub right_signed_word : (bits k x : ℕ) → 0 < bits → k < bits → x < 2 ^ bits
+    → signed bits ((x / 2 ^ k + cond (ltb x (2 ^ (bits - 1))) 0 (2 ^ bits - 1 - (2 ^ bits - 1) / 2 ^ k)) % 2 ^ bits)
+      ≡ signed bits x /ℤ of_nat (2 ^ k)
+right_signed_word bits k x positive small fits = by (ltb x (2 ^ (bits - 1))) refl
+  where
+    pk : 0 < 2 ^ k
+    pk = one-le-pow k 2 omega
+    pb : 0 < 2 ^ bits
+    pb = one-le-pow bits 2 omega
+    pbk : 0 < 2 ^ (bits - k)
+    pbk = one-le-pow (bits - k) 2 omega
+    kb : k + (bits - k) ≡ bits
+    kb = omega
+    whole : 2 ^ k * 2 ^ (bits - k) ≡ 2 ^ bits
+    whole = sym (pow-add 2 k (bits - k)) ∙ ap (λ n. 2 ^ n) kb
+    fullB : 2 ^ (bits - k) * 2 ^ k ≡ 2 ^ bits
+    fullB = mul_comm _ _ ∙ whole
+    by : (t : Bool) → ltb x (2 ^ (bits - 1)) ≡ t
+        → signed bits ((x / 2 ^ k + cond t 0 (2 ^ bits - 1 - (2 ^ bits - 1) / 2 ^ k)) % 2 ^ bits)
+          ≡ signed bits x /ℤ of_nat (2 ^ k)
+    by true is =
+      let below : x < 2 ^ (bits - 1) = (ltb-eq-true_iff x (2 ^ (bits - 1))).0 is in
+      let shrunk : x / 2 ^ k ≤ x = div-le_self x (2 ^ k) in
+      let zeroed : x / 2 ^ k + 0 ≡ x / 2 ^ k = omega in
+      let plain : (x / 2 ^ k + 0) % 2 ^ bits ≡ x / 2 ^ k
+        = ap (λ n. n % 2 ^ bits) zeroed ∙ mod-eq_of_lt omega in
+      let below_q : ltb (x / 2 ^ k) (2 ^ (bits - 1)) ≡ true = (ltb-eq-true_iff _ _).1 omega in
+      let w : signed bits ((x / 2 ^ k + cond true 0 (2 ^ bits - 1 - (2 ^ bits - 1) / 2 ^ k)) % 2 ^ bits)
+            ≡ diff (x / 2 ^ k) 0
+        = grind only (plain, below_q) in
+      let v : signed bits x ≡ diff x 0 = grind only (is) in
+      let left : of_nat (x / 2 ^ k) ≡ diff (x / 2 ^ k) 0 = omega linear in
+      let right : of_nat x ≡ diff x 0 = omega linear in
+      let bridge : of_nat (x / 2 ^ k) ≡ of_nat x /ℤ of_nat (2 ^ k) = of_nat-div x (2 ^ k) in
+      w ∙ sym left ∙ bridge ∙ ap (λ z. z /ℤ of_nat (2 ^ k)) (right ∙ sym v)
+    by false is =
+      let above : 2 ^ (bits - 1) ≤ x = (ltb-eq-false_iff x (2 ^ (bits - 1))).0 is in
+      let big : 2 ^ (bits - k) ≤ 2 ^ bits = pow-le-pow_right omega omega in
+      let dist : 2 ^ k * (2 ^ (bits - k) - 1) ≡ 2 ^ bits - 2 ^ k
+        = mul-sub (2 ^ k) (2 ^ (bits - k)) 1 ∙ grind only (whole) in
+      let distr : (2 ^ (bits - k) - 1) * 2 ^ k ≡ 2 ^ bits - 2 ^ k = mul_comm _ _ ∙ dist in
+      let same : 2 ^ (bits - k) - 1 + 1 ≡ 2 ^ (bits - k) = omega in
+      let full : (2 ^ (bits - k) - 1 + 1) * 2 ^ k ≡ 2 ^ bits
+        = ap (λ n. n * 2 ^ k) same ∙ mul_comm _ _ ∙ whole in
+      let ones : (2 ^ bits - 1) / 2 ^ k ≡ 2 ^ (bits - k) - 1 = div-eq_of_lt-le (2 ^ k) omega omega in
+      let under : x < 2 ^ (bits - k) * 2 ^ k = rw (sym fullB) at fits in
+      let limit : x / 2 ^ k < 2 ^ (bits - k) = (div-lt_iff_lt-mul pk).1 under in
+      let mask : 2 ^ bits - 1 - (2 ^ (bits - k) - 1) ≡ 2 ^ bits - 2 ^ (bits - k) = omega in
+      let plain : (x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))) % 2 ^ bits
+            ≡ x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))
+        = mod-eq_of_lt omega in
+      let cases : (k ≡ 0) ⊎ (1 ≤ k) = omega in
+      let high : 2 ^ (bits - 1) ≤ x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))
+        = elim cases
+          [ inl none ↦
+            (let one : 2 ^ k ≡ 1 = ap (λ n. 2 ^ n) none ∙ pow-zero 2 in
+             let self : x / 2 ^ k ≡ x = ap (λ n. x / n) one ∙ div-one x in
+             let zeroed : bits - 0 ≡ bits = omega in
+             let all : 2 ^ (bits - k) ≡ 2 ^ bits
+               = ap (λ n. 2 ^ (bits - n)) none ∙ ap (λ n. 2 ^ n) zeroed in
+             rw (self, all) omega)
+          | inr one ↦
+            (let step : bits ≡ suc (bits - 1) = omega in
+             let two : 2 ^ bits ≡ 2 * 2 ^ (bits - 1) = ap (λ n. 2 ^ n) step ∙ pow-succ' 2 (bits - 1) in
+             let near : 2 ^ (bits - k) ≤ 2 ^ (bits - 1) = pow-le-pow_right omega omega in
+             omega)
+          ] in
+      let low : ltb (x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))) (2 ^ (bits - 1)) ≡ false
+        = (ltb-eq-false_iff _ _).1 high in
+      let shaped : signed bits ((x / 2 ^ k + cond false 0 (2 ^ bits - 1 - (2 ^ bits - 1) / 2 ^ k)) % 2 ^ bits)
+            ≡ diff (x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))) (2 ^ bits)
+        = grind only (ones, mask, plain, low) in
+      let w : signed bits ((x / 2 ^ k + cond false 0 (2 ^ bits - 1 - (2 ^ bits - 1) / 2 ^ k)) % 2 ^ bits)
+            ≡ diff (x / 2 ^ k) (2 ^ (bits - k))
+        = shaped ∙ diff-eq (x / 2 ^ k + (2 ^ bits - 2 ^ (bits - k))) (2 ^ bits) (x / 2 ^ k) (2 ^ (bits - k)) omega in
+      let v : signed bits x ≡ diff x (2 ^ bits) = grind only (is) in
+      let split : 2 ^ k * (x / 2 ^ k) + x % 2 ^ k ≡ x = div-add-mod x (2 ^ k) in
+      let swap : x / 2 ^ k * 2 ^ k ≡ 2 ^ k * (x / 2 ^ k) = mul_comm _ _ in
+      let rest : x % 2 ^ k < 2 ^ k = mod-lt x pk in
+      let product : of_nat (2 ^ k) *ℤ diff (x / 2 ^ k) (2 ^ (bits - k))
+            ≡ diff (x / 2 ^ k * 2 ^ k) (2 ^ (bits - k) * 2 ^ k)
+        = mul_commℤ _ _ ∙ diff-mul-of_nat _ _ _ in
+      let sum : of_nat (2 ^ k) *ℤ diff (x / 2 ^ k) (2 ^ (bits - k)) +ℤ of_nat (x % 2 ^ k)
+            ≡ diff x (2 ^ bits)
+        = rw (product) (omega (linear, split, swap, fullB)) in
+      let quotient : diff x (2 ^ bits) /ℤ of_nat (2 ^ k) ≡ diff (x / 2 ^ k) (2 ^ (bits - k))
+        = (div-mod_unique sum (omega linear) (omega (linear, rest))).0 in
+      w ∙ sym quotient ∙ ap (λ z. z /ℤ of_nat (2 ^ k)) (sym v)
+
+-- The same, of the expression that `right_signed` builds: what it stands for, read as a signed number, is the
+-- signed number it reads divided by two to the shift, rounded towards minus infinity.
+pub right_signed_means : (bits : ℕ) (a amount : Expr) (now : Moment) → 0 < bits → width a ≡ bits
+    → meaning now a < 2 ^ bits → meaning now amount < bits
+    → signed bits (meaning now (math add (shift right a amount)
+        (choose (slice (bits - 1) 1 a)
+          (invert (shift right (invert (literal bits 0)) amount)) (literal bits 0))))
+      ≡ signed bits (meaning now a) /ℤ of_nat (2 ^ meaning now amount)
+right_signed_means bits a amount now positive wa fits small =
+  let top = sign_bit bits (meaning now a) positive fits in
+  let core = right_signed_word bits (meaning now amount) (meaning now a) positive small fits in
+  grind only (wa, top, core)

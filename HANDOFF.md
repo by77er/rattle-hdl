@@ -106,9 +106,10 @@ Settle this early, since everything after it is written in it.
   and `logic/src/Signed.antt`. `native.Int` is mounted in every antt library, so the integers need not be written again, and its
   `omega linear` reads `diff a b` together with naturals, which is what makes the four sign cases go. `less_signed` adds half the
   range to both words, which turns the signed order into the plain one, and `less_signed_means` proves that is the order on the
-  integers. `right_signed` is built but **its meaning is not proved**: an arithmetic shift asks for the word split into quotient
-  and remainder, which `omega` will not do, so it wants a proof by hand with the division lemmas of `native.Nat`. Widening was
-  already there as `widened_signed`.
+  integers. `right_signed`'s meaning is now proved as well: `sign_bit` and `right_signed_word` in `logic/src/Signed.antt` split the
+  word into quotient and remainder with `div-add-mod`, carry the sign in as `2 ^ bits - 2 ^ (bits - k)`, and `div-mod_unique`
+  of `native.Int` turns that into a division on ℤ that rounds towards minus infinity; `right_signed_means` says it of the
+  expression that `right_signed` builds. Widening was already there as `widened_signed`.
 - Bundles: named groups of signals, as Rattle structs, with a trait that gives the width and packs and unpacks them. Look at what
   Rattle's derives can do.
 - Connectives, half done: `hdl/src/connect.rt` has `bit`, `zeros`, `ones`, `widened`, `widened_signed`, `any_bit`, `all_bits`
