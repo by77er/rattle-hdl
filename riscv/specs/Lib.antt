@@ -8,7 +8,7 @@ use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store, and_left, and_right, next_straight, taken, not_true, rd_not_zero, and_right_false, and_or_false,
-    or_left_false, or_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
+    or_left_false, or_right_false, or_true, and_right_true, bit_test, cond_swap, stores, when_store_at,
     address_of, store_value, result_of, writes_rd, eqb-flip, loaded
 from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
@@ -1802,6 +1802,35 @@ waits_moves now next d places step waiting =
   where
     bubble : eqb (next.value d.issued.valid.index) 1 ≡ false
     bubble = rw (step.issued_valid, waiting) refl
+
+-- The front carries an instruction on every clock but the one after a flush. A stall holds the one it has, and a
+-- clock that neither stalls nor flushes fetches a new one, so the only way to be empty is to have been thrown away.
+pub deep_ahead : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep now next d places → deep_leaves now d ≡ false
+    → eqb (next.value d.fetched.valid.index) 1 ≡ true
+deep_ahead now next d places step gone = sorted (deep_waits now d) refl
+  where
+    sorted : (waiting : Bool) → deep_waits now d ≡ waiting
+        → eqb (next.value d.fetched.valid.index) 1 ≡ true
+    sorted true waits = (waits_moves now next d places step waits).0
+    sorted false straight = rw (step.fetched_valid, straight, gone) refl
+
+-- And the clock after a flush can neither flush nor stall, since both ask for an instruction in execute and the flush
+-- left a bubble there. So the front is empty for that one clock and no longer.
+pub deep_after_flush : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep now next d places → deep_leaves now d ≡ true
+    → (eqb (next.value d.fetched.valid.index) 1 ≡ false)
+      × (deep_leaves next d ≡ false) × (deep_waits next d ≡ false)
+deep_after_flush now next d places step leaving =
+  ( rw (step.fetched_valid, leaves_straight now d leaving, leaving) refl
+  , rw (bubble) refl
+  , rw (bubble, and_right_false (Risc.writes (x_word next d)),
+        and_right_false (eqb (opcode (x_word next d)) op_load))
+      refl
+  )
+  where
+    bubble : eqb (next.value d.issued.valid.index) 1 ≡ false
+    bubble = rw (step.issued_valid, leaving, or_true (deep_waits now d)) refl
 
 -- What the core does with an instruction once the front lets it go: two clocks later the memory stage is holding it,
 -- which by the retirement theorem is the clock the machine moves by it. Nothing after the front can hold it up -- the

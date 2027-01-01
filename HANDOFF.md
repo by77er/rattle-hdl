@@ -380,14 +380,16 @@ execute is the quiet case, where `after_x` is `after_m` and nothing is claimed o
   written into the assumption, which is honest -- a program that writes itself must wait for the writes to be seen,
   and that is what RV32I leaves to FENCE.I.
 - Progress with a number, not "eventually": `deep_busy` says that within three clocks of any moment the memory stage
-  holds a real instruction, with no hypothesis at all, so a core that stalls for ever or fetches nothing cannot
-  satisfy it. `deep` ensures it as `moves`. Three is small because a stall and a flush both ask for an instruction in
+  holds a real instruction, with no hypothesis at all, so a core whose front went empty and stayed empty cannot
+  satisfy it -- and that was the last place a do-nothing core could have hidden, since every other theorem here is
+  happy with a bubble. `deep_ahead` and `deep_after_flush` say the same thing of the front rather than of the memory
+  stage: it carries an instruction on every clock but the one after a flush, and is never empty twice running. `deep` ensures it as `moves`. Three is small because a stall and a flush both ask for an instruction in
   execute, and an instruction in execute is already about to retire; the only way to be idle is to have nothing in
   flight, and `deep_quiet` says a bubble in execute lets the front through untouched.
 - Over a whole run: `deep_always` carries the invariant along a `Circuits.Time` run from the start, and `deep_run`
   hands back the retirement theorem at every clock of it. `deep` ensures that as `over_a_run`. `Run` and `always` were
-  already there -- they are what the UART's proofs over runs are built on -- so the induction cost four lines once the
-  one-clock theorem was in. Worth knowing: the two-stage core could have the same treatment as cheaply, since `Runs`
+  already there -- they are what the UART's proofs over runs are built on, and this file said they were not, which is
+  now an entry in the awkwardness list -- so the induction cost four lines once the one-clock theorem was in. Worth knowing: the two-stage core could have the same treatment as cheaply, since `Runs`
   and `InStep` have the same shape; it stops at one clock only because nobody had asked it over a run.
 
 One wart in saying it: the library's `Run` speaks of `moments (suc t)` and a contract is written with `t + 1`, which are
@@ -611,6 +613,14 @@ why the owner said yes to a second core: every place where something was reached
 to be said more clumsily than it should be, every proof that went through a case analysis that better primitives would have
 avoided. Nothing here is a complaint; each entry is a candidate for the library's next piece.
 
+- **What one crate proves over runs is invisible from the next, and I got this wrong in this file.** I wrote here
+  that a statement over a whole run would need something the library does not have, an n-fold `Follows`, and that the
+  gap was the library's. It was not: `Circuits.Time` has `Run` and `always`, which is what the UART's proofs over
+  runs are built on, and once the one-clock theorem was in, the run took four lines. The entry is worth more than the
+  prediction would have been, because the mistake is the finding: nothing in the riscv crate pointed at `Time`, the
+  two-stage core's theorem stops at one clock and so gave no hint that runs were sayable, and a file of notes written
+  while working is exactly where such a claim goes unchecked. What is missing is not a facility but a way to find
+  one -- a library of proofs wants an index of what can be said, not only of what is defined.
 - **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
   means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
   promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the
