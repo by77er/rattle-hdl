@@ -1,9 +1,9 @@
-from Circuits.Circuit use Circuit, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, signal_bits
+from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, signal_bits
 from Circuits.Expr use Moment
 from Circuits.Ring use ring
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Expr use meaning
-from Rattle.parts.types use axi-Subordinate, flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
+from Rattle.parts.types use axi-Manager, axi-Slots, axi-Subordinate, flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
 from Rattle.hdl.types use circuit-Signal
 from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from native.Bool use eqb
@@ -109,3 +109,59 @@ HasSubordinate c s places =
   × (signal_bits c s.word.index ≡ some 36) × (s.word.bits ≡ 36)
   × (signal_bits c s.old.index ≡ some 32) × (s.old.bits ≡ 32)
   × IsMemory c s.memory.index 32 places × (s.memory.bits ≡ 32) × (s.memory.places ≡ places)
+
+-- A manager's signals are in the circuit, with the widths the bus asks for.
+abbrev pub HasSlots : Circuit → axi-Slots → Type 0
+HasSlots c s =
+  HasFlow c s.aw s.aw.data.bits × HasFlow c s.w 36 × HasFlow c s.ar s.aw.data.bits
+
+-- What those places still lack: what is driven into them.
+abbrev pub LacksSlots : Circuit → axi-Slots → Type 0
+LacksSlots c s =
+  LacksStage c s.aw s.aw_ends s.aw.data.bits × LacksStage c s.w s.w_ends 36
+  × LacksStage c s.ar s.ar_ends s.aw.data.bits
+
+-- A manager's signals are in the circuit, with the widths the bus asks for.
+abbrev pub HasManager : Circuit → axi-Manager → (places : ℕ) → Type 0
+HasManager c m places =
+  HasFlow c m.aw places × HasFlow c m.w 36 × HasFlow c m.ar places
+  × (signal_bits c m.ready.index ≡ some 1) × (m.ready.bits ≡ 1)
+  × (signal_bits c m.done.index ≡ some 1) × (m.done.bits ≡ 1)
+  × (signal_bits c m.data.index ≡ some 32) × (m.data.bits ≡ 32)
+
+-- ---- The bus rules over a whole run
+
+-- A run of a circuit: every moment follows the one before it.
+abbrev pub Runs : Circuit → (ℕ → Moment) → Type 0
+Runs c run = (t : ℕ) → Follows c (run t) (run (suc t))
+
+-- The AXI4-Lite rules over a run: on every clock each of the five ways holds the word it shows until it is taken.
+-- This is the whole of what the standard asks of the two sides beyond the stream rules, for a bus of one manager
+-- and one subordinate where a response is always OKAY.
+abbrev pub ObeysBus : (ℕ → Moment) → (aw w b ar r : flow-Flow)
+    → (awready wready bready arready rready : circuit-Signal) → Type 0
+ObeysBus run aw w b ar r awready wready bready arready rready =
+  (t : ℕ) →
+    Steady (run t) (run (suc t)) aw awready × Steady (run t) (run (suc t)) w wready
+    × Steady (run t) (run (suc t)) b bready × Steady (run t) (run (suc t)) ar arready
+    × Steady (run t) (run (suc t)) r rready
+
+-- Wire a manager to a subordinate and let the circuit run: the bus rules hold at every clock of that run. The two
+-- `keeps` are what `axi.manager` and `axi.subordinate` promise, one clock at a time.
+pub bus_holds : {c : Circuit} (run : ℕ → Moment) (m : axi-Manager) (s : axi-Subordinate)
+    (bready rready : circuit-Signal)
+    → Runs c run
+    → ((now next : Moment) → Follows c now next →
+        Steady now next m.aw s.awready × Steady now next m.w s.wready
+          × Steady now next m.ar s.arready)
+    → ((now next : Moment) → Follows c now next →
+        Steady now next s.b bready × Steady now next s.r rready)
+    → ObeysBus run m.aw m.w s.b m.ar s.r s.awready s.wready bready s.arready rready
+bus_holds run m s bready rready runs gives takes t =
+  ( (gives (run t) (run (suc t)) (runs t)).0
+  , (gives (run t) (run (suc t)) (runs t)).1
+  , (takes (run t) (run (suc t)) (runs t)).0
+  , (gives (run t) (run (suc t)) (runs t)).2
+  , (takes (run t) (run (suc t)) (runs t)).1
+  )
+

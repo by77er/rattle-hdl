@@ -8,7 +8,7 @@
 //! What is here is word addressed: an address counts words of 32 bits, not bytes, and the four byte strobes pick
 //! which bytes of the word a write changes. A response is always OKAY.
 
-use crate::flow::{Flow, feed, stage};
+use crate::flow::{Flow, StageEnds, feed, stage};
 use hdl::circuit::{Circuit, Memory, Signal};
 use hdl::connect::bit;
 use hdl::expr::{and, join, lit, mux, not, or, slice};
@@ -121,4 +121,96 @@ pub fn subordinate(circuit: &mut Circuit, name: &str, places: u32,
         awready, wready, arready: reading, b: held_b, r: held_r, rresp,
         writing, at: held_aw.data, value, word: held_w.data, old, memory,
     }
+}
+
+/// The three places a manager holds the words it is sending.
+pub struct Slots {
+    /// The write address waiting to go out.
+    pub aw: Flow,
+    /// The write data and strobes waiting to go out, the strobes in the four highest bits.
+    pub w: Flow,
+    /// The read address waiting to go out.
+    pub ar: Flow,
+    /// What the write address still lacks.
+    pub aw_ends: StageEnds,
+    /// What the write data still lacks.
+    pub w_ends: StageEnds,
+    /// What the read address still lacks.
+    pub ar_ends: StageEnds,
+}
+
+/// What a manager drives.
+#[derive(Clone, Copy)]
+pub struct Manager {
+    /// The write address waiting to go out.
+    pub aw: Flow,
+    /// The write data and strobes waiting to go out.
+    pub w: Flow,
+    /// The read address waiting to go out.
+    pub ar: Flow,
+    /// 1 when a request can be taken.
+    pub ready: Signal,
+    /// 1 on the clock a write response or a word that was read comes in.
+    pub done: Signal,
+    /// The word that came in, good on the clock `done` is 1 after a read.
+    pub data: Signal,
+}
+
+/// The places first, because what fills them needs what the subordinate says, and what the subordinate says needs
+/// the words that are waiting here.
+pub fn slots(circuit: &mut Circuit, name: &str, places: u32) -> Slots
+    requires places { logic.IsWidth places }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasSlots circuit.new result }
+    ensures lacks { specs.LacksSlots circuit.new result }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.aw.valid.index ≡ 0) × (now.value result.w.valid.index ≡ 0)
+            × (now.value result.ar.valid.index ≡ 0)
+    }
+{
+    let (aw, aw_ends) = stage(circuit, name, places);
+    let (w, w_ends) = stage(circuit, name, 36);
+    let (ar, ar_ends) = stage(circuit, name, places);
+    Slots { aw, w, ar, aw_ends, w_ends, ar_ends }
+}
+
+/// The other side of the bus: one request at a time, turned into the five ways.
+///
+/// A request is one word: the highest bit says write, then four strobe bits, then the word to write, then the
+/// address. A request is taken on a clock where `ready` is 1, and `done` says the answer is in. Whoever calls this
+/// holds `bready` and `rready` at 1 for the subordinate, since a response can always be taken.
+pub fn drive(circuit: &mut Circuit, slots: Slots, request: Flow,
+    awready: Signal, wready: Signal, arready: Signal, b: Flow, r: Flow) -> Manager
+    requires slots { specs.HasSlots circuit.old slots × specs.LacksSlots circuit.old slots }
+    requires request {
+        specs.HasFlow circuit.old request (37 + slots.aw.data.bits) × logic.IsWidth slots.aw.data.bits
+    }
+    requires awready { logic.signal_bits circuit.old awready.index ≡ Some 1 × awready.bits ≡ 1 }
+    requires wready { logic.signal_bits circuit.old wready.index ≡ Some 1 × wready.bits ≡ 1 }
+    requires arready { logic.signal_bits circuit.old arready.index ≡ Some 1 × arready.bits ≡ 1 }
+    requires b { specs.HasFlow circuit.old b 2 }
+    requires r { specs.HasFlow circuit.old r 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasManager circuit.new result slots.aw.data.bits }
+    ensures keeps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.Steady now next result.aw awready × specs.Steady now next result.w wready
+            × specs.Steady now next result.ar arready
+    }
+{
+    let Slots { aw, w, ar, aw_ends, w_ends, ar_ends } = slots;
+    let places = aw.data.bits;
+    let is_write = circuit.wire("is_write", bit(request.data.get(), 36 + places));
+    let address = circuit.wire("address", slice(request.data.get(), 0, places));
+    let word = circuit.wire("wdata_strb", slice(request.data.get(), places, 36));
+    let writing = circuit.wire("writing", and(request.valid.get(), is_write.get()));
+    let reading = circuit.wire("reading", and(request.valid.get(), not(is_write.get())));
+    let aw_take = feed(circuit, aw, aw_ends, Flow { valid: writing, data: address }, awready);
+    let w_take = feed(circuit, w, w_ends, Flow { valid: writing, data: word }, wready);
+    let ar_take = feed(circuit, ar, ar_ends, Flow { valid: reading, data: address }, arready);
+    let ready = circuit.wire("ready",
+        mux(is_write.get(), and(aw_take.get(), w_take.get()), ar_take.get()));
+    let done = circuit.wire("done", or(b.valid.get(), r.valid.get()));
+    Manager { aw, w, ar, ready, done, data: r.data }
 }
