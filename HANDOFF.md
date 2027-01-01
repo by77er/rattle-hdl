@@ -142,16 +142,30 @@ nesting that was planned here was dropped.
 - Instances in the SystemVerilog: one definition and several uses, not a flat copy. The writer groups the items by
   their spans, writes each title once with the prefix stripped from its names and with every signal that it reads
   from outside as an input port, connects those at each use, and refuses two uses of one title whose text differs.
-- Prove it by showing that the text with the instances, inlined again, is the flat text that `Faithful.antt` already
-  proves right. The meaning of an instance is that inlining, as IEEE 1800-2017 has it, which is worth saying plainly
-  in the README.
+- ~~Prove it by showing that the text with the instances, inlined again, is the flat text that `Faithful.antt`
+  already proves right.~~ **That does not hold as written, and nothing should be built on it until the owner has
+  picked a way.** The body of a definition can be the span's statements just as they are, and then the pasting is
+  exact: the items inside a span give nothing to the top body, so the two lists of statements really are equal,
+  because `[] ++ x` is `x`. What breaks is the boundary. A name that the span declares and the outside reads has to
+  be an output port, and SystemVerilog will not let the body declare a name that the header already declares, so the
+  declaration has to move into the header; putting it back when inlining loses its place among the span's other
+  statements, and `[declare A, assign A, declare B, assign B]` is not `[declare A, declare B, assign A, assign B]`.
+  Giving the port another name and a plumbing assign makes the equality hold only if `inline` is written to drop
+  exactly those statements, which is a theorem about a function written to make it true. The honest way is a
+  semantic theorem instead: every run of the modular text is a run of the flat one, through a lemma that `AllSay`
+  does not mind the order of its statements. That is days of work, with the writer's own grouping to prove as well.
+- Two more things this section did not account for. Names are numbered by their place in the whole circuit, so two
+  uses of one title never have the same text, and a definition can only ever be shared if the numbering inside a
+  module becomes relative to it, which `name_at` is not. And hierarchical reads (`use.name_7`), which would make the
+  inlining a plain prefix strip, are not what Yosys will synthesise.
 - A module's contract carries over to each use because a use is an ordinary call of a Rattle function, as `counter`
   and `sender` are today. Its items show in the circuit's length, and in nothing that a contract says.
 - Outside modules, like an FPGA's clock generator: a run of `input` items for what it gives, whose values nothing
   constrains, and an `instance` item with its title. What it does is then a stated assumption, as for any input.
 - The gates have to follow: turn each title into gates once, and keep the instances.
-- `begin(name)` and `end_module(title)` on `Circuit` are all the builder needs: any function at all becomes a module
-  between them.
+- ~~`begin(name)` and `end_module(title)` on `Circuit` are all the builder needs: any function at all becomes a
+  module between them.~~ Done, with the item: a `Start` cannot be dropped, so a module that is begun is ended.
+  Nothing writes an instance out yet, and nothing in the library uses one.
 
 ### 4. Memories
 
