@@ -1,11 +1,11 @@
 -- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
 
-from Circuits.Bits use bit, number, xor
+from Circuits.Bits use bit, nothing, number, slid, xor
 from Circuits.Bounds use signal_fits
 from Circuits.Circuit use
     Circuit, Follows, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
-    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
+    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, read, right, shift, signal, slice, test
 from Circuits.Growth use Extends, old_or_last, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
@@ -249,3 +249,35 @@ reads_bits r = r.0
 pub reads_say : {c : Circuit} {ids : List ℕ} {whole : Moment → List Bool} {now : Moment} → Reads c ids whole → Settled c now → levels now ids ≡ whole now
 unfolding Reads
 reads_say {now = now} r settled = r.1 now settled
+
+pub reads-append : {c : Circuit} {a b : List ℕ} {f g : Moment → List Bool} → Reads c a f → Reads c b g → Reads c (a ++ b) (λ now. f now ++ g now)
+unfolding Reads
+reads-append {a = a} {b = b} (bits, says) (bits', says') =
+  (bits-append a b bits bits', λ now settled. rw (levels-append now a b, says now settled, says' now settled) refl)
+
+pub reads_take : {c : Circuit} (n : ℕ) (a : List ℕ) → AreBits c a → Reads c (take n a) (λ now. take n (levels now a))
+unfolding Reads
+reads_take n a bits = (bits-take n a bits, λ now _. levels-take now n a)
+
+pub reads_drop : {c : Circuit} (n : ℕ) (a : List ℕ) → AreBits c a → Reads c (drop n a) (λ now. drop n (levels now a))
+unfolding Reads
+reads_drop n a bits = (bits-drop n a bits, λ now _. levels-drop now n a)
+
+pub reads_slid_left : {c : Circuit} {zeros : List ℕ} (by : ℕ) (a : List ℕ) → Reads c zeros (λ _. nothing by) → AreBits c a
+  → Reads c (zeros ++ take (length a - by) a) (λ now. slid left by (levels now a))
+unfolding Reads
+reads_slid_left {zeros = zeros} by a (bits, says) bits' =
+  (bits-append zeros _ bits (bits-take _ a bits'),
+   λ now settled. rw (levels-append now zeros (take (length a - by) a), says now settled, levels-take now (length a - by) a, length-levels now a) refl)
+
+pub reads_slid_right : {c : Circuit} {zeros : List ℕ} (by : ℕ) (a : List ℕ) → Reads c zeros (λ _. nothing by) → AreBits c a
+  → Reads c (drop by a ++ zeros) (λ now. slid right by (levels now a))
+unfolding Reads
+reads_slid_right {zeros = zeros} by a (bits, says) bits' =
+  (bits-append _ zeros (bits-drop by a bits') bits,
+   λ now settled. rw (levels-append now (drop by a) zeros, says now settled, levels-drop now by a) refl)
+
+pub levels-at : (now : Moment) (a : List ℕ) (k i : ℕ) → get_elem? a k ≡ some i → get_elem? (levels now a) k ≡ some (level now i)
+levels-at now [] k i e = absurd grind
+levels-at now (x ∷ a) zero i e = ap (λ y. some (level now y)) (some-injective _ _ e)
+levels-at now (x ∷ a) (suc k) i e = levels-at now a k i e

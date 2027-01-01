@@ -4,11 +4,12 @@ from Circuits.Expr use Math, Shift, add, both, compute, differ, either, left, mo
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and_step, bit_or_step, bit_xor_step, two-pow-pos
 from native.Bool use eqb, ltb
-from native.Nat use add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, mod-eq_of_lt, mod-lt
-from native.List use length, take, drop
+from native.Nat use add-mod, add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-lt-mul_of_pos_right, mul-mod_left, mul_assoc, pow-add, pow-le-pow_right
+from native.List use get_elem?, length, length-append, length-drop, length-take, take, drop
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 abbrev pub bit : Bool → ℕ
@@ -272,3 +273,98 @@ nothing (suc n) = false ∷ nothing n
 pub number-nothing : (n : ℕ) → number (nothing n) ≡ 0
 number-nothing zero = refl
 number-nothing (suc n) = rw (number-nothing n) refl
+
+pub length-nothing : (n : ℕ) → length (nothing n) ≡ n
+length-nothing zero = refl
+length-nothing (suc n) = ap suc (length-nothing n)
+
+-- ---- Shifting
+
+-- Moved by some places, no more than there are.
+abbrev pub slid : Shift → (by : ℕ) → List Bool → List Bool
+slid left by a = nothing by ++ take (length a - by) a
+slid right by a = drop by a ++ nothing by
+
+pub length-slid : (way : Shift) (by : ℕ) (a : List Bool) → by ≤ length a → length (slid way by a) ≡ length a
+length-slid left by a h = length-append (nothing by) _ ∙ omega (length-nothing by, length-take (length a - by) a)
+length-slid right by a h = length-append (drop by a) _ ∙ omega (length-nothing by, length-drop by a)
+
+scaled : (x m k : ℕ) → 0 < m → 0 < k → (x % m) * k ≡ x * k % (m * k)
+scaled x m k first often =
+  let parts : x * k ≡ (x % m) * k + m * k * (x / m) = grind (div-add-mod x m) in
+  let fits : (x % m) * k < m * k = mul-lt-mul_of_pos_right (mod-lt x first) often in
+  sym (ap (λ y. y % (m * k)) parts ∙ add-mul-mod_self_left ((x % m) * k) (m * k) (x / m) ∙ mod-eq_of_lt fits)
+
+pub number-slid : (way : Shift) (by : ℕ) (a : List Bool) → by ≤ length a → number (slid way by a) ≡ moved way (length a) (number a) by
+number-slid left by a h =
+  number-append (nothing by) _ ∙ rw (length-nothing by, number-nothing by, number-take (length a - by) a) (omega ∙ scaled (number a) (2 ^ (length a - by)) (2 ^ by) omega omega ∙ ap (λ p. number a * 2 ^ by % p) (sym (pow-add 2 (length a - by) by) ∙ ap (λ n. 2 ^ n) omega))
+number-slid right by a h = number-append (drop by a) _ ∙ rw (number-nothing by, number-drop by a) omega
+
+-- Two moves are one.
+pub moved-twice : (way : Shift) (w v m n : ℕ) → moved way w (moved way w v m) n ≡ moved way w v (m + n)
+moved-twice left w v m n = mod-mul-mod (v * 2 ^ m) (2 ^ n) (2 ^ w) ∙ ap (λ x. x % 2 ^ w) (mul_assoc v (2 ^ m) (2 ^ n) ∙ ap (λ p. v * p) (sym (pow-add 2 m n)))
+moved-twice right w v m n = div-div-eq-div-mul v (2 ^ m) (2 ^ n) ∙ ap (λ p. v / p) (sym (pow-add 2 m n))
+
+-- Moving as far as there are places, or farther, leaves nothing.
+pub moved-far : (way : Shift) (w v n : ℕ) → v < 2 ^ w → w ≤ n → moved way w v n ≡ 0
+moved-far left w v n h k =
+  let whole : n ≡ (n - w) + w = omega in
+  ap (λ n. v * 2 ^ n % 2 ^ w) whole ∙ ap (λ p. v * p % 2 ^ w) (pow-add 2 (n - w) w) ∙ ap (λ x. x % 2 ^ w) (sym (mul_assoc v (2 ^ (n - w)) (2 ^ w)))
+    ∙ mul-mod_left (v * 2 ^ (n - w)) (2 ^ w)
+moved-far right w v n h k = div-eq_of_lt (omega (h, pow-le-pow_right {n = 2} omega {i = w} {j = n} k))
+
+-- The next bit of a word says whether its power of two is in it.
+pub number-next : (a : List Bool) (i : ℕ) (b : Bool) → get_elem? a i ≡ some b → number (take (suc i) a) ≡ number (take i a) + bit b * 2 ^ i
+number-next [] i b at = absurd grind
+number-next (x ∷ a) zero b at = ap (λ y. bit y + 2 * number (take 0 a)) (some-injective _ _ at) ∙ omega
+number-next (x ∷ a) (suc i) b at = ap (λ n. bit x + 2 * n) (number-next a i b at) ∙ doubled b
+  where
+    doubled : (b : Bool) → bit x + 2 * (number (take i a) + bit b * 2 ^ i) ≡ bit x + 2 * number (take i a) + bit b * 2 ^ suc i
+    doubled true = omega
+    doubled false = omega
+
+-- A step of a shift: moved by this bit's power of two, or not.
+pub moved-step : (way : Shift) (w v m i : ℕ) (b : Bool) → v < 2 ^ w
+  → cond b (moved way w (moved way w v m) (2 ^ i)) (moved way w v m) ≡ moved way w v (m + bit b * 2 ^ i)
+moved-step way w v m i true h = moved-twice way w v m (2 ^ i) ∙ ap (moved way w v) omega
+moved-step way w v m i false h = ap (moved way w v) omega
+
+-- A step of a multiplication.
+pub times-step : (w a m i : ℕ) (b : Bool)
+  → cond b ((a * m % 2 ^ w + a * 2 ^ i % 2 ^ w) % 2 ^ w) (a * m % 2 ^ w) ≡ a * (m + bit b * 2 ^ i) % 2 ^ w
+times-step w a m i true = sym (add-mod (a * m) (a * 2 ^ i) (2 ^ w)) ∙ ap (λ x. x % 2 ^ w) grind
+times-step w a m i false = ap (λ x. a * x % 2 ^ w) omega
+
+chosen-number : (b : Bool) (x y : List Bool) → number (cond b x y) ≡ cond b (number x) (number y)
+chosen-number true x y = refl
+chosen-number false x y = refl
+
+pub moved-none : (way : Shift) (w v : ℕ) → v < 2 ^ w → moved way w v 0 ≡ v
+moved-none left w v h = ap (λ x. x % 2 ^ w) omega ∙ mod-eq_of_lt h
+moved-none right w v h = omega
+
+-- A step of a shift in gates. `by` is the power of two, or as many places as there are if that is less.
+pub shift-step : (way : Shift) (w v m i by : ℕ) (b : Bool) (a : List Bool) → length a ≡ w → v < 2 ^ w → number a ≡ moved way w v m → by ≤ w
+  → (by ≡ 2 ^ i) ⊎ ((w ≤ 2 ^ i) × (by ≡ w)) → number (cond b (slid way by a) a) ≡ moved way w v (m + bit b * 2 ^ i)
+shift-step way w v m i by b a size h is few how =
+  chosen-number b (slid way by a) a
+    ∙ ap (λ x. cond b x (number a)) (number-slid way by a omega ∙ ap (λ n. moved way n (number a) by) size ∙ far how)
+    ∙ ap (λ x. cond b (moved way w x (2 ^ i)) x) is
+    ∙ moved-step way w v m i b h
+  where
+    fits : number a < 2 ^ w
+    fits = subst (λ n. number a < 2 ^ n) size (number_fits a)
+    far : (by ≡ 2 ^ i) ⊎ ((w ≤ 2 ^ i) × (by ≡ w)) → moved way w (number a) by ≡ moved way w (number a) (2 ^ i)
+    far (inl same) = ap (moved way w (number a)) same
+    far (inr (more, all)) = moved-far way w (number a) by fits omega ∙ sym (moved-far way w (number a) (2 ^ i) fits more)
+
+-- A step of a multiplication in gates.
+pub multiply-step : (w m i : ℕ) (b : Bool) (so_far a : List Bool) → length so_far ≡ w → length a ≡ w → i ≤ w → number so_far ≡ number a * m % 2 ^ w
+  → number (cond b (ripple false so_far (slid left i a)) so_far) ≡ number a * (m + bit b * 2 ^ i) % 2 ^ w
+multiply-step w m i b so_far a size size' few is =
+  chosen-number b (ripple false so_far (slid left i a)) so_far
+    ∙ ap (λ x. cond b x (number so_far)) (number-add so_far (slid left i a) (size ∙ sym (length-slid left i a omega ∙ size'))
+        ∙ ap (λ n. (number so_far + number (slid left i a)) % 2 ^ n) size
+        ∙ ap (λ x. (number so_far + x) % 2 ^ w) (number-slid left i a omega ∙ ap (λ n. number a * 2 ^ i % 2 ^ n) size'))
+    ∙ ap (λ x. cond b ((x + number a * 2 ^ i % 2 ^ w) % 2 ^ w) x) is
+    ∙ times-step w (number a) m i b

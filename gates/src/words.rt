@@ -1,6 +1,7 @@
 //! Arithmetic on words, each given as its bits, the lowest first.
 
 use crate::netlist::Netlist;
+use hdl::expr::Shift;
 use std::marker::Model;
 use std::vec::Vec;
 
@@ -15,6 +16,7 @@ pub fn invert(g: &mut Netlist, a: &[usize]) -> Vec<usize>
     requires { gates.AreBits g.old a.now }
     ensures grows { Extends g.old g.new }
     ensures reads { gates.Reads g.new result (λ now. bits.not_bits (gates.levels now a.now)) }
+    ensures width { length result ≡ length a.now }
 {
     let mut out = Vec::new();
     let mut i = 0;
@@ -65,6 +67,7 @@ pub fn pairwise(g: &mut Netlist, gate: Gate, a: &[usize], b: &[usize]) -> Vec<us
     ensures reads {
         gates.Reads g.new result (λ now. bits.zip_bits gate (gates.levels now a.now) (gates.levels now b.now))
     }
+    ensures width { length result ≡ length a.now }
 {
     let mut out = Vec::new();
     let mut i = 0;
@@ -104,6 +107,7 @@ pub fn add(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize) -> (Vec<usiz
         (now : expr.Moment) → logic.Settled g.new now →
         gates.level now result.1 ≡ bits.last_carry (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now)
     }
+    ensures width { length result.0 ≡ length a.now }
 {
     let mut out = Vec::new();
     let mut carried = carry;
@@ -146,6 +150,7 @@ pub fn choose(g: &mut Netlist, when: usize, then: &[usize], otherwise: &[usize])
         gates.Reads g.new result
             (λ now. cond (gates.level now when) (gates.levels now then.now) (gates.levels now otherwise.now))
     }
+    ensures width { length result ≡ length then.now }
 {
     let unless = g.not(when);
     let mut out = Vec::new();
@@ -203,4 +208,97 @@ pub fn same(g: &mut Netlist, a: &[usize], b: &[usize]) -> usize
     let differences = pairwise(g, Gate::Xor, a, b);
     let differs = any(g, &differences);
     g.not(differs)
+}
+
+/// So many zeros.
+fn zeros(g: &Netlist, count: usize) -> Vec<usize>
+    ensures reads { gates.Reads g.now result (λ _. bits.nothing count) }
+    ensures width { length result ≡ count }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < count {
+        out.push(g.zero());
+        i += 1;
+    }
+    out
+}
+
+fn append(out: &mut Vec<usize>, a: &[usize])
+    ensures { out.new ≡ out.old ++ a.now }
+{
+    let mut i = 0;
+    while i < a.len() {
+        out.push(a[i]);
+        i += 1;
+    }
+}
+
+/// A word moved by a fixed number of places, which takes no gates.
+pub fn slide(g: &Netlist, way: Shift, a: &[usize], by: usize) -> Vec<usize>
+    requires { gates.AreBits g.now a.now × by ≤ length a.now }
+    ensures reads { gates.Reads g.now result (λ now. bits.slid way by (gates.levels now a.now)) }
+    ensures width { length result ≡ length a.now }
+{
+    let mut nothing = zeros(g, by);
+    match way {
+        Shift::Left => {
+            append(&mut nothing, &a[..a.len() - by]);
+            nothing
+        }
+        Shift::Right => {
+            let mut out = Vec::new();
+            append(&mut out, &a[by..]);
+            append(&mut out, &nothing);
+            out
+        }
+    }
+}
+
+/// A word moved by as many places as another says.
+pub fn shift(g: &mut Netlist, way: Shift, a: &[usize], amount: &[usize]) -> Vec<usize>
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old amount.now }
+    ensures grows { Extends g.old g.new }
+    ensures bits { gates.AreBits g.new result × length result ≡ length a.now }
+    ensures number {
+        (now : expr.Moment) → logic.Settled g.new now →
+        bits.number (gates.levels now result)
+            ≡ expr.moved way (length a.now) (bits.number (gates.levels now a.now)) (bits.number (gates.levels now amount.now))
+    }
+{
+    let mut out = Vec::new();
+    append(&mut out, a);
+    // Twice as far for each bit, as long as that is not out of the word.
+    let mut by = if a.len() == 0 { 0 } else { 1 };
+    let mut i = 0;
+    while i < amount.len() {
+        let there = slide(g, way, &out, by);
+        out = choose(g, amount[i], &there, &out);
+        by = if by <= a.len() - by { by + by } else { a.len() };
+        i += 1;
+    }
+    out
+}
+
+/// The product of two words, as far as the first one's width.
+pub fn multiply(g: &mut Netlist, a: &[usize], b: &[usize]) -> Vec<usize>
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures bits { gates.AreBits g.new result × length result ≡ length a.now }
+    ensures number {
+        (now : expr.Moment) → logic.Settled g.new now →
+        bits.number (gates.levels now result)
+            ≡ bits.number (gates.levels now a.now) * bits.number (gates.levels now b.now) % 2 ^ length a.now
+    }
+{
+    let none = g.zero();
+    let mut out = zeros(g, a.len());
+    let mut i = 0;
+    while i < b.len() {
+        let part = slide(g, Shift::Left, a, i);
+        let (sum, _) = add(g, &out, &part, none);
+        out = choose(g, b[i], &sum, &out);
+        i += 1;
+    }
+    out
 }
