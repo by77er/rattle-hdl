@@ -332,6 +332,22 @@ next_from w place first second =
     + cond (eqb (opcode w) op_jal) (imm_j w)
       (cond (eqb (opcode w) op_branch && taken (funct3 w) first second) (imm_b w) 4)))
 
+-- An instruction that is no jump and no taken branch leaves the machine four further on.
+pub next_straight : (w place first second : ℕ)
+    → (eqb (opcode w) op_jal || eqb (opcode w) op_jalr
+        || (eqb (opcode w) op_branch && taken (funct3 w) first second)) ≡ false
+    → next_from w place first second ≡ (place + 4) % 2 ^ 32
+next_straight w place first second straight =
+  rw (or_left_false (eqb (opcode w) op_jal) (eqb (opcode w) op_jalr) ahead,
+      or_right_false (eqb (opcode w) op_jal) (eqb (opcode w) op_jalr) ahead,
+      or_right_false (eqb (opcode w) op_jal || eqb (opcode w) op_jalr)
+        (eqb (opcode w) op_branch && taken (funct3 w) first second) straight)
+    refl
+  where
+    ahead : eqb (opcode w) op_jal || eqb (opcode w) op_jalr ≡ false
+    ahead = or_left_false (eqb (opcode w) op_jal || eqb (opcode w) op_jalr)
+      (eqb (opcode w) op_branch && taken (funct3 w) first second) straight
+
 -- Where the machine goes next.
 abbrev pub next_pc : (s : State) (w : ℕ) → ℕ
 next_pc s w = next_from w s.pc (value_of s (rs1 w)) (value_of s (rs2 w))

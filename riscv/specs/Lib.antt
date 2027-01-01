@@ -6,7 +6,7 @@ from Circuits.Expr use Moment, meaning
 use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
-    op_reg, op_store, and_left, and_right, not_true, rd_not_zero, and_right_false, and_or_false,
+    op_reg, op_store, and_left, and_right, next_straight, taken, not_true, rd_not_zero, and_right_false, and_or_false,
     or_left_false, or_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
     address_of, store_value, result_of, writes_rd, eqb-flip, loaded
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -1091,6 +1091,56 @@ deep_kept_middle now next d places holds fits step =
           × (deep_b now d ≡ value_of (after_m now d) (rs2 (x_word now d)))
     reads live = deep_reads now d places holds.values (rw (← step.accessing_valid) live)
 
+-- What a stall says about the clock it is on: execute holds a load, decode holds a real instruction, and so
+-- the core is not being sent anywhere else, since a load is no jump.
+pub waits_loads : (now : Moment) (d : pipeline-Deep) → deep_waits now d ≡ true
+    → eqb (opcode (x_word now d)) op_load ≡ true
+waits_loads now d waiting =
+  and_left (eqb (opcode (x_word now d)) op_load)
+    (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1)
+    (and_left (eqb (opcode (x_word now d)) op_load
+        && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1))
+      (eqb (now.value d.fetched.valid.index) 1)
+      (and_left (eqb (opcode (x_word now d)) op_load
+          && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1)
+          && eqb (now.value d.fetched.valid.index) 1)
+        (eqb (Risc.rd (x_word now d)) (rs1 (d_word now d))
+          || eqb (Risc.rd (x_word now d)) (rs2 (d_word now d)))
+        waiting))
+
+pub waits_ahead : (now : Moment) (d : pipeline-Deep) → deep_waits now d ≡ true
+    → eqb (now.value d.fetched.valid.index) 1 ≡ true
+waits_ahead now d waiting =
+  and_right (eqb (opcode (x_word now d)) op_load
+      && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1))
+    (eqb (now.value d.fetched.valid.index) 1)
+    (and_left (eqb (opcode (x_word now d)) op_load
+        && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1)
+        && eqb (now.value d.fetched.valid.index) 1)
+      (eqb (Risc.rd (x_word now d)) (rs1 (d_word now d))
+        || eqb (Risc.rd (x_word now d)) (rs2 (d_word now d)))
+      waiting)
+
+pub waits_stays : (now : Moment) (d : pipeline-Deep) → deep_waits now d ≡ true
+    → deep_leaves now d ≡ false
+waits_stays now d waiting =
+  rw ((eqb-eq-true_iff (opcode (x_word now d)) op_load).0 (waits_loads now d waiting),
+      and_right_false (eqb (now.value d.issued.valid.index) 1))
+    refl
+
+-- The machine after the memory stage on the next clock is the machine after execute on this one: execute's
+-- instruction is the one that moves into the memory stage.
+pub deep_moved_on : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → after_m next d ≡ after_x now d
+deep_moved_on now next d places holds fits step =
+  ap (λ v. cond (eqb v 1) (step_on (seen next d) (next.value d.accessing.ir.index)) (seen next d))
+      step.accessing_valid
+    ∙ ap (λ w. cond (eqb (now.value d.issued.valid.index) 1) (step_on (seen next d) w) (seen next d))
+      step.accessing_ir
+    ∙ ap (λ t. cond (eqb (now.value d.issued.valid.index) 1) (step_on t (x_word now d)) t)
+      (deep_ran now next d places holds fits step)
+
 -- What the edge leaves execute holding. The instruction execute held moves into the memory stage, so the
 -- machine after the memory stage on the next clock is the machine after execute on this one, and what decode
 -- held is execute's now, at the place that machine is at.
@@ -1110,13 +1160,7 @@ deep_kept_issued now next d places holds fits step live =
   where
     -- the machine after the memory stage on the next clock is the machine after execute on this one
     moved : after_m next d ≡ after_x now d
-    moved =
-      ap (λ v. cond (eqb v 1) (step_on (seen next d) (next.value d.accessing.ir.index)) (seen next d))
-          step.accessing_valid
-        ∙ ap (λ w. cond (eqb (now.value d.issued.valid.index) 1) (step_on (seen next d) w) (seen next d))
-          step.accessing_ir
-        ∙ ap (λ t. cond (eqb (now.value d.issued.valid.index) 1) (step_on t (x_word now d)) t)
-          (deep_ran now next d places holds fits step)
+    moved = deep_moved_on now next d places holds fits step
 
     sorted : (thrown : Bool) → deep_waits now d || deep_leaves now d ≡ thrown
         → (next.value d.issued.pc.index ≡ (after_m next d).pc)
@@ -1257,6 +1301,168 @@ deep_kept_values now next d places holds fits step = record
           ≡ store_strobe (funct3 (next.value d.accessing.ir.index))
             (next.value d.access.address.index)))
     middle = deep_kept_middle now next d places holds fits step
+
+-- A flush and a stall never fall on the same clock: the instruction that sends the core elsewhere is a jump or
+-- a branch, and the one that holds the front back is a load.
+pub leaves_straight : (now : Moment) (d : pipeline-Deep) → deep_leaves now d ≡ true
+    → deep_waits now d ≡ false
+leaves_straight now d leaving = sorted (deep_waits now d) refl
+  where
+    sorted : (waiting : Bool) → deep_waits now d ≡ waiting → deep_waits now d ≡ false
+    sorted true e = absurd (grind only (leaving, waits_stays now d e))
+    sorted false e = e
+
+-- What the edge leaves the front holding: where the next instruction is read from, and where the one decode
+-- holds came from. Three clocks bear on it: a stall holds both where they are, a flush throws both away, and
+-- otherwise the front moves on by four.
+pub deep_kept_front : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → DeepFront next d places
+deep_kept_front now next d places holds fits step = record
+  { x_place = λ live. (deep_kept_issued now next d places holds fits step live).0
+  ; d_place = λ ready gone_next. ahead ready gone_next
+  ; place = λ gone_next. fetching
+  }
+  where
+    moved : after_m next d ≡ after_x now d
+    moved = deep_moved_on now next d places holds fits step
+
+    no_x : eqb (next.value d.issued.valid.index) 1 ≡ false → after_x next d ≡ after_m next d
+    no_x bubble =
+      ap (λ t. cond t (step_on (after_m next d) (x_word next d)) (after_m next d)) bubble
+
+    yes_x : eqb (next.value d.issued.valid.index) 1 ≡ true
+        → after_x next d ≡ step_on (after_m next d) (x_word next d)
+    yes_x live =
+      ap (λ t. cond t (step_on (after_m next d) (x_word next d)) (after_m next d)) live
+
+    -- where the front holds a real instruction on the next clock, the place it came from
+    ahead : eqb (next.value d.fetched.valid.index) 1 ≡ true → deep_leaves next d ≡ false
+        → next.value d.fetched.pc.index ≡ (after_x next d).pc
+    ahead ready gone_next = sorted (deep_waits now d) refl
+      where
+        sorted : (waiting : Bool) → deep_waits now d ≡ waiting
+            → next.value d.fetched.pc.index ≡ (after_x next d).pc
+        sorted true waits =
+          let bubble : eqb (next.value d.issued.valid.index) 1 ≡ false =
+            rw (step.issued_valid, waits) refl in
+          rw (waits) at step.fetched_pc
+            ∙ holds.front.d_place (waits_ahead now d waits) (waits_stays now d waits)
+            ∙ sym (ap (λ s. s.pc) (no_x bubble ∙ moved))
+        sorted false straight = settled (eqb (now.value d.fetched.valid.index) 1) refl
+          where
+            gone : deep_leaves now d ≡ false
+            gone = leaving (deep_leaves now d) refl
+              where
+                leaving : (out : Bool) → deep_leaves now d ≡ out → deep_leaves now d ≡ false
+                leaving true e =
+                  absurd (grind only (rw (step.fetched_valid, straight, e) at ready))
+                leaving false e = e
+
+            settled : (was_ready : Bool) → eqb (now.value d.fetched.valid.index) 1 ≡ was_ready
+                → next.value d.fetched.pc.index ≡ (after_x next d).pc
+            settled true ready_now =
+              let live_x : eqb (next.value d.issued.valid.index) 1 ≡ true =
+                rw (step.issued_valid, straight, gone, ready_now) refl in
+              let reads = deep_reads next d places
+                (deep_kept_values now next d places holds fits step) live_x in
+              let straightness : (eqb (opcode (x_word next d)) op_jal
+                      || eqb (opcode (x_word next d)) op_jalr
+                      || (eqb (opcode (x_word next d)) op_branch
+                        && taken (funct3 (x_word next d))
+                          (value_of (after_m next d) (rs1 (x_word next d)))
+                          (value_of (after_m next d) (rs2 (x_word next d)))))
+                    ≡ false =
+                rw (reads.0, reads.1) at (rw (live_x) at gone_next) in
+              rw (straight) at step.fetched_pc
+                ∙ holds.front.place gone
+                ∙ ap (λ t. cond t ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc))
+                  ready_now
+                ∙ ap (λ x. (x + 4) % 2 ^ 32)
+                  (holds.front.d_place ready_now gone ∙ sym (ap (λ s. s.pc) moved))
+                ∙ sym (ap (λ s. s.pc) (yes_x live_x)
+                  ∙ next_straight (x_word next d) ((after_m next d).pc)
+                    (value_of (after_m next d) (rs1 (x_word next d)))
+                    (value_of (after_m next d) (rs2 (x_word next d))) straightness)
+            settled false empty =
+              let bubble : eqb (next.value d.issued.valid.index) 1 ≡ false =
+                rw (step.issued_valid, straight, gone, empty) refl in
+              rw (straight) at step.fetched_pc
+                ∙ holds.front.place gone
+                ∙ ap (λ t. cond t ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc)) empty
+                ∙ sym (ap (λ s. s.pc) (no_x bubble ∙ moved))
+
+    -- and where the next instruction is read from
+    fetching : next.value d.pc.index
+        ≡ cond (eqb (next.value d.fetched.valid.index) 1)
+          ((next.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x next d).pc)
+    fetching = sorted (deep_leaves now d) refl
+      where
+        sorted : (out : Bool) → deep_leaves now d ≡ out
+            → next.value d.pc.index
+              ≡ cond (eqb (next.value d.fetched.valid.index) 1)
+                ((next.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x next d).pc)
+        sorted true leaving =
+          let straight : deep_waits now d ≡ false = leaves_straight now d leaving in
+          let live_x : eqb (now.value d.issued.valid.index) 1 ≡ true =
+            and_left (eqb (now.value d.issued.valid.index) 1)
+              (eqb (opcode (x_word now d)) op_jal || eqb (opcode (x_word now d)) op_jalr
+                || (eqb (opcode (x_word now d)) op_branch
+                  && taken (funct3 (x_word now d)) (deep_a now d) (deep_b now d)))
+              leaving in
+          let empty : eqb (next.value d.fetched.valid.index) 1 ≡ false =
+            rw (step.fetched_valid, straight, leaving) refl in
+          let bubble : eqb (next.value d.issued.valid.index) 1 ≡ false =
+            rw (step.issued_valid, straight, leaving) refl in
+          let reads = deep_reads now d places holds.values live_x in
+          let x_now : after_x now d ≡ step_on (after_m now d) (x_word now d) =
+            ap (λ t. cond t (step_on (after_m now d) (x_word now d)) (after_m now d)) live_x in
+          step.pc
+            ∙ ap (λ out. cond out
+                (next_from (x_word now d) (now.value d.issued.pc.index) (deep_a now d) (deep_b now d))
+                (cond (deep_waits now d) (now.value d.pc.index)
+                  ((now.value d.pc.index + 4) % 2 ^ 32)))
+              leaving
+            ∙ ap (λ p. next_from (x_word now d) p (deep_a now d) (deep_b now d))
+              (holds.front.x_place live_x)
+            ∙ ap (λ v. next_from (x_word now d) ((after_m now d).pc) v (deep_b now d)) reads.0
+            ∙ ap (λ v. next_from (x_word now d) ((after_m now d).pc)
+                (value_of (after_m now d) (rs1 (x_word now d))) v) reads.1
+            ∙ ap (λ s. s.pc) (sym x_now ∙ sym (no_x bubble ∙ moved))
+            ∙ sym (ap (λ t. cond t ((next.value d.fetched.pc.index + 4) % 2 ^ 32)
+              ((after_x next d).pc)) empty)
+        sorted false gone = held (deep_waits now d) refl
+          where
+            held : (waiting : Bool) → deep_waits now d ≡ waiting
+                → next.value d.pc.index
+                  ≡ cond (eqb (next.value d.fetched.valid.index) 1)
+                    ((next.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x next d).pc)
+            held true waits =
+              let ready_now : eqb (now.value d.fetched.valid.index) 1 ≡ true = waits_ahead now d waits in
+              let ready : eqb (next.value d.fetched.valid.index) 1 ≡ true =
+                rw (step.fetched_valid, waits, ready_now) refl in
+              rw (step.pc, gone, waits, ready, step.fetched_pc, waits)
+                (holds.front.place gone
+                  ∙ ap (λ t. cond t ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc))
+                    ready_now)
+            held false straight =
+              let ready : eqb (next.value d.fetched.valid.index) 1 ≡ true =
+                rw (step.fetched_valid, straight, gone) refl in
+              rw (step.pc, gone, straight, ready, step.fetched_pc, straight) refl
+
+-- The retirement theorem for one clock: a clock of the deeper core moves the machine on by the instruction
+-- the memory stage was holding, and leaves the core holding the next one, at the place the machine is at, with
+-- the words it would work from. With the invariant on both ends, it can be taken round a whole run.
+pub deep_runs : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → DeepRuns now next d places
+deep_runs now next d places holds fits step = record
+  { ran = deep_ran now next d places holds fits step
+  ; holds = record
+    { values = deep_kept_values now next d places holds fits step
+    ; front = deep_kept_front now next d places holds fits step
+    }
+  }
 
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
