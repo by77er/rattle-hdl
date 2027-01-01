@@ -284,7 +284,12 @@ trusted.
 Against the two-stage core, clock for clock, it is slower where branches are thick (312 against 257 on `beq`, since a
 taken branch throws two instructions away) and faster where the memory is (403 against 498 on `st_ld`, since a load or
 a store costs no extra clock). That is the shape you would expect, and it is the first like-for-like number the two
-cores give.
+cores give. The second is what they cost: `tests/deep_fpga.sh` measures the deeper core the way `tests/fpga.sh`
+measures the other, on the same ECP5 with the same tools, and it comes out at 2125 logic cells against 2098, 439
+flops against 145, the same 16 block RAMs, and 47 MHz against 29. A third off the clock period for a per cent more
+logic and three times the flops is what pipelining is supposed to buy, and this is the first time the library has
+been asked to show it. Its long way is from the memory stage's instruction register to the store's write enable,
+which is the path the strobe is worked out along; the two-stage core's is the instruction to the register file.
 
 The core is written as a chain of small functions, not one that reads top to bottom: `deep_wiring` works out the
 fields, then `wiring_reads` the words, then `wiring_values` what execute settles, then `wiring_controls` where the

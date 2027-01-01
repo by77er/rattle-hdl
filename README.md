@@ -51,6 +51,7 @@ tests/formal.sh        # riscv-formal on the core's SystemVerilog: needs sby and
 tests/fpga.sh          # what the core costs on an ECP5: needs nextpnr-ecp5
 tests/deep.sh          # the same riscv-tests on the deeper, pipelined core
 tests/deep_formal.sh   # riscv-formal on the deeper core's SystemVerilog
+tests/deep_fpga.sh     # what the deeper core costs on the same ECP5
 bazel-bin/examples/serial/serial 434 > uart.sv
 bazel-bin/examples/run_counter/run_counter > counter.vcd
 ```
@@ -101,6 +102,7 @@ There are no Bazel tests: building a library checks its proofs.
 | The core runs the official riscv-tests. | Tested: all 41 of rv32ui pass by `tests/riscv.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog. `fence_i` and `ma_data` are left out, since the core has neither Zifencei nor misaligned accesses |
 | Every instruction of RV32I does what the instruction set says, on the SystemVerilog itself. | Tested, independently of the proofs: all 43 of riscv-formal's checks pass through `tests/formal.sh`, each instruction against its own model, with the register file, the pc both ways, that each instruction finished is its own, that what the core does follows from what it was given, and that it goes on |
 | A second, deeper core: five stages, with forwarding, a one-bubble load-use interlock and branches settled in execute. | Tested, not proved. All 41 of rv32ui pass by `tests/deep.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog, and all 43 of riscv-formal's checks pass through `tests/deep_formal.sh`. What it does clock by clock is not proved against the instruction set: the handoff says what that theorem runs into. It was built to find out what the library cannot yet say comfortably, and the last section of the handoff is that list |
+| What the two cores cost, side by side. | Told by the tools, through `tests/fpga.sh` and `tests/deep_fpga.sh` on the same ECP5: the deeper core is 2125 logic cells against 2098, 439 flops against 145, the same 16 block RAMs, and nextpnr times it at 47 MHz against 29. A third the clock period for a per cent more logic and three times the flops, which is what pipelining is meant to buy; its long way is the memory stage's instruction to the store's write enable |
 | What the core costs and how fast it runs. | Told by the tools, through `tests/fpga.sh`: 2098 logic cells, 145 flops, 16 block RAMs and 32 slices of distributed RAM on a Lattice ECP5 (LFE5U-25F, speed grade 6), and nextpnr times it at about 29 MHz, the long way being the instruction to the register file. Nothing has run on a board |
 | Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, folds away in Yosys's synthesis flows while running in every simulator; see the handoff |
 
