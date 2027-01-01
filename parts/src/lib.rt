@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+pub mod axi;
 pub mod count;
 pub mod flow;
 pub mod hold;

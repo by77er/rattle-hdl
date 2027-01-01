@@ -1,11 +1,11 @@
 from Circuits.Circuit use Circuit, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, signal_bits
 from Circuits.Expr use Moment
 from Circuits.Ring use ring
-from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Expr use meaning
-from Rattle.parts.types use flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
+from Rattle.parts.types use axi-Subordinate, flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
 from Rattle.hdl.types use circuit-Signal
-from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from native.Bool use eqb
 from std.List use List
 from std.Option use none, some
@@ -76,3 +76,36 @@ pub waits_one : (now next : Moment) (turn : circuit-Signal) (first second : flow
     → next.value first.valid.index ≡ 1
     → serves next turn first second ≡ 1
 waits_one now next turn first second has passed moved still = grind only (has, passed, moved, still)
+
+-- ---- An AXI4-Lite subordinate
+
+-- The word a write leaves: each byte is the new one if its strobe bit is 1, and the old one if it is 0. The four
+-- strobe bits are the four bits above the word that is being written.
+abbrev pub merged : (waiting old : ℕ) → ℕ
+merged waiting old =
+  (cond (eqb (waiting / 2 ^ 35 % 2 ^ 1) 1) (waiting / 2 ^ 24 % 2 ^ 8) (old / 2 ^ 24 % 2 ^ 8) * 2 ^ 8
+   + cond (eqb (waiting / 2 ^ 34 % 2 ^ 1) 1) (waiting / 2 ^ 16 % 2 ^ 8) (old / 2 ^ 16 % 2 ^ 8)) * 2 ^ 16
+  + (cond (eqb (waiting / 2 ^ 33 % 2 ^ 1) 1) (waiting / 2 ^ 8 % 2 ^ 8) (old / 2 ^ 8 % 2 ^ 8) * 2 ^ 8
+     + cond (eqb (waiting / 2 ^ 32 % 2 ^ 1) 1) (waiting / 2 ^ 0 % 2 ^ 8) (old / 2 ^ 0 % 2 ^ 8))
+
+-- The rule the standard adds to the stream rules: a word that is shown and not taken is still there, unchanged, on
+-- the next clock. Whoever shows it may not wait to see `ready` first.
+abbrev pub Steady : Moment → Moment → flow-Flow → circuit-Signal → Type 0
+Steady now next f ready =
+  now.value f.valid.index ≡ 1 → now.value ready.index ≡ 0 →
+  (next.value f.valid.index ≡ 1) × (next.value f.data.index ≡ now.value f.data.index)
+
+-- A subordinate's signals are in the circuit-- A subordinate's signals are in the circuit, with the widths the bus asks for.
+abbrev pub HasSubordinate : Circuit → axi-Subordinate → (places : ℕ) → Type 0
+HasSubordinate c s places =
+  (signal_bits c s.awready.index ≡ some 1) × (s.awready.bits ≡ 1)
+  × (signal_bits c s.wready.index ≡ some 1) × (s.wready.bits ≡ 1)
+  × (signal_bits c s.arready.index ≡ some 1) × (s.arready.bits ≡ 1)
+  × HasFlow c s.b 2 × HasFlow c s.r 32
+  × (signal_bits c s.rresp.index ≡ some 2) × (s.rresp.bits ≡ 2)
+  × (signal_bits c s.writing.index ≡ some 1) × (s.writing.bits ≡ 1)
+  × (signal_bits c s.at.index ≡ some places) × (s.at.bits ≡ places)
+  × (signal_bits c s.value.index ≡ some 32) × (s.value.bits ≡ 32)
+  × (signal_bits c s.word.index ≡ some 36) × (s.word.bits ≡ 36)
+  × (signal_bits c s.old.index ≡ some 32) × (s.old.bits ≡ 32)
+  × IsMemory c s.memory.index 32 places × (s.memory.bits ≡ 32) × (s.memory.places ≡ places)

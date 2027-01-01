@@ -1,0 +1,789 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Buses ⦃this_target : ThisTarget⦄ where
+
+use Rattle.parts.crate.needs as needs
+use Rattle.parts.specs as specs
+
+use Circuits.Circuit as logic
+from Circuits.Circuit use Circuit, signal_bits
+from Circuits.Expr use Moment, meaning
+from Circuits.Growth use extends_trans, follows_settled, still_follows, still_memory, still_memory_on, still_settled, still_signal, still_starts
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use cond, ◌&&◌, ◌||◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.parts.types use flow-Flow, flow-StageEnds
+from Circuits.Growth use Extends, still_register_on
+
+-- A stream that is in one circuit is in any circuit that grows out of it.
+flow_stays : {old new : Circuit} (f : flow-Flow) (bits : ℕ) → Extends old new
+    → specs.HasFlow old f bits → specs.HasFlow new f bits
+flow_stays f bits up has = (still_signal up has.0, has.1, still_signal up has.2, has.3)
+
+-- So is a stage that is still to be filled.
+stage_stays : {old new : Circuit} (f : flow-Flow) (ends : flow-StageEnds) (bits : ℕ) → Extends old new
+    → specs.LacksStage old f ends bits → specs.LacksStage new f ends bits
+stage_stays f ends bits up lacks =
+  (still_register_on up lacks.0, lacks.1, still_register_on up lacks.2, lacks.3)
+
+-- The wire that says the read way is free to take a word.
+pub axi-subordinate-wire-r_free-requires {ᵍ} : needs.axi-subordinate-wire-r_free-requires-goal {ᵍ}
+axi-subordinate-wire-r_free-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  rw (known.or-2.ensures.value, known.not-2.ensures.value, known.get-6.ensures.value,
+      known.get-7.ensures.value)
+    ( still_signal (extends_trans l5 (extends_trans l6 (l7)))
+        (rw (sym known.stage-held_r.ensures.has.1) at known.stage-held_r.ensures.has.0)
+    , still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (l7)))))))
+        (rw (sym known.requires.rready.1) at known.requires.rready.0)
+    , known.stage-held_r.ensures.has.1 ∙ sym known.requires.rready.1
+    )
+
+-- The wire that says a read is being taken now.
+pub axi-subordinate-wire-reading-requires {ᵍ} : needs.axi-subordinate-wire-reading-requires-goal {ᵍ}
+axi-subordinate-wire-reading-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let free_one = (rw (known.or-2.ensures.value, known.not-2.ensures.value,
+      known.get-6.ensures.value) at known.wire-r_free.ensures.at).1
+      ∙ known.stage-held_r.ensures.has.1 in
+  rw (known.and-3.ensures.value, known.get-8.ensures.value, known.get-9.ensures.value)
+    ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (l8))))))))
+        (rw (sym known.requires.ar.1) at known.requires.ar.0)
+    , rw (sym known.wire-r_free.ensures.at.1) at known.wire-r_free.ensures.fits
+    , known.requires.ar.1 ∙ sym free_one
+    )
+
+-- The wire that puts the write data and its strobes together.
+pub axi-subordinate-wire-wide-requires {ᵍ} : needs.axi-subordinate-wire-wide-requires-goal {ᵍ}
+axi-subordinate-wire-wide-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  rw (known.join.ensures.value, known.get-10.ensures.value, known.get-11.ensures.value)
+    ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (l9)))))))))
+        (rw (sym known.requires.strobe.1) at known.requires.strobe.0)
+    , still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (l9)))))))))
+        (rw (sym known.requires.w.3) at known.requires.w.2)
+    , omega (known.requires.strobe.1, known.requires.w.3)
+    )
+
+-- Where the write address waits.
+pub axi-subordinate-feed-awready-requires-clause-stage {ᵍ}
+    : needs.axi-subordinate-feed-awready-requires-clause-stage-goal {ᵍ}
+axi-subordinate-feed-awready-requires-clause-stage known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  subst (λ n. specs.HasFlow known.borrow-wire-5.new known.stage-held_aw.result.0 n
+        × specs.LacksStage known.borrow-wire-5.new known.stage-held_aw.result.0
+            known.stage-held_aw.result.1 n)
+      (sym known.stage-held_aw.ensures.has.3)
+    ( flow_stays _ _ (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (l10))))))))) known.stage-held_aw.ensures.has
+    , stage_stays known.stage-held_aw.result.0 known.stage-held_aw.result.1 _ (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (l10))))))))) known.stage-held_aw.ensures.lacks
+    )
+
+-- The write address that comes in.
+pub axi-subordinate-feed-awready-requires-clause-input {ᵍ}
+    : needs.axi-subordinate-feed-awready-requires-clause-input-goal {ᵍ}
+axi-subordinate-feed-awready-requires-clause-input known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  subst (λ n. specs.HasFlow known.borrow-wire-5.new known.args.aw n)
+      (sym known.stage-held_aw.ensures.has.3)
+    (flow_stays _ _ (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (l10)))))))))) known.requires.aw)
+
+-- Where the write data waits.
+pub axi-subordinate-feed-wready-requires-clause-stage {ᵍ}
+    : needs.axi-subordinate-feed-wready-requires-clause-stage-goal {ᵍ}
+axi-subordinate-feed-wready-requires-clause-stage known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  subst (λ n. specs.HasFlow known.borrow-feed.new known.stage-held_w.result.0 n
+        × specs.LacksStage known.borrow-feed.new known.stage-held_w.result.0
+            known.stage-held_w.result.1 n)
+      (sym known.stage-held_w.ensures.has.3)
+    ( flow_stays _ _ (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (l11))))))))) known.stage-held_w.ensures.has
+    , stage_stays known.stage-held_w.result.0 known.stage-held_w.result.1 _ (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (l11))))))))) known.stage-held_w.ensures.lacks
+    )
+
+-- The write data and strobes that come in.
+pub axi-subordinate-feed-wready-requires-clause-input {ᵍ}
+    : needs.axi-subordinate-feed-wready-requires-clause-input-goal {ᵍ}
+axi-subordinate-feed-wready-requires-clause-input known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let wide_fits = rw (known.join.ensures.value, known.get-10.ensures.value,
+      known.get-11.ensures.value, known.requires.strobe.1, known.requires.w.3)
+      at known.wire-wide.ensures.fits in
+  let wide_bits = (rw (known.join.ensures.value, known.get-10.ensures.value,
+      known.get-11.ensures.value, known.requires.strobe.1, known.requires.w.3)
+      at known.wire-wide.ensures.at).1 in
+  subst (λ n. specs.HasFlow known.borrow-feed.new
+        (record { valid = known.args.w.valid; «data» = known.wire-wide.result }) n)
+      (sym known.stage-held_w.ensures.has.3)
+    ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (l11))))))))))) known.requires.w.0
+    , known.requires.w.1
+    , still_signal l11 wide_fits
+    , wide_bits
+    )
+
+-- The wire that says a write is going in now.
+pub axi-subordinate-feed-wready-requires-clause-ready {ᵍ}
+    : needs.axi-subordinate-feed-wready-requires-clause-ready-goal {ᵍ}
+axi-subordinate-feed-wready-requires-clause-ready known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let writing_one = (rw (known.and-2.ensures.value, known.and.ensures.value,
+      known.get-3.ensures.value) at known.wire-writing.ensures.at).1
+      ∙ known.stage-held_aw.ensures.has.1 in
+  ( still_signal (extends_trans l8 (extends_trans l9 (extends_trans l10 (l11))))
+      (rw (writing_one) at (rw (sym known.wire-writing.ensures.at.1)
+        at known.wire-writing.ensures.fits))
+  , writing_one
+  )
+
+-- The word the memory holds at the address that is waiting.
+pub axi-subordinate-wire-old-requires {ᵍ} : needs.axi-subordinate-wire-old-requires-goal {ᵍ}
+axi-subordinate-wire-old-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let at_address = still_signal (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (l12)))))))))))
+      (rw (sym known.stage-held_aw.ensures.has.3) at known.stage-held_aw.ensures.has.2) in
+  let holds = rw (sym known.memory-memory.ensures.at.1, sym known.memory-memory.ensures.at.2)
+      at (still_memory (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (l12))))))) known.memory-memory.ensures.has) in
+  rw (known.at.ensures.value, known.get-12.ensures.value)
+    ( at_address
+    , subst (λ n. logic.IsMemory known.borrow-feed-2.new known.memory-memory.result.0.index
+          known.memory-memory.result.0.bits n)
+        (known.memory-memory.ensures.at.2 ∙ sym known.stage-held_aw.ensures.has.3) holds
+    )
+
+-- The word a write leaves, byte by byte.
+pub axi-subordinate-wire-value-requires {ᵍ} : needs.axi-subordinate-wire-value-requires-goal {ᵍ}
+axi-subordinate-wire-value-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let sig_w = still_signal (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (l13)))))))))))
+      (rw (sym known.stage-held_w.ensures.has.3) at known.stage-held_w.ensures.has.2) in
+  let sig_old = rw (sym known.wire-old.ensures.at.1) at known.wire-old.ensures.fits in
+  let bits_w = known.stage-held_w.ensures.has.3 in
+  let bits_old = (rw (known.at.ensures.value) at known.wire-old.ensures.at).1
+      ∙ known.memory-memory.ensures.at.1 in
+  grind only (known.get-13.ensures.value,
+      known.bit.ensures.value,
+      known.get-14.ensures.value,
+      known.slice.ensures.value,
+      known.get-15.ensures.value,
+      known.slice-2.ensures.value,
+      known.mux.ensures.value,
+      known.get-16.ensures.value,
+      known.bit-2.ensures.value,
+      known.get-17.ensures.value,
+      known.slice-3.ensures.value,
+      known.get-18.ensures.value,
+      known.slice-4.ensures.value,
+      known.mux-2.ensures.value,
+      known.join-2.ensures.value,
+      known.get-19.ensures.value,
+      known.bit-3.ensures.value,
+      known.get-20.ensures.value,
+      known.slice-5.ensures.value,
+      known.get-21.ensures.value,
+      known.slice-6.ensures.value,
+      known.mux-3.ensures.value,
+      known.get-22.ensures.value,
+      known.bit-4.ensures.value,
+      known.get-23.ensures.value,
+      known.slice-7.ensures.value,
+      known.get-24.ensures.value,
+      known.slice-8.ensures.value,
+      known.mux-4.ensures.value,
+      known.join-3.ensures.value,
+      known.join-4.ensures.value,
+      sig_w, sig_old, bits_w, bits_old)
+
+-- What the write needs: the three parts are in the circuit.
+pub axi-subordinate-write-requires-clause-fits {ᵍ}
+    : needs.axi-subordinate-write-requires-clause-fits-goal {ᵍ}
+axi-subordinate-write-requires-clause-fits known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  rw (known.get-25.ensures.value, known.get-26.ensures.value, known.get-27.ensures.value)
+    ( still_signal (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (l14)))))))
+        (rw (sym known.wire-writing.ensures.at.1) at known.wire-writing.ensures.fits)
+    , still_signal (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (l14)))))))))))))
+        (rw (sym known.stage-held_aw.ensures.has.3) at known.stage-held_aw.ensures.has.2)
+    , rw (sym known.wire-value.ensures.at.1) at known.wire-value.ensures.fits
+    )
+
+-- And the port is a memory of that shape.
+pub axi-subordinate-write-requires-clause-has {ᵍ}
+    : needs.axi-subordinate-write-requires-clause-has-goal {ᵍ}
+axi-subordinate-write-requires-clause-has known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let value_bits : known.wire-value.result.bits ≡ 32 =
+      grind only (known.wire-value.ensures.at.1,
+      known.join-4.ensures.value,
+      known.join-3.ensures.value,
+      known.mux-4.ensures.value,
+      known.slice-8.ensures.value,
+      known.get-24.ensures.value,
+      known.slice-7.ensures.value,
+      known.get-23.ensures.value,
+      known.bit-4.ensures.value,
+      known.get-22.ensures.value,
+      known.mux-3.ensures.value,
+      known.slice-6.ensures.value,
+      known.get-21.ensures.value,
+      known.slice-5.ensures.value,
+      known.get-20.ensures.value,
+      known.bit-3.ensures.value,
+      known.get-19.ensures.value,
+      known.join-2.ensures.value,
+      known.mux-2.ensures.value,
+      known.slice-4.ensures.value,
+      known.get-18.ensures.value,
+      known.slice-3.ensures.value,
+      known.get-17.ensures.value,
+      known.bit-2.ensures.value,
+      known.get-16.ensures.value,
+      known.mux.ensures.value,
+      known.slice-2.ensures.value,
+      known.get-15.ensures.value,
+      known.slice.ensures.value,
+      known.get-14.ensures.value,
+      known.bit.ensures.value,
+      known.get-13.ensures.value) in
+  let port_index = known.memory-memory.ensures.port.0 ∙ sym known.memory-memory.ensures.at.0 in
+  rw (known.get-26.ensures.value, known.get-27.ensures.value, value_bits,
+      known.stage-held_aw.ensures.has.3, port_index)
+    (still_memory_on (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (l14))))))))) known.memory-memory.ensures.on)
+
+-- Where the write response waits.
+pub axi-subordinate-feed-requires-clause-stage {ᵍ}
+    : needs.axi-subordinate-feed-requires-clause-stage-goal {ᵍ}
+axi-subordinate-feed-requires-clause-stage known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  subst (λ n. specs.HasFlow known.borrow-wire-8.new known.stage-held_b.result.0 n
+        × specs.LacksStage known.borrow-wire-8.new known.stage-held_b.result.0
+            known.stage-held_b.result.1 n)
+      (sym known.stage-held_b.ensures.has.3)
+    ( flow_stays _ _ (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (l16))))))))))))) known.stage-held_b.ensures.has
+    , stage_stays known.stage-held_b.result.0 known.stage-held_b.result.1 _
+        (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (l16))))))))))))) known.stage-held_b.ensures.lacks
+    )
+
+-- The response that goes in: OKAY, when a write goes in.
+pub axi-subordinate-feed-requires-clause-input {ᵍ}
+    : needs.axi-subordinate-feed-requires-clause-input-goal {ᵍ}
+axi-subordinate-feed-requires-clause-input known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let writing_one = (rw (known.and-2.ensures.value, known.and.ensures.value,
+      known.get-3.ensures.value) at known.wire-writing.ensures.at).1
+      ∙ known.stage-held_aw.ensures.has.1 in
+  let okay_bits = (rw (known.lit.ensures.value) at known.wire-okay.ensures.at).1 in
+  subst (λ n. specs.HasFlow known.borrow-wire-8.new
+        (record { valid = known.wire-writing.result; «data» = known.wire-okay.result }) n)
+      (sym known.stage-held_b.ensures.has.3)
+    ( still_signal (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (l16)))))))))
+        (rw (writing_one) at (rw (sym known.wire-writing.ensures.at.1)
+          at known.wire-writing.ensures.fits))
+    , writing_one
+    , rw (okay_bits) at (rw (sym known.wire-okay.ensures.at.1) at known.wire-okay.ensures.fits)
+    , okay_bits
+    )
+
+-- The wire that says the response is free to go out.
+pub axi-subordinate-feed-requires-clause-ready {ᵍ}
+    : needs.axi-subordinate-feed-requires-clause-ready-goal {ᵍ}
+axi-subordinate-feed-requires-clause-ready known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (l16)))))))))))))))) known.requires.bready.0
+  , known.requires.bready.1
+  )
+
+-- The word a read takes out of the memory.
+pub axi-subordinate-wire-read-requires {ᵍ} : needs.axi-subordinate-wire-read-requires-goal {ᵍ}
+axi-subordinate-wire-read-requires known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let holds = rw (sym known.memory-memory.ensures.at.1, sym known.memory-memory.ensures.at.2)
+      at (still_memory (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (l17)))))))))))) known.memory-memory.ensures.has) in
+  rw (known.at-2.ensures.value, known.get-28.ensures.value)
+    ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (l17)))))))))))))))))
+        (rw (sym known.requires.ar.3) at known.requires.ar.2)
+    , subst (λ n. logic.IsMemory known.borrow-feed-3.new known.memory-memory.result.0.index
+          known.memory-memory.result.0.bits n)
+        (known.memory-memory.ensures.at.2 ∙ sym known.requires.ar.3) holds
+    )
+
+-- Where the word that was read waits.
+pub axi-subordinate-feed-2-requires-clause-stage {ᵍ}
+    : needs.axi-subordinate-feed-2-requires-clause-stage-goal {ᵍ}
+axi-subordinate-feed-2-requires-clause-stage known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  subst (λ n. specs.HasFlow known.borrow-wire-9.new known.stage-held_r.result.0 n
+        × specs.LacksStage known.borrow-wire-9.new known.stage-held_r.result.0
+            known.stage-held_r.result.1 n)
+      (sym known.stage-held_r.ensures.has.3)
+    ( flow_stays _ _ (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (l18)))))))))))))) known.stage-held_r.ensures.has
+    , stage_stays known.stage-held_r.result.0 known.stage-held_r.result.1 _
+        (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (l18)))))))))))))) known.stage-held_r.ensures.lacks
+    )
+
+-- The word that goes in, when a read is taken.
+pub axi-subordinate-feed-2-requires-clause-input {ᵍ}
+    : needs.axi-subordinate-feed-2-requires-clause-input-goal {ᵍ}
+axi-subordinate-feed-2-requires-clause-input known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let reading_one = (rw (known.and-3.ensures.value, known.get-8.ensures.value)
+      at known.wire-reading.ensures.at).1 ∙ known.requires.ar.1 in
+  let read_bits = (rw (known.at-2.ensures.value) at known.wire-read.ensures.at).1
+      ∙ known.memory-memory.ensures.at.1 in
+  subst (λ n. specs.HasFlow known.borrow-wire-9.new
+        (record { valid = known.wire-reading.result; «data» = known.wire-read.result }) n)
+      (sym known.stage-held_r.ensures.has.3)
+    ( still_signal (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (l18)))))))))
+        (rw (reading_one) at (rw (sym known.wire-reading.ensures.at.1)
+          at known.wire-reading.ensures.fits))
+    , reading_one
+    , rw (read_bits) at (rw (sym known.wire-read.ensures.at.1) at known.wire-read.ensures.fits)
+    , read_bits
+    )
+
+-- The wire that says the read way is free to take a word.
+pub axi-subordinate-feed-2-requires-clause-ready {ᵍ}
+    : needs.axi-subordinate-feed-2-requires-clause-ready-goal {ᵍ}
+axi-subordinate-feed-2-requires-clause-ready known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  ( still_signal (extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (l18)))))))))))))))))) known.requires.rready.0
+  , known.requires.rready.1
+  )
+
+-- The whole thing grows the circuit.
+pub axi-subordinate-returns-clause-grows {ᵍ}
+    : needs.axi-subordinate-returns-clause-grows-goal {ᵍ}
+axi-subordinate-returns-clause-grows known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let l19 = known.feed-2.ensures.grows in
+  let l20 = known.wire-rresp.ensures.grows in
+  extends_trans l1 (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))))))))))))))))
+
+-- Everything the subordinate drives is in the circuit, with the widths the bus asks for.
+pub axi-subordinate-returns-clause-has {ᵍ} : needs.axi-subordinate-returns-clause-has-goal {ᵍ}
+axi-subordinate-returns-clause-has known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let l19 = known.feed-2.ensures.grows in
+  let l20 = known.wire-rresp.ensures.grows in
+  let writing_one = (rw (known.and-2.ensures.value, known.and.ensures.value,
+      known.get-3.ensures.value) at known.wire-writing.ensures.at).1
+      ∙ known.stage-held_aw.ensures.has.1 in
+  let reading_one = (rw (known.and-3.ensures.value, known.get-8.ensures.value)
+      at known.wire-reading.ensures.at).1 ∙ known.requires.ar.1 in
+  let rresp_bits = (rw (known.lit-2.ensures.value) at known.wire-rresp.ensures.at).1 in
+  let value_bits : known.wire-value.result.bits ≡ 32 =
+      grind only (known.wire-value.ensures.at.1,
+      known.join-4.ensures.value,
+      known.join-3.ensures.value,
+      known.mux-4.ensures.value,
+      known.slice-8.ensures.value,
+      known.get-24.ensures.value,
+      known.slice-7.ensures.value,
+      known.get-23.ensures.value,
+      known.bit-4.ensures.value,
+      known.get-22.ensures.value,
+      known.mux-3.ensures.value,
+      known.slice-6.ensures.value,
+      known.get-21.ensures.value,
+      known.slice-5.ensures.value,
+      known.get-20.ensures.value,
+      known.bit-3.ensures.value,
+      known.get-19.ensures.value,
+      known.join-2.ensures.value,
+      known.mux-2.ensures.value,
+      known.slice-4.ensures.value,
+      known.get-18.ensures.value,
+      known.slice-3.ensures.value,
+      known.get-17.ensures.value,
+      known.bit-2.ensures.value,
+      known.get-16.ensures.value,
+      known.mux.ensures.value,
+      known.slice-2.ensures.value,
+      known.get-15.ensures.value,
+      known.slice.ensures.value,
+      known.get-14.ensures.value,
+      known.bit.ensures.value,
+      known.get-13.ensures.value) in
+  let old_bits = (rw (known.at.ensures.value) at known.wire-old.ensures.at).1
+      ∙ known.memory-memory.ensures.at.1 in
+  ( still_signal (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))) known.feed-awready.ensures.at.0
+  , known.feed-awready.ensures.at.1
+  , still_signal (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))))) known.feed-wready.ensures.at.0
+  , known.feed-wready.ensures.at.1
+  , rw (reading_one) at (rw (sym known.wire-reading.ensures.at.1)
+      at (still_signal (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))) known.wire-reading.ensures.fits))
+  , reading_one
+  , flow_stays _ _ (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))))))))) known.stage-held_b.ensures.has
+  , flow_stays _ _ (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))))))))))))) known.stage-held_r.ensures.has
+  , rw (rresp_bits) at (rw (sym known.wire-rresp.ensures.at.1) at known.wire-rresp.ensures.fits)
+  , rresp_bits
+  , rw (writing_one) at (rw (sym known.wire-writing.ensures.at.1)
+      at (still_signal (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))))) known.wire-writing.ensures.fits))
+  , writing_one
+  , still_signal (extends_trans l2 (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))))))))))) known.stage-held_aw.ensures.has.2
+  , known.stage-held_aw.ensures.has.3
+  , rw (value_bits) at (rw (sym known.wire-value.ensures.at.1)
+      at (still_signal (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))) known.wire-value.ensures.fits))
+  , value_bits
+  , still_signal (extends_trans l3 (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))))))))))))))) known.stage-held_w.ensures.has.2
+  , known.stage-held_w.ensures.has.3
+  , rw (old_bits) at (rw (sym known.wire-old.ensures.at.1)
+      at (still_signal (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))) known.wire-old.ensures.fits))
+  , old_bits
+  , still_memory (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))))))) known.memory-memory.ensures.has
+  , known.memory-memory.ensures.at.1
+  , known.memory-memory.ensures.at.2
+  )
+
+-- Nothing is waiting to go out when the circuit starts.
+pub axi-subordinate-returns-clause-starts {ᵍ} : needs.axi-subordinate-returns-clause-starts-goal {ᵍ}
+axi-subordinate-returns-clause-starts known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let l19 = known.feed-2.ensures.grows in
+  let l20 = known.wire-rresp.ensures.grows in
+  λ now starts.
+    ( known.stage-held_b.ensures.starts now (still_starts (extends_trans l4 (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))))))))))))))) starts)
+    , known.stage-held_r.ensures.starts now (still_starts (extends_trans l5 (extends_trans l6 (extends_trans l7 (extends_trans l8 (extends_trans l9 (extends_trans l10 (extends_trans l11 (extends_trans l12 (extends_trans l13 (extends_trans l14 (extends_trans l15 (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20)))))))))))))))) starts)
+    )
+
+-- A word that is shown and not taken is still there, unchanged, on the next clock.
+pub axi-subordinate-returns-clause-keeps {ᵍ} : needs.axi-subordinate-returns-clause-keeps-goal {ᵍ}
+axi-subordinate-returns-clause-keeps known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let l19 = known.feed-2.ensures.grows in
+  let l20 = known.wire-rresp.ensures.grows in
+  λ now next follows.
+    ( λ valid_one ready_zero.
+        let m = known.feed.ensures.moves now next (still_follows (extends_trans l18 (extends_trans l19 (l20))) follows) in
+        (rw (valid_one, ready_zero) at m.0, rw (valid_one, ready_zero) at m.1)
+    , λ valid_one ready_zero.
+        let m = known.feed-2.ensures.moves now next (still_follows (l20) follows) in
+        (rw (valid_one, ready_zero) at m.0, rw (valid_one, ready_zero) at m.1)
+    )
+
+-- What a write leaves in the memory.
+pub axi-subordinate-returns-clause-writes {ᵍ} : needs.axi-subordinate-returns-clause-writes-goal {ᵍ}
+axi-subordinate-returns-clause-writes known =
+  let l1 = known.stage-held_aw.ensures.grows in
+  let l2 = known.stage-held_w.ensures.grows in
+  let l3 = known.stage-held_b.ensures.grows in
+  let l4 = known.stage-held_r.ensures.grows in
+  let l5 = known.memory-memory.ensures.grows in
+  let l6 = known.wire-b_free.ensures.grows in
+  let l7 = known.wire-writing.ensures.grows in
+  let l8 = known.wire-r_free.ensures.grows in
+  let l9 = known.wire-reading.ensures.grows in
+  let l10 = known.wire-wide.ensures.grows in
+  let l11 = known.feed-awready.ensures.grows in
+  let l12 = known.feed-wready.ensures.grows in
+  let l13 = known.wire-old.ensures.grows in
+  let l14 = known.wire-value.ensures.grows in
+  let l15 = known.write.ensures.grows in
+  let l16 = known.wire-okay.ensures.grows in
+  let l17 = known.feed.ensures.grows in
+  let l18 = known.wire-read.ensures.grows in
+  let l19 = known.feed-2.ensures.grows in
+  let l20 = known.wire-rresp.ensures.grows in
+  let port_index = known.memory-memory.ensures.port.0 ∙ sym known.memory-memory.ensures.at.0 in
+  λ now next follows place.
+    rw (port_index)
+      at (rw (known.get-25.ensures.value, known.get-26.ensures.value, known.get-27.ensures.value)
+        at (known.write.ensures.moves now next
+          (still_follows (extends_trans l16 (extends_trans l17 (extends_trans l18 (extends_trans l19 (l20))))) follows) place))

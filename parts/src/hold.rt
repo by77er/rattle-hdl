@@ -35,6 +35,26 @@ pub fn held(circuit: &mut Circuit, name: &str, first: u64, clear: Expr, enable: 
     held
 }
 
+/// A bit that goes up on `set`, comes down on `clear`, and keeps what it holds otherwise. Setting wins over clearing.
+pub fn latch(circuit: &mut Circuit, name: &str, set: Expr, clear: Expr) -> Signal
+    requires set { logic.Fits circuit.old set × expr.width set ≡ 1 }
+    requires clear { logic.Fits circuit.old clear × expr.width clear ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some result.bits × result.bits ≡ 1 }
+    ensures starts { (now : expr.Moment) → logic.Starts circuit.new now → now.value result.index ≡ 0 }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value result.index ≡
+            cond (eqb (expr.meaning now set) 1)
+                1
+                (cond (eqb (expr.meaning now clear) 1) 0 (now.value result.index))
+    }
+{
+    let (held, next) = circuit.register(name, 1, Some(0));
+    circuit.drive(next, mux(set, lit(1, 1), mux(clear, lit(1, 0), held.get())));
+    held
+}
+
 /// A row of flops. On each clock at which `enable` is 1 every bit moves up one place, `in_bit` comes in at the bottom,
 /// and the top bit falls off the end. One bit on its own is `held`, so this asks for two or more.
 pub fn shifted(circuit: &mut Circuit, name: &str, bits: u32, enable: Expr, in_bit: Expr) -> Signal

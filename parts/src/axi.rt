@@ -1,0 +1,124 @@
+//! An AXI4-Lite subordinate: a memory that a bus can read and write.
+//!
+//! AXI4-Lite has five ways, each a stream of its own: a write address, write data, a write response, a read address
+//! and read data. Each keeps the stream rules of `flow.rt`, with one more that the standard adds: whoever shows a
+//! word may not wait to see `ready` first, and has to hold the word, unchanged, until it is taken. The two ways a
+//! subordinate drives are built from `stage` and `feed`, which is what makes that rule hold.
+//!
+//! What is here is word addressed: an address counts words of 32 bits, not bytes, and the four byte strobes pick
+//! which bytes of the word a write changes. A response is always OKAY.
+
+use crate::flow::{Flow, feed, stage};
+use hdl::circuit::{Circuit, Memory, Signal};
+use hdl::connect::bit;
+use hdl::expr::{and, join, lit, mux, not, or, slice};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Rattle.parts.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// What a subordinate drives, and the memory it keeps.
+#[derive(Clone, Copy)]
+pub struct Subordinate {
+    /// 1 when a write address can be taken.
+    pub awready: Signal,
+    /// 1 when write data can be taken.
+    pub wready: Signal,
+    /// 1 when a read address can be taken.
+    pub arready: Signal,
+    /// The write response, which waits until it is taken.
+    pub b: Flow,
+    /// The word that was read, which waits until it is taken.
+    pub r: Flow,
+    /// The response to a read, always OKAY.
+    pub rresp: Signal,
+    /// 1 on the clock at which a write goes into the memory.
+    pub writing: Signal,
+    /// The address that write goes to.
+    pub at: Signal,
+    /// The word that goes in: the new bytes where the strobes say so, the old ones elsewhere.
+    pub value: Signal,
+    /// The write data and strobes that are waiting, the strobes in the four highest bits.
+    pub word: Signal,
+    /// What the memory holds at `at` now.
+    pub old: Signal,
+    /// What the memory holds.
+    pub memory: Memory,
+}
+
+/// A memory of 2 ^ `places` words of 32 bits, read and written over an AXI4-Lite bus.
+///
+/// The write address and the write data may come in either order, since each waits in a place of its own, and the
+/// write happens once both are there. A read takes the address and has the word on the next clock.
+pub fn subordinate(circuit: &mut Circuit, name: &str, places: u32,
+    aw: Flow, w: Flow, strobe: Signal, bready: Signal, ar: Flow, rready: Signal) -> Subordinate
+    requires aw { specs.HasFlow circuit.old aw places }
+    requires w { specs.HasFlow circuit.old w 32 }
+    requires strobe { logic.signal_bits circuit.old strobe.index ≡ Some 4 × strobe.bits ≡ 4 }
+    requires bready { logic.signal_bits circuit.old bready.index ≡ Some 1 × bready.bits ≡ 1 }
+    requires ar { specs.HasFlow circuit.old ar places }
+    requires rready { logic.signal_bits circuit.old rready.index ≡ Some 1 × rready.bits ≡ 1 }
+    requires places { 0 < places × places ≤ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasSubordinate circuit.new result places }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.b.valid.index ≡ 0) × (now.value result.r.valid.index ≡ 0)
+    }
+    ensures keeps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.Steady now next result.b bready × specs.Steady now next result.r rready
+    }
+    ensures writes {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (place : ℕ) →
+        next.word result.memory.index place ≡
+            cond (eqb (now.value result.writing.index) 1 && eqb place (now.value result.at.index))
+                (now.value result.value.index) (now.word result.memory.index place)
+    }
+    ensures merges {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.value.index
+            ≡ specs.merged (now.value result.word.index) (now.value result.old.index)
+    }
+    ensures reads {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.old.index ≡ now.word result.memory.index (now.value result.at.index)
+    }
+{
+    let (held_aw, aw_ends) = stage(circuit, name, places);
+    let (held_w, w_ends) = stage(circuit, name, 36);
+    let (held_b, b_ends) = stage(circuit, name, 2);
+    let (held_r, r_ends) = stage(circuit, name, 32);
+    let (memory, port) = circuit.memory(name, 32, places);
+    let b_free = circuit.wire("b_free", or(not(held_b.valid.get()), bready.get()));
+    let writing = circuit.wire("writing",
+        and(and(held_aw.valid.get(), held_w.valid.get()), b_free.get()));
+    let r_free = circuit.wire("r_free", or(not(held_r.valid.get()), rready.get()));
+    let reading = circuit.wire("reading", and(ar.valid.get(), r_free.get()));
+    let wide = circuit.wire("wdata_strb", join(strobe.get(), w.data.get()));
+    let awready = feed(circuit, held_aw, aw_ends, aw, writing);
+    let wready = feed(circuit, held_w, w_ends, Flow { valid: w.valid, data: wide }, writing);
+    let old = circuit.wire("old", memory.at(held_aw.data.get()));
+    let value = circuit.wire("value", join(
+        join(
+            mux(bit(held_w.data.get(), 35), slice(held_w.data.get(), 24, 8), slice(old.get(), 24, 8)),
+            mux(bit(held_w.data.get(), 34), slice(held_w.data.get(), 16, 8), slice(old.get(), 16, 8)),
+        ),
+        join(
+            mux(bit(held_w.data.get(), 33), slice(held_w.data.get(), 8, 8), slice(old.get(), 8, 8)),
+            mux(bit(held_w.data.get(), 32), slice(held_w.data.get(), 0, 8), slice(old.get(), 0, 8)),
+        ),
+    ));
+    circuit.write(port, writing.get(), held_aw.data.get(), value.get());
+    let okay = circuit.wire("bresp", lit(2, 0));
+    feed(circuit, held_b, b_ends, Flow { valid: writing, data: okay }, bready);
+    let read = circuit.wire("read", memory.at(ar.data.get()));
+    feed(circuit, held_r, r_ends, Flow { valid: reading, data: read }, rready);
+    let rresp = circuit.wire("rresp", lit(2, 0));
+    Subordinate {
+        awready, wready, arready: reading, b: held_b, r: held_r, rresp,
+        writing, at: held_aw.data, value, word: held_w.data, old, memory,
+    }
+}
