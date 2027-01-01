@@ -6,7 +6,8 @@ from Circuits.Bounds use signal_width
 from Circuits.Circuit use Circuit, Fits, IsMemory, IsWidth, Settled, signal_bits
 from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Gates use
-    AreBits, AreWords, Covers, IsWord, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
+    AreBits, AreFlops, AreWords, Covers, IsWord, levels, lowered_clock, still_flops, still_word, lowered_drive, lowered_input, lowered_output, lowered_register,
+    lowered_wire, word_bits, word_says, word_width, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
     covers_signal, is_word, length-levels, length_middle, level, level_head, levels, memory_there, nth, nth_is,
     number_cond, number_middle, number_sides, reads_middle, reads_word, row, row_filled, row_is, seen, signal_there,
     still_bits, still_covers, still_words, word_bits, word_one, word_says, word_width, words-nth
@@ -320,3 +321,87 @@ lower-value-returns-clause-word known = elim known.match-tree.branch [
                    word_says word (still_settled (extends_trans way.value-steps.ensures.grows way.shift.ensures.grows) settled),
                    word_says steps (still_settled way.shift.ensures.grows settled)) refl)))
 ]
+
+-- ---- Going through the items
+
+pub lower-lower_input-returns-clause-made {ᵍ} : needs.lower-lower_input-returns-clause-made-goal {ᵍ}
+lower-lower_input-returns-clause-made known =
+  rw (known.push.ensures.value, known.new-row.ensures.value)
+    (lowered_input known.args.places.now known.args.source.now known.args.i known.args.bits known.args.name.now
+      known.input-word.result
+      known.input-word.ensures.grows
+      known.requires.covers
+      known.requires.flops
+      known.requires.rows
+      known.requires.took
+      (word_bits known.input-word.ensures.word)
+      (word_width known.input-word.ensures.word))
+
+pub lower-lower_clock-returns-clause-made {ᵍ} : needs.lower-lower_clock-returns-clause-made-goal {ᵍ}
+lower-lower_clock-returns-clause-made known =
+  rw (known.new.ensures.value)
+    (lowered_clock known.args.places.now known.args.source.now known.args.i known.args.name.now
+      known.port-port.ensures.grows known.requires.covers known.requires.flops known.requires.rows known.requires.took)
+
+pub lower-lower_register-returns-clause-made {ᵍ} : needs.lower-lower_register-returns-clause-made-goal {ᵍ}
+lower-lower_register-returns-clause-made known =
+  rw (known.push.ensures.value, known.new-row.ensures.value)
+    (lowered_register known.args.places.now known.args.source.now known.args.i known.args.bits known.args.name.now
+      known.args.first known.hold-flops.result
+      known.hold-flops.ensures.grows known.requires.covers known.requires.flops known.requires.rows known.requires.took
+      known.hold-flops.ensures.flops known.hold-flops.ensures.bits.0 known.hold-flops.ensures.bits.1
+      known.requires.first known.hold-flops.ensures.starts)
+
+pub lower-lower_output-returns-clause-made {ᵍ} : needs.lower-lower_output-returns-clause-made-goal {ᵍ}
+lower-lower_output-returns-clause-made known =
+  rw (known.new.ensures.value)
+    (lowered_output known.args.places.now known.args.source.now known.args.i known.args.name.now known.args.e.now
+      (extends_trans known.value-word.ensures.grows known.output.ensures.grows)
+      known.requires.covers known.requires.flops known.requires.rows known.requires.took)
+
+pub lower-lower_wire-returns-clause-made {ᵍ} : needs.lower-lower_wire-returns-clause-made-goal {ᵍ}
+lower-lower_wire-returns-clause-made known =
+  rw (known.push.ensures.value, known.new-row.ensures.value)
+    (lowered_wire known.args.places.now known.args.source.now known.args.i known.args.name.now known.args.e.now
+      known.value-word.result
+      known.value-word.ensures.grows
+      known.requires.covers known.requires.flops known.requires.rows known.requires.took known.requires.fits
+      known.value-word.ensures.word)
+
+-- ---- What a drive asks of the row of its register
+
+pub lower-lower_drive-in_bounds-value {ᵍ} : needs.lower-lower_drive-in_bounds-value-goal {ᵍ}
+lower-lower_drive-in_bounds-value known =
+  let here : row known.args.places.now known.args.r ≡ known.element-places.value
+    = row_is known.args.places.now known.args.r known.element-places.value known.element-places.is in
+  rw (known.deref.ensures.value) (subst (λ x. 0 < length x) here known.requires.row_there)
+
+pub lower-lower_drive-feed-requires {ᵍ} : needs.lower-lower_drive-feed-requires-goal {ᵍ}
+lower-lower_drive-feed-requires known =
+  let here : row known.args.places.now known.args.r ≡ known.element-places.value
+    = row_is known.args.places.now known.args.r known.element-places.value known.element-places.is in
+  let mine : nth (row known.args.places.now known.args.r) 0 ≡ known.element-value.value
+    = nth_is (row known.args.places.now known.args.r) 0 known.element-value.value
+        (rw (here, sym known.deref.ensures.value) known.element-value.is) in
+  rw (known.deref-2.ensures.value, known.deref-3.ensures.value, sym mine)
+    (still_flops _ known.value-word.ensures.grows known.requires.flops_there,
+     word_bits known.value-word.ensures.word,
+     omega (known.requires.width, word_width known.value-word.ensures.word))
+
+pub lower-lower_drive-returns-clause-made {ᵍ} : needs.lower-lower_drive-returns-clause-made-goal {ᵍ}
+lower-lower_drive-returns-clause-made known =
+  let here : row known.args.places.now known.args.r ≡ known.element-places.value
+    = row_is known.args.places.now known.args.r known.element-places.value known.element-places.is in
+  let mine : nth (row known.args.places.now known.args.r) 0 ≡ known.element-value.value
+    = nth_is (row known.args.places.now known.args.r) 0 known.element-value.value
+        (rw (here, sym known.deref.ensures.value) known.element-value.is) in
+  rw (known.new.ensures.value)
+    (lowered_drive known.args.places.now known.args.source.now known.args.i known.args.r known.args.e.now
+      known.value-word.result
+      (extends_trans known.value-word.ensures.grows known.feed.ensures.grows)
+      known.requires.covers known.requires.flops known.requires.rows known.requires.took known.requires.before
+      known.requires.fits
+      (still_word known.feed.ensures.grows known.value-word.ensures.word)
+      (λ now next follows.
+        rw (mine, sym known.deref-2.ensures.value, sym known.deref-3.ensures.value)
+          (known.feed.ensures.moves now next follows)))

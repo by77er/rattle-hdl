@@ -1,8 +1,8 @@
 //! Turning a source circuit into gates.
 
 use crate::netlist::Netlist;
-use crate::words::{append, choose, constant, invert, math, pick, shift, test};
-use hdl::circuit::Circuit;
+use crate::words::{append, choose, constant, feed, hold, input, invert, math, output, pick, shift, test};
+use hdl::circuit::{Circuit, Item};
 use hdl::expr::{Expr, Tree};
 use std::vec::Vec;
 
@@ -14,7 +14,7 @@ ghost { from Circuits.Growth use Extends };
 
 /// The gates of one of the source circuit's expressions, as the bits of its value, the lowest first. `places` says
 /// where the source's own items stand among the gates.
-pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &Expr) -> Vec<usize>
+pub fn value(g: &mut Netlist, source: &[Item], places: &[Vec<Vec<usize>>], e: &Expr) -> Vec<usize>
     requires sound { logic.Sound source.now }
     requires fits { logic.Fits source.now e.now }
     requires covers { gates.Covers g.old places.now source.now }
@@ -79,4 +79,111 @@ pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &
             shift(g, *way, &word, &steps)
         }
     }
+}
+
+/// The gates of a port of the source, and the row that says where its bits stand.
+fn lower_input(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, bits: u32)
+    -> Vec<Vec<usize>>
+    requires width { logic.IsWidth bits }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { gates.Lowered g.new places.now source.now i (logic.input name.now bits) result }
+{
+    let word = input(g, name, bits);
+    let mut row = Vec::new();
+    row.push(word);
+    row
+}
+
+/// A clock the source takes in. The gates run on their own clock, so it becomes a plain port.
+fn lower_clock(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str)
+    -> Vec<Vec<usize>>
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { gates.Lowered g.new places.now source.now i (logic.clock name.now) result }
+{
+    let port = g.port(name, 1);
+    Vec::new()
+}
+
+/// A port that the outside sees, which shows what an expression of the source means.
+fn lower_output(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, e: &Expr)
+    -> Vec<Vec<usize>>
+    requires sound { logic.Sound source.now }
+    requires fits { logic.Fits (take i source.now) e.now }
+    requires wide { logic.IsWidth (expr.width e.now) }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { gates.Lowered g.new places.now source.now i (logic.output name.now e.now) result }
+{
+    let word = value(g, &source.items()[..i], places, e);
+    output(g, name, &word);
+    Vec::new()
+}
+
+/// A wire, whose bits are its row.
+fn lower_wire(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, e: &Expr)
+    -> Vec<Vec<usize>>
+    requires sound { logic.Sound source.now }
+    requires fits { logic.Fits (take i source.now) e.now }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { gates.Lowered g.new places.now source.now i (logic.wire name.now e.now) result }
+{
+    let word = value(g, &source.items()[..i], places, e);
+    let mut row = Vec::new();
+    row.push(word);
+    row
+}
+
+/// A register, whose flops are its row.
+fn lower_register(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, bits: u32,
+    first: Option<u64>) -> Vec<Vec<usize>>
+    requires first { logic.FirstValue first bits }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made {
+        gates.Lowered g.new places.now source.now i (logic.register name.now None bits first) result
+    }
+{
+    let flops = hold(g, name, bits, first);
+    let mut row = Vec::new();
+    row.push(flops);
+    row
+}
+
+/// What a register of the source takes on each clock.
+fn lower_drive(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, r: usize, e: &Expr)
+    -> Vec<Vec<usize>>
+    requires sound { logic.Sound source.now }
+    requires fits { logic.Fits (take i source.now) e.now }
+    requires before { r < i }
+    requires flops_there { gates.AreFlops g.old (gates.nth (gates.row places.now r) 0) }
+    requires row_there { 0 < length (gates.row places.now r) }
+    requires width { length (gates.nth (gates.row places.now r) 0) ≡ expr.width e.now }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { gates.Lowered g.new places.now source.now i (logic.drive r None e.now) result }
+{
+    let word = value(g, &source.items()[..i], places, e);
+    feed(g, &places[r][0], &word);
+    Vec::new()
 }

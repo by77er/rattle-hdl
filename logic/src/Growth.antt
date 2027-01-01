@@ -6,7 +6,7 @@ from Circuits.Circuit use
 from Circuits.Expr use
     Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from native.List use get_or, get_elem?, get_elem?-eq-none, length, length-append, take, take-append-drop, take-append_of_le, drop
+from native.List use get_or, get_elem?, get_elem?-eq-none, length, length-append, length-take, take, take-take, take-append-drop, take-append_of_le, drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -239,3 +239,10 @@ setter (item ∷ rest) i h = set_by item rest i h (setter rest i)
 pub at_last : (c : Circuit) (item : Item) → get_elem? (c ++ [ item ]) (length c) ≡ some item
 at_last [] item = refl
 at_last (_ ∷ c) item = at_last c item
+
+-- A sound circuit is sound as far as any of its items.
+pub sound_take : (c : Circuit) (n : ℕ) → Sound c → Sound (take n c)
+unfolding Sound
+sound_take c n sound i item at =
+  let was : Allows (take i c) item = sound i item (at_whole c n i at) in
+  subst (λ list. Allows list item) (sym (take-take i n c ∙ ap (λ k. take k c) (omega (at_bound (take n c) i at, length-take n c)))) was

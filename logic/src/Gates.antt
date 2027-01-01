@@ -3,13 +3,13 @@
 from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
 from Circuits.Bounds use at_or_not, same_meaning, signal_bound, signal_fits
 from Circuits.Circuit use
-    Circuit, Clock, Fits, Follows, Holds, IsMemory, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Clock, FirstValue, Name, Fits, Follows, Holds, IsMemory, item_bits, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
-    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
-from Circuits.Growth use Extends, at_bound, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
+    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test, width
+from Circuits.Growth use Extends, at_bound, follows_settled, at_end, at_front, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take, take_of_length-le
+from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -684,3 +684,351 @@ starts_stays places more source now len starts i item at = by item at
     by (wire _ _) _ = tt
     by (drive _ _ _) _ = tt
     by (write _ _ _ _ _) _ = tt
+
+-- ---- What a circuit must be to become gates
+
+-- A netlist has one clock and its flops start at a reset, so the source may use its own clock only, and a memory
+-- that starts with known words cannot be flops.
+abbrev pub PlainItem : Item → Type 0
+PlainItem (register _ which _ _) = which ≡ none
+PlainItem (memory _ which _ _ first) = (which ≡ none) × (first ≡ none)
+PlainItem (drive _ which _) = which ≡ none
+PlainItem (write _ which _ _ _) = which ≡ none
+PlainItem (input _ _) = Unit {0}
+PlainItem (clock _) = Unit {0}
+PlainItem (output _ _) = Unit {0}
+PlainItem (wire _ _) = Unit {0}
+
+unfoldable pub Plain : Circuit → Type 0
+Plain circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → PlainItem item
+
+-- ---- Where the flops of the source's registers and memories stand
+
+abbrev pub AreFlopWords : Circuit → List (List ℕ) → Type 0
+AreFlopWords _ [] = Unit {0}
+AreFlopWords c (w ∷ rest) = AreFlops c w × AreFlopWords c rest
+
+pub still_flop_words : {old new : Circuit} (words : List (List ℕ)) → Extends old new → AreFlopWords old words
+    → AreFlopWords new words
+still_flop_words [] _ _ = tt
+still_flop_words (w ∷ rest) more (a, b) = (still_flops w more a, still_flop_words rest more b)
+
+pub flop_words-nth : {c : Circuit} (p : ℕ) (words : List (List ℕ)) → AreFlopWords c words → AreFlops c (nth words p)
+flop_words-nth _ [] _ = tt
+flop_words-nth zero (w ∷ _) (a, _) = a
+flop_words-nth (suc p) (_ ∷ rest) (_, b) = flop_words-nth p rest b
+
+-- Every register and memory of the source has flops where its row says.
+unfoldable pub HaveFlops : Circuit → Places → Circuit → Type 0
+HaveFlops g places source =
+  ((i bits : ℕ) → IsRegister source i bits → AreFlops g (nth (row places i) 0))
+  × ((i bits p : ℕ) → IsMemory source i bits p → AreFlopWords g (row places i))
+
+pub flops_of : {g : Circuit} {places : Places} {source : Circuit}
+    → ((i bits : ℕ) → IsRegister source i bits → AreFlops g (nth (row places i) 0))
+    → ((i bits p : ℕ) → IsMemory source i bits p → AreFlopWords g (row places i))
+    → HaveFlops g places source
+unfolding HaveFlops
+flops_of a b = (a, b)
+
+pub flops_register : {g : Circuit} {places : Places} {source : Circuit} → HaveFlops g places source
+    → (i bits : ℕ) → IsRegister source i bits → AreFlops g (nth (row places i) 0)
+unfolding HaveFlops
+flops_register h = h.0
+
+pub flops_memory : {g : Circuit} {places : Places} {source : Circuit} → HaveFlops g places source
+    → (i bits p : ℕ) → IsMemory source i bits p → AreFlopWords g (row places i)
+unfolding HaveFlops
+flops_memory h = h.1
+
+pub still_have_flops : {old new : Circuit} {places : Places} {source : Circuit} → Extends old new
+    → HaveFlops old places source → HaveFlops new places source
+unfolding HaveFlops
+still_have_flops {places = places} more (registers, memories) =
+  ((λ i bits is. still_flops (nth (row places i) 0) more (registers i bits is)),
+   (λ i bits p is. still_flop_words (row places i) more (memories i bits p is)))
+
+-- ---- Going through the items, one row at a time
+
+pub take_more : (c : Circuit) (i : ℕ) {item : Item} → get_elem? c i ≡ some item → take (suc i) c ≡ take i c ++ [ item ]
+take_more [] i at = absurd cc
+take_more (x ∷ rest) zero at = ap (λ y. y ∷ []) (some-injective _ _ at)
+take_more (x ∷ rest) (suc i) at = ap (λ l. x ∷ l) (take_more rest i at)
+
+-- The row added last is the row of the item added last.
+pub row_last : (places : Places) (r : List (List ℕ)) → row (places ++ [ r ]) (length places) ≡ r
+row_last [] r = refl
+row_last (x ∷ rest) r = row_last rest r
+
+-- A row for one more item covers one more item.
+pub covers_more : {g g' : Circuit} (places : Places) (source : Circuit) (item : Item) (r : List (List ℕ))
+    → Extends g g' → Covers g places source → length places ≡ length source
+    → ((bits : ℕ) → item_bits (some item) ≡ some bits → AreBits g' (nth r 0) × (length (nth r 0) ≡ bits))
+    → ((bits p : ℕ) → IsMemory (source ++ [ item ]) (length source) bits p → AreWords g' bits r × (length r ≡ 2 ^ p))
+    → Covers g' (places ++ [ r ]) (source ++ [ item ])
+unfolding IsMemory
+covers_more {g} {g'} places source item r more covers same one store =
+  covers_of (omega (length-append places [ r ], length-append source [ item ], same)) signals memories
+  where
+    old_row : (i : ℕ) → i < length source → row (places ++ [ r ]) i ≡ row places i
+    old_row i h = row_stays places [ r ] i (omega same)
+
+    side : (i : ℕ) → (i < length source) ⊎ (length source ≤ i)
+    side i = grind
+
+    bound : (i bits : ℕ) → signal_bits (source ++ [ item ]) i ≡ some bits → i < length (source ++ [ item ])
+    bound i bits at = signal_bound (source ++ [ item ]) i bits at
+
+
+    last_row : row (places ++ [ r ]) (length source) ≡ r
+    last_row = rw (sym same) (row_last places r)
+
+    signals : (i bits : ℕ) → signal_bits (source ++ [ item ]) i ≡ some bits
+        → AreBits g' (nth (row (places ++ [ r ]) i) 0) × (length (nth (row (places ++ [ r ]) i) 0) ≡ bits)
+    signals i bits at = elim (side i) [
+        inl small ↦
+          let was = covers_signal covers i bits (sym (ap item_bits (at_front source [ item ] i small)) ∙ at) in
+          rw (old_row i small) (still_bits more was.0, was.1)
+      | inr big ↦
+          let place : i ≡ length source = omega (bound i bits at, length-append source [ item ], big) in
+          let it : item_bits (some item) ≡ some bits =
+            sym (ap item_bits (at_end source item))
+              ∙ subst (λ j. signal_bits (source ++ [ item ]) j ≡ some bits) place at in
+          rw (place) (rw (last_row) (one bits it))
+      ]
+
+    memories : (i bits p : ℕ) → IsMemory (source ++ [ item ]) i bits p
+        → AreWords g' bits (row (places ++ [ r ]) i) × (length (row (places ++ [ r ]) i) ≡ 2 ^ p)
+    memories i bits p is = elim (side i) [
+        inl small ↦
+          let was = covers_memory covers i bits p
+            (is.0, is.1, is.2, sym (at_front source [ item ] i small) ∙ is.3) in
+          rw (old_row i small) (still_words (row places i) more was.0, was.1)
+      | inr big ↦
+          let place : i ≡ length source = omega (at_bound (source ++ [ item ]) i is.3, length-append source [ item ], big) in
+          rw (place) (rw (last_row) (store bits p (subst (λ j. IsMemory (source ++ [ item ]) j bits p) place is)))
+      ]
+
+
+-- The same for the flops of the item added last.
+pub flops_more : {g g' : Circuit} (places : Places) (source : Circuit) (item : Item) (r : List (List ℕ))
+    → Extends g g' → HaveFlops g places source → length places ≡ length source
+    → ((bits : ℕ) → IsRegister (source ++ [ item ]) (length source) bits → AreFlops g' (nth r 0))
+    → ((bits p : ℕ) → IsMemory (source ++ [ item ]) (length source) bits p → AreFlopWords g' r)
+    → HaveFlops g' (places ++ [ r ]) (source ++ [ item ])
+unfolding IsMemory IsRegister
+flops_more {g} {g'} places source item r more have same one store = flops_of registers memories
+  where
+    old_row : (i : ℕ) → i < length source → row (places ++ [ r ]) i ≡ row places i
+    old_row i h = row_stays places [ r ] i (omega same)
+
+    last_row : row (places ++ [ r ]) (length source) ≡ r
+    last_row = rw (sym same) (row_last places r)
+
+    side : (i : ℕ) → (i < length source) ⊎ (length source ≤ i)
+    side i = grind
+
+    registers : (i bits : ℕ) → IsRegister (source ++ [ item ]) i bits
+        → AreFlops g' (nth (row (places ++ [ r ]) i) 0)
+    registers i bits is = elim (side i) [
+        inl small ↦
+          let was = flops_register have i bits (is.0, is.1, is.2, sym (at_front source [ item ] i small) ∙ is.3) in
+          rw (old_row i small) (still_flops (nth (row places i) 0) more was)
+      | inr big ↦
+          let place : i ≡ length source =
+            omega (at_bound (source ++ [ item ]) i is.3, length-append source [ item ], big) in
+          rw (place) (rw (last_row) (one bits (subst (λ j. IsRegister (source ++ [ item ]) j bits) place is)))
+      ]
+
+    memories : (i bits p : ℕ) → IsMemory (source ++ [ item ]) i bits p
+        → AreFlopWords g' (row (places ++ [ r ]) i)
+    memories i bits p is = elim (side i) [
+        inl small ↦
+          let was = flops_memory have i bits p (is.0, is.1, is.2, sym (at_front source [ item ] i small) ∙ is.3) in
+          rw (old_row i small) (still_flop_words (row places i) more was)
+      | inr big ↦
+          let place : i ≡ length source =
+            omega (at_bound (source ++ [ item ]) i is.3, length-append source [ item ], big) in
+          rw (place) (rw (last_row) (store bits p (subst (λ j. IsMemory (source ++ [ item ]) j bits p) place is)))
+      ]
+
+-- What the gates of one of the source's items must give: rows that cover the part done, flops where its registers
+-- and memories say, and the three things the item itself says, seen through the rows.
+abbrev pub Lowered : Circuit → Places → Circuit → ℕ → Item → List (List ℕ) → Type 0
+Lowered g places source i item r =
+  Covers g (places ++ [ r ]) (take i source ++ [ item ])
+  × HaveFlops g (places ++ [ r ]) (take i source ++ [ item ])
+  × ((now : Moment) → Settled g now → Holds item i (seen (places ++ [ r ]) now))
+  × ((now next : Moment) → Follows g now next
+      → Moves item (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next))
+  × ((now : Moment) → Starts g now → StartsAt item i (seen (places ++ [ r ]) now))
+
+-- ---- What each kind of item gives, once its gates are there
+
+-- The rows and the flops of one more item, whatever kind it is: what is left is what the item itself says.
+pub lowered_of : {g g' : Circuit} (places : Places) (source : Circuit) (i : ℕ) (item : Item) (r : List (List ℕ))
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → ((bits : ℕ) → item_bits (some item) ≡ some bits → AreBits g' (nth r 0) × (length (nth r 0) ≡ bits))
+    → ((bits p : ℕ) → IsMemory (take i source ++ [ item ]) i bits p → AreWords g' bits r × (length r ≡ 2 ^ p))
+    → ((bits : ℕ) → IsRegister (take i source ++ [ item ]) i bits → AreFlops g' (nth r 0))
+    → ((bits p : ℕ) → IsMemory (take i source ++ [ item ]) i bits p → AreFlopWords g' r)
+    → ((now : Moment) → Settled g' now → Holds item i (seen (places ++ [ r ]) now))
+    → ((now next : Moment) → Follows g' now next
+        → Moves item (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next))
+    → ((now : Moment) → Starts g' now → StartsAt item i (seen (places ++ [ r ]) now))
+    → Lowered g' places source i item r
+lowered_of places source i item r more covers have rows took one store flop words holds moves starts =
+  (covers_more places (take i source) item r more covers (omega (rows, took))
+     one (λ bits p is. store bits p (subst (λ j. IsMemory (take i source ++ [ item ]) j bits p) took is)),
+   flops_more places (take i source) item r more have (omega (rows, took))
+     (λ bits is. flop bits (subst (λ j. IsRegister (take i source ++ [ item ]) j bits) took is))
+     (λ bits p is. words bits p (subst (λ j. IsMemory (take i source ++ [ item ]) j bits p) took is)),
+   holds, moves, starts)
+
+-- The row of the item being added is the row added last.
+pub own_row : (places : Places) (i : ℕ) (r : List (List ℕ)) → length places ≡ i → row (places ++ [ r ]) i ≡ r
+own_row places i r rows = rw (sym rows) (row_last places r)
+
+-- A port: its bits are its row, and a word of so many bits is within them.
+pub lowered_input : {g g' : Circuit} (places : Places) (source : Circuit) (i bits : ℕ) (name : Name) (word : List ℕ)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i → AreBits g' word → length word ≡ bits
+    → Lowered g' places source i (input name bits) [ word ]
+unfolding IsMemory IsRegister
+lowered_input {g} {g'} places source i bits name word more covers have rows took are wide =
+  lowered_of places source i (input name bits) [ word ] more covers have rows took
+    (λ b is. (are, wide ∙ some-injective _ _ is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled.
+      rw (own_row places i [ word ] rows)
+        (rw (sym wide) (rw (sym (length-levels now word)) (number_fits (levels now word)))))
+    (λ now next follows. tt)
+    (λ now starts. tt)
+  where
+    last_one : get_elem? (take i source ++ [ input name bits ]) i ≡ some (input name bits)
+    last_one = subst (λ j. get_elem? (take i source ++ [ input name bits ]) j ≡ some (input name bits)) took
+      (at_end (take i source) (input name bits))
+
+-- A clock of the source, which becomes a port of the gates: it has no bits of its own and says nothing.
+pub lowered_clock : {g g' : Circuit} (places : Places) (source : Circuit) (i : ℕ) (name : Name)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → Lowered g' places source i (clock name) []
+unfolding IsMemory IsRegister
+lowered_clock {g} {g'} places source i name more covers have rows took =
+  lowered_of places source i (clock name) [] more covers have rows took
+    (λ b is. absurd (cc is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled. tt) (λ now next follows. tt) (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ clock name ]) i ≡ some (clock name)
+    last_one = subst (λ j. get_elem? (take i source ++ [ clock name ]) j ≡ some (clock name)) took
+      (at_end (take i source) (clock name))
+
+-- A port that the outside sees: it says nothing of itself either.
+pub lowered_output : {g g' : Circuit} (places : Places) (source : Circuit) (i : ℕ) (name : Name) (value : Expr)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → Lowered g' places source i (output name value) []
+unfolding IsMemory IsRegister
+lowered_output {g} {g'} places source i name value more covers have rows took =
+  lowered_of places source i (output name value) [] more covers have rows took
+    (λ b is. absurd (cc is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled. tt) (λ now next follows. tt) (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ output name value ]) i ≡ some (output name value)
+    last_one = subst (λ j. get_elem? (take i source ++ [ output name value ]) j ≡ some (output name value)) took
+      (at_end (take i source) (output name value))
+
+-- A wire: its bits are its row, and they stand for what the expression means.
+pub lowered_wire : {g g' : Circuit} (places : Places) (source : Circuit) (i : ℕ) (name : Name) (e : Expr)
+    (word : List ℕ)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → Fits (take i source) e → IsWord g' word (width e) (λ now. meaning (seen places now) e)
+    → Lowered g' places source i (wire name e) [ word ]
+unfolding IsMemory IsRegister
+lowered_wire {g} {g'} places source i name e word more covers have rows took fits made =
+  lowered_of places source i (wire name e) [ word ] more covers have rows took
+    (λ b is. (word_bits made, word_width made ∙ some-injective _ _ is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled.
+      rw (own_row places i [ word ] rows)
+        (word_says made settled ∙ seen_stays places [ [ word ] ] (take i source) now e (omega (took, rows)) fits))
+    (λ now next follows. tt)
+    (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ wire name e ]) i ≡ some (wire name e)
+    last_one = subst (λ j. get_elem? (take i source ++ [ wire name e ]) j ≡ some (wire name e)) took
+      (at_end (take i source) (wire name e))
+
+-- A register: its flops are its row, and with a first value they start as that value.
+pub lowered_register : {g g' : Circuit} (places : Places) (source : Circuit) (i bits : ℕ) (name : Name)
+    (first : Option ℕ) (flops : List ℕ)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → AreFlops g' flops → AreBits g' flops → length flops ≡ bits → FirstValue first bits
+    → ((v : ℕ) → first ≡ some v → v < 2 ^ bits → (now : Moment) → Starts g' now → number (levels now flops) ≡ v)
+    → Lowered g' places source i (register name none bits first) [ flops ]
+unfolding IsMemory IsRegister
+lowered_register {g} {g'} places source i bits name first flops more covers have rows took
+    are_flops are wide first_fits begins =
+  lowered_of places source i (register name none bits first) [ flops ] more covers have rows took
+    (λ b is. (are, wide ∙ some-injective _ _ is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. are_flops)
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled.
+      rw (own_row places i [ flops ] rows)
+        (rw (sym wide) (rw (sym (length-levels now flops)) (number_fits (levels now flops)))))
+    (λ now next follows. tt)
+    (λ now s. at_first first first_fits begins now s)
+  where
+    last_one : get_elem? (take i source ++ [ register name none bits first ]) i ≡ some (register name none bits first)
+    last_one =
+      subst (λ j. get_elem? (take i source ++ [ register name none bits first ]) j ≡ some (register name none bits first))
+        took (at_end (take i source) (register name none bits first))
+
+    at_first : (first : Option ℕ) → FirstValue first bits
+        → ((v : ℕ) → first ≡ some v → v < 2 ^ bits → (now : Moment) → Starts g' now → number (levels now flops) ≡ v)
+        → (now : Moment) → Starts g' now
+        → StartsAt (register name none bits first) i (seen (places ++ [ [ flops ] ]) now)
+    at_first none _ _ _ _ = tt
+    at_first (some v) bound starts now s =
+      rw (own_row places i [ flops ] rows) (starts v refl bound now s)
+
+-- A drive: on each clock the register takes what the expression means.
+pub lowered_drive : {g g' : Circuit} (places : Places) (source : Circuit) (i r : ℕ) (e : Expr) (word : List ℕ)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i → r < i
+    → Fits (take i source) e → IsWord g' word (width e) (λ now. meaning (seen places now) e)
+    → ((now next : Moment) → Follows g' now next → levels next (nth (row places r) 0) ≡ levels now word)
+    → Lowered g' places source i (drive r none e) []
+unfolding IsMemory IsRegister
+lowered_drive {g} {g'} places source i r e word more covers have rows took before fits made fed =
+  lowered_of places source i (drive r none e) [] more covers have rows took
+    (λ b is. absurd (cc is))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b p is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled. tt)
+    (λ now next follows.
+      rw (row_stays places [ [] ] r (omega (rows, before)))
+        (ap number (fed now next follows)
+          ∙ word_says made (follows_settled follows)
+          ∙ seen_stays places [ [] ] (take i source) now e (omega (took, rows)) fits))
+    (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ drive r none e ]) i ≡ some (drive r none e)
+    last_one = subst (λ j. get_elem? (take i source ++ [ drive r none e ]) j ≡ some (drive r none e)) took
+      (at_end (take i source) (drive r none e))
