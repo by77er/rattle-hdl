@@ -68,8 +68,8 @@ Done:
   writeback stages, a one-bubble load-use interlock, and branches settled in execute with the two instructions behind them
   thrown away. It runs the official riscv-tests and riscv-formal agrees about every instruction, and **it is proved**:
   `specs.DeepRuns`, through `deep_runs`, says that a clock of it moves the machine on by the instruction the memory stage
-  was holding and leaves the core holding the next one, and `deep` ensures both that and the invariant at reset. See the
-  deeper core's own part of section 8 below for what the theorem is made of.
+  was holding and leaves the core holding the next one; `deep` ensures that, the invariant at reset, and the two
+  together over a whole run. See the deeper core's own part of section 8 below for what the theorem is made of.
 
 In progress: nothing. Section 8 is done, both cores proved, and the awkwardness list at the end of this file is what the
 second core was for.
@@ -371,10 +371,15 @@ are, and leans on a load being no jump, so `waits_stays` shows a stall and a flu
 the front away and the place read next is the one execute worked out. Otherwise the front moves on by four. A bubble in
 execute is the quiet case, where `after_x` is `after_m` and nothing is claimed of what the stage carries.
 
-What is not proved, and would be the next thing: a statement over a whole run rather than a clock -- "after n clocks the
-machine has retired the first k instructions". The pieces are all here (the invariant at reset, a clock that keeps it,
-and a bound on how long an instruction takes), but the library has no n-fold `Follows` to say it over, and neither core
-says anything of that shape. That is a gap in the library, not in the core.
+- Over a whole run: `deep_always` carries the invariant along a `Circuits.Time` run from the start, and `deep_run`
+  hands back the retirement theorem at every clock of it. `deep` ensures that as `over_a_run`. `Run` and `always` were
+  already there -- they are what the UART's proofs over runs are built on -- so the induction cost four lines once the
+  one-clock theorem was in. Worth knowing: the two-stage core could have the same treatment as cheaply, since `Runs`
+  and `InStep` have the same shape; it stops at one clock only because nobody had asked it over a run.
+
+One wart in saying it: the library's `Run` speaks of `moments (suc t)` and a contract is written with `t + 1`, which are
+not the same term to AnTT. `one_more` in `riscv/specs/Lib.antt` is the one-line path between them, and every clause over
+a run needs it somewhere.
 
 What is left around the old core:
 
