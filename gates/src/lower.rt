@@ -92,6 +92,7 @@ fn lower_input(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { gates.Lowered g.new places.now source.now i (logic.input name.now bits) result }
+    ensures ported { gates.PortAt (logic.input name.now bits) i g.new (places.now ++ [ result ]) }
 {
     let word = input(g, name, bits);
     let mut row = Vec::new();
@@ -108,6 +109,7 @@ fn lower_clock(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { gates.Lowered g.new places.now source.now i (logic.clock name.now) result }
+    ensures ported { gates.PortAt (logic.clock name.now) i g.new (places.now ++ [ result ]) }
 {
     let port = g.port(name, 1);
     Vec::new()
@@ -125,6 +127,7 @@ fn lower_output(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { gates.Lowered g.new places.now source.now i (logic.output name.now e.now) result }
+    ensures ported { gates.PortAt (logic.output name.now e.now) i g.new (places.now ++ [ result ]) }
 {
     let word = value(g, &source.items()[..i], places, e);
     output(g, name, &word);
@@ -142,6 +145,7 @@ fn lower_wire(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: 
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { gates.Lowered g.new places.now source.now i (logic.wire name.now e.now) result }
+    ensures ported { gates.PortAt (logic.wire name.now e.now) i g.new (places.now ++ [ result ]) }
 {
     let word = value(g, &source.items()[..i], places, e);
     let mut row = Vec::new();
@@ -160,6 +164,9 @@ fn lower_register(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>],
     ensures grows { Extends g.old g.new }
     ensures made {
         gates.Lowered g.new places.now source.now i (logic.register name.now None bits first) result
+    }
+    ensures ported {
+        gates.PortAt (logic.register name.now None bits first) i g.new (places.now ++ [ result ])
     }
 {
     let flops = hold(g, name, bits, first);
@@ -183,6 +190,7 @@ fn lower_drive(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { gates.Lowered g.new places.now source.now i (logic.drive r None e.now) result }
+    ensures ported { gates.PortAt (logic.drive r None e.now) i g.new (places.now ++ [ result ]) }
 {
     let word = value(g, &source.items()[..i], places, e);
     feed(g, &places[r][0], &word);
@@ -201,6 +209,9 @@ fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: 
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made { result.0 ≡ true → gates.Lowered g.new places.now source.now i item.now result.1 }
+    ensures ported {
+        result.0 ≡ true → gates.PortAt item.now i g.new (places.now ++ [ result.1 ])
+    }
 {
     match item {
         Item::Input(name, bits) => (true, lower_input(g, source, places, i, name, *bits)),
@@ -239,6 +250,7 @@ fn lower_rows(g: &mut Netlist, source: &Circuit, places: &mut Vec<Vec<Vec<usize>
         (now : expr.Moment) → logic.Starts g.old now
           → logic.Starts (take i source.now) (gates.seen places.old now)
     }
+    requires ported { gates.Ports g.old places.old (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made {
         result ≡ true →
@@ -246,6 +258,7 @@ fn lower_rows(g: &mut Netlist, source: &Circuit, places: &mut Vec<Vec<Vec<usize>
         × ((now next : expr.Moment) → logic.Follows g.new now next
             → logic.Steps source.now (λ _. true) (gates.seen places.new now) (gates.seen places.new next))
         × ((now : expr.Moment) → logic.Starts g.new now → logic.Starts source.now (gates.seen places.new now))
+        × gates.Ports g.new places.new source.now
     }
 {
     if i == source.items().len() {

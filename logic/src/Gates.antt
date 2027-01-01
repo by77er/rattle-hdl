@@ -6,7 +6,7 @@ from Circuits.Circuit use
     Circuit, Clock, FirstValue, Name, Fits, Follows, Holds, IsMemory, IsWidth, item_bits, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test, width
-from Circuits.Growth use Extends, at_bound, follows_settled, at_end, at_front, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
+from Circuits.Growth use Extends, at_bound, still_at, follows_settled, at_end, at_front, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
@@ -1079,12 +1079,99 @@ starts_more places r source i item now at took rows starts begins j it there =
       (subst (λ k. StartsAt item k (seen (places ++ [ r ]) now)) (sym (where_ ∙ took)) begins)
   ]
 
+-- ---- The ports of the source, among the gates
+
+-- What the gates hold for one item of the source: a port of the same name and width, carrying the same value, or
+-- an output of the same name showing the same value. Of anything else, nothing.
+abbrev pub PortAt : Item → ℕ → Circuit → Places → Type 0
+PortAt (input name bits) i g places =
+  (j : ℕ) × (get_elem? g j ≡ some (input name bits))
+    × ((now : Moment) → Settled g now → (seen places now).value i ≡ now.value j)
+PortAt (output name e) i g places =
+  (j : ℕ) × (value : Expr) × (get_elem? g j ≡ some (output name value))
+    × ((now : Moment) → Settled g now → meaning now value ≡ meaning (seen places now) e)
+PortAt (clock _) _ _ _ = Unit {0}
+PortAt (wire _ _) _ _ _ = Unit {0}
+PortAt (register _ _ _ _) _ _ _ = Unit {0}
+PortAt (memory _ _ _ _ _) _ _ _ = Unit {0}
+PortAt (drive _ _ _) _ _ _ = Unit {0}
+PortAt (write _ _ _ _ _) _ _ _ = Unit {0}
+
+unfoldable pub Ports : Circuit → Places → Circuit → Type 0
+Ports g places source = (i : ℕ) (item : Item) → get_elem? source i ≡ some item → PortAt item i g places
+
+pub ports_nothing : (g : Circuit) (places : Places) → Ports g places []
+unfolding Ports
+ports_nothing g places i item at = absurd (cc at)
+
+-- A port of the source stays a port of the gates as the gates and the rows grow.
+pub ports_stays : {g g' : Circuit} (places more : Places) (source : Circuit) → Extends g g' → Sound source
+    → length source ≤ length places → Ports g places source → Ports g' (places ++ more) source
+unfolding Ports Sound
+ports_stays {g} {g'} places more source grown sound len ports i item at = by item at
+  where
+    by : (item : Item) → get_elem? source i ≡ some item → PortAt item i g' (places ++ more)
+    by (input name bits) at' =
+      (let (j, there, same) = ports i _ at' in
+       (j, still_at j grown there,
+        λ now settled.
+          sym ((value_stays places more source now i (at_bound source i at') len).0)
+            ∙ same now (still_settled grown settled)))
+    by (output name e) at' =
+      (let (j, value, there, same) = ports i _ at' in
+       (j, value, still_at j grown there,
+        λ now settled.
+          same now (still_settled grown settled)
+            ∙ seen_stays places more source now e len (fits_whole source i e (sound i _ at'))))
+    by (clock _) _ = tt
+    by (wire _ _) _ = tt
+    by (register _ _ _ _) _ = tt
+    by (memory _ _ _ _ _) _ = tt
+    by (drive _ _ _) _ = tt
+    by (write _ _ _ _ _) _ = tt
+
+pub ports_more : {g g' : Circuit} (places : Places) (r : List (List ℕ)) (source : Circuit) (i : ℕ) (item : Item)
+    → get_elem? source i ≡ some item → length (take i source) ≡ i → length places ≡ i
+    → Extends g g' → Sound (take i source) → Ports g places (take i source)
+    → PortAt item i g' (places ++ [ r ])
+    → Ports g' (places ++ [ r ]) (take (suc i) source)
+unfolding Ports
+ports_more {g} {g'} places r source i item at took rows grown sound ports mine j it there =
+  elim (old_or_last (take i source) item j (rw (take_more source i at) at there)) [
+  | inl was ↦ ports_stays places [ r ] (take i source) grown sound (omega (took, rows)) ports j it was
+  | inr (where_ , which) ↦ subst (λ x. PortAt x j g' (places ++ [ r ])) (sym which)
+      (subst (λ k. PortAt item k g' (places ++ [ r ])) (sym (where_ ∙ took)) mine)
+  ]
+
+-- The port of the gates that stands for a port of the source.
+pub port_input : {g : Circuit} (places : Places) (i bits : ℕ) (name : Name) (word : List ℕ) (j : ℕ)
+    → length places ≡ i → get_elem? g j ≡ some (input name bits) → IsWord g word bits (λ now. now.value j)
+    → PortAt (input name bits) i g (places ++ [ [ word ] ])
+port_input places i bits name word j rows there is =
+  (j, there,
+   λ now settled.
+     ap (λ r. number (levels now (nth r 0))) (own_row places i [ word ] rows) ∙ word_says is settled)
+
+pub port_output : {g : Circuit} (places : Places) (source : Circuit) (i : ℕ) (name : Name) (e : Expr) (j : ℕ)
+    (value : Expr) (word : List ℕ)
+    → length places ≡ i → length (take i source) ≡ i → Fits (take i source) e
+    → get_elem? g j ≡ some (output name value)
+    → ((now : Moment) → Settled g now → meaning now value ≡ number (levels now word))
+    → IsWord g word (width e) (λ now. meaning (seen places now) e)
+    → PortAt (output name e) i g (places ++ [ [] ])
+port_output places source i name e j value word rows took fits there says is =
+  (j, value, there,
+   λ now settled.
+     says now settled ∙ word_says is settled
+       ∙ seen_stays places [ [] ] (take i source) now e (omega (took, rows)) fits)
+
 -- ---- What it means for gates to carry a whole source circuit
 
 -- The rows say where each item of the source stands among the gates, and through them every run of the gates is
 -- a run of the source.
 pub record Lowers (g : Circuit) (source : Circuit) : Type 0 where
   pub places : Places
+  pub ports : Ports g places source
   pub settles : (now : Moment) → Settled g now → Settled source (seen places now)
   pub steps : (now next : Moment) → Follows g now next
       → Steps source (λ _. true) (seen places now) (seen places next)

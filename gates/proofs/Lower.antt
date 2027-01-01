@@ -7,6 +7,7 @@ from Circuits.Circuit use Circuit, Fits, IsMemory, IsWidth, Settled, signal_bits
 from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Gates use
     AreBits, AreFlops, AreWords, Covers, IsWord, Lowers, covers_nothing, drive_row, flops_nothing,
+    port_input, port_output, ports_more, ports_nothing,
     settled_nothing, settled_more, starts_nothing, starts_more, steps_nothing, steps_more, take_more, levels, lowered_clock, still_flops, still_word, lowered_drive, lowered_input, lowered_output, lowered_register,
     lowered_wire, word_bits, word_says, word_width, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
     covers_signal, is_word, length-levels, length_middle, level, level_head, levels, memory_there, nth, nth_is,
@@ -522,6 +523,9 @@ lower-lower-lower_rows-requires-clause-steps known = λ now next _. steps_nothin
 pub lower-lower-lower_rows-requires-clause-starts {ᵍ} : needs.lower-lower-lower_rows-requires-clause-starts-goal {ᵍ}
 lower-lower-lower_rows-requires-clause-starts known = λ now _. starts_nothing _
 
+pub lower-lower-lower_rows-requires-clause-ported {ᵍ} : needs.lower-lower-lower_rows-requires-clause-ported-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-ported known = ports_nothing _ _
+
 pub lower-lower-returns-clause-made {ᵍ} : needs.lower-lower-returns-clause-made-goal {ᵍ}
 lower-lower-returns-clause-made known = elim known.if-lower_rows.branch [
   | inl way ↦ λ g same.
@@ -531,6 +535,7 @@ lower-lower-returns-clause-made known = elim known.if-lower_rows.branch [
           settles = (known.lower_rows.ensures.made way.if-lower_rows.is).0;
           steps = (known.lower_rows.ensures.made way.if-lower_rows.is).1;
           starts = (known.lower_rows.ensures.made way.if-lower_rows.is).2;
+          ports = (known.lower_rows.ensures.made way.if-lower_rows.is).3;
         })
   | inr way ↦ λ g same. absurd (cc (sym way.value-is ∙ same))
 ]
@@ -619,9 +624,42 @@ lower-lower_rows-returns-clause-made known = elim known.if-i-len.branch [
      rw (way.end-g, way.end-places)
        (λ now settled. rw (whole) at (known.requires.settles now settled),
         λ now next follows. rw (whole) at (known.requires.steps now next follows),
-        λ now starts. rw (whole) at (known.requires.starts now starts)))
+        λ now starts. rw (whole) at (known.requires.starts now starts),
+        rw (whole) at known.requires.ported))
   | inr way ↦ elim way.if-good.branch [
     | inl one ↦ λ same. one.lower_rows.ensures.made (sym (way.value-is ∙ one.value-is) ∙ same)
     | inr one ↦ λ same. absurd (cc (sym (way.value-is ∙ one.value-is) ∙ same))
     ]
 ]
+
+-- ---- The ports of the source among the gates
+
+pub lower-lower_input-returns-clause-ported {ᵍ} : needs.lower-lower_input-returns-clause-ported-goal {ᵍ}
+lower-lower_input-returns-clause-ported known =
+  rw (known.push.ensures.value, known.new-row.ensures.value)
+    (port_input known.args.places.now known.args.i known.args.bits known.args.name.now known.input-word.result _
+      known.requires.rows known.input-word.ensures.port known.input-word.ensures.word)
+
+pub lower-lower_output-returns-clause-ported {ᵍ} : needs.lower-lower_output-returns-clause-ported-goal {ᵍ}
+lower-lower_output-returns-clause-ported known =
+  rw (known.new.ensures.value)
+    (port_output known.args.places.now known.args.source.now known.args.i known.args.name.now known.args.e.now
+      _ known.output.ensures.port.0 known.value-word.result
+      known.requires.rows known.requires.took known.requires.fits
+      known.output.ensures.port.1
+      (rw (known.deref.ensures.value) at known.output.ensures.port.2)
+      (still_word known.output.ensures.grows known.value-word.ensures.word))
+
+pub lower-lower_rows-lower_rows-requires-clause-ported {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-ported-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-ported known =
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let ported = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.ported known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value)
+    (ports_more known.args.places.old known.lower_item-good.result.1 known.args.source.now known.args.i
+      known.element-value.value at took known.requires.rows known.lower_item-good.ensures.grows
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      known.requires.ported ported)
