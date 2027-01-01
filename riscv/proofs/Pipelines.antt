@@ -15,7 +15,7 @@ from Circuits.Growth use
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, drives_access_stays,
     drives_carried_stays, drives_front_stays, fetched_stays, issued_stays
-from Rattle.riscv.specs use base_stays, deep_runs, x_word, deep_a, deep_b, deep_leaves, deep_waits
+from Rattle.riscv.specs use base_stays, deep_runs, deep_holds_start, x_word, deep_a, deep_b, deep_leaves, deep_waits
 from Rattle.riscv.crate.proofs.Cores use fields_stay, has_stays, kinds_stay
 use Rattle.riscv.crate.needs as needs
 
@@ -325,6 +325,12 @@ pipeline-deep_wiring-fields_of-mf-requires-clause-ir known =
   (still_signal whole known.requires.deep.accessing.ir.0, known.requires.deep.accessing.ir.1)
 
 -- And what the memories hold when the circuit is made, once the wiring is there as well.
+pub pipeline-deep-returns-clause-holds {𝓁} : needs.pipeline-deep-returns-clause-holds-goal {𝓁}
+pipeline-deep-returns-clause-holds known = λ now started made.
+  deep_holds_start now known.deep_state-d.result.0 known.args.places
+    (known.deep_state-d.ensures.starts now (still_starts known.deep_wiring.ensures.grows started))
+    (known.deep_state-d.ensures.made now (still_made known.deep_wiring.ensures.grows made)).1
+
 pub pipeline-deep-returns-clause-runs {𝓁} : needs.pipeline-deep-returns-clause-runs-goal {𝓁}
 pipeline-deep-returns-clause-runs known = λ now next follows holds fits.
   deep_runs now next known.deep_state-d.result.0 known.args.places holds fits

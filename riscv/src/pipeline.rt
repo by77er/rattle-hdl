@@ -211,7 +211,9 @@ fn issued_state(circuit: &mut Circuit) -> (Issued, IssuedEnds)
         × logic.IsRegisterOn circuit.new result.1.second.index None 32
     }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now → now.value result.0.valid.index ≡ 0
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.valid.index ≡ 0) × (now.value result.0.first.index ≡ 0)
+        × (now.value result.0.second.index ≡ 0)
     }
 {
     let (pc, pc_end) = circuit.register("x_pc", 32, Some(0));
@@ -232,7 +234,9 @@ fn carried_state(circuit: &mut Circuit, name: &str) -> (Carried, CarriedEnds)
     ensures next { specs.EndsCarried result.0 result.1 }
     ensures drives { specs.DrivesCarried circuit.new result.1 }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now → now.value result.0.valid.index ≡ 0
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.valid.index ≡ 0) × (now.value result.0.ir.index ≡ 0)
+        × (now.value result.0.rd.index ≡ 0) × (now.value result.0.writes.index ≡ 0)
     }
 {
     let (pc, pc_end) = circuit.register(name, 32, Some(0));
@@ -253,6 +257,10 @@ fn access_state(circuit: &mut Circuit) -> (Access, AccessEnds)
     ensures at { specs.HasAccess circuit.new result.0 }
     ensures next { specs.EndsAccess result.0 result.1 }
     ensures drives { specs.DrivesAccess circuit.new result.1 }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.loads.index ≡ 0) × (now.value result.0.stores.index ≡ 0)
+    }
 {
     let (address, address_end) = circuit.register("m_address", 32, Some(0));
     let (written, written_end) = circuit.register("m_written", 32, Some(0));
@@ -314,7 +322,8 @@ fn front_state(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> (Front,
     ensures starts {
         (now : expr.Moment) → logic.Starts circuit.new now →
         (now.value result.0.pc.index ≡ 0) × (now.value result.0.fetched.valid.index ≡ 0)
-        × (now.value result.0.issued.valid.index ≡ 0)
+        × (now.value result.0.issued.valid.index ≡ 0) × (now.value result.0.issued.first.index ≡ 0)
+        × (now.value result.0.issued.second.index ≡ 0)
     }
     ensures made {
         (now : expr.Moment) → logic.Made circuit.new now →
@@ -340,7 +349,11 @@ fn back_state(circuit: &mut Circuit) -> (Back, BackEnds)
     ensures drives { specs.DrivesBack circuit.new result.1 }
     ensures starts {
         (now : expr.Moment) → logic.Starts circuit.new now →
-        (now.value result.0.accessing.valid.index ≡ 0) × (now.value result.0.retiring.valid.index ≡ 0)
+        (now.value result.0.accessing.valid.index ≡ 0) × (now.value result.0.accessing.ir.index ≡ 0)
+        × (now.value result.0.accessing.rd.index ≡ 0) × (now.value result.0.accessing.writes.index ≡ 0)
+        × (now.value result.0.retiring.valid.index ≡ 0) × (now.value result.0.retiring.ir.index ≡ 0)
+        × (now.value result.0.retiring.rd.index ≡ 0) × (now.value result.0.retiring.writes.index ≡ 0)
+        × (now.value result.0.access.loads.index ≡ 0) × (now.value result.0.access.stores.index ≡ 0)
     }
 {
     let (access, access_ends) = access_state(circuit);
@@ -362,10 +375,7 @@ pub fn deep_state(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> (Dee
     ensures next { specs.EndsDeep result.0 result.1 places }
     ensures drives { specs.DrivesDeep circuit.new result.1 places }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now →
-        (now.value result.0.pc.index ≡ 0) × (now.value result.0.fetched.valid.index ≡ 0)
-        × (now.value result.0.issued.valid.index ≡ 0) × (now.value result.0.accessing.valid.index ≡ 0)
-        × (now.value result.0.retiring.valid.index ≡ 0)
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.DeepStarts now result.0
     }
     ensures made {
         (now : expr.Moment) → logic.Made circuit.new now →
@@ -1827,10 +1837,7 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.HasDeep circuit.new result places }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now →
-        (now.value result.pc.index ≡ 0) × (now.value result.fetched.valid.index ≡ 0)
-        × (now.value result.issued.valid.index ≡ 0) × (now.value result.accessing.valid.index ≡ 0)
-        × (now.value result.retiring.valid.index ≡ 0)
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.DeepStarts now result
     }
     ensures steps {
         (now next : expr.Moment) → logic.Follows circuit.new now next →
@@ -1840,6 +1847,13 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         (now : expr.Moment) → logic.Made circuit.new now →
         ((place : ℕ) → now.word result.ram.index place ≡ get_or program place 0)
         × ((place : ℕ) → now.word result.regs.index place ≡ 0)
+    }
+    /// The invariant holds as soon as the core is let go, so `runs` below applies from the first clock onwards and
+    /// carries itself from there: nothing is in flight, the registers read out as zeros, and the core is fetching
+    /// from where the machine is.
+    ensures holds {
+        (now : expr.Moment) → logic.Starts circuit.new now → logic.Made circuit.new now →
+        specs.DeepHolds now result places
     }
     /// What the core is for: a clock of it moves the machine on by the instruction the memory stage was holding, and
     /// leaves the core holding the next one, at the place the machine is at, with the words it would work from.

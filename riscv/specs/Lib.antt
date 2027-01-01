@@ -608,6 +608,24 @@ after_x now d =
 --
 -- The front is fetched ahead of what execute has settled, so it is only right while execute is not sending the
 -- core elsewhere; where it is, the edge throws the front away, and those clauses say nothing.
+-- What the core holds when it is first let go: nowhere to be, nothing in flight, and nothing carried.
+pub record DeepStarts (now : Moment) (d : pipeline-Deep) : Type 0 where
+  pub place : now.value d.pc.index ≡ 0
+  pub fetched : now.value d.fetched.valid.index ≡ 0
+  pub issued : now.value d.issued.valid.index ≡ 0
+  pub first : now.value d.issued.first.index ≡ 0
+  pub second : now.value d.issued.second.index ≡ 0
+  pub accessing : now.value d.accessing.valid.index ≡ 0
+  pub accessing_ir : now.value d.accessing.ir.index ≡ 0
+  pub accessing_rd : now.value d.accessing.rd.index ≡ 0
+  pub accessing_writes : now.value d.accessing.writes.index ≡ 0
+  pub retiring : now.value d.retiring.valid.index ≡ 0
+  pub retiring_ir : now.value d.retiring.ir.index ≡ 0
+  pub retiring_rd : now.value d.retiring.rd.index ≡ 0
+  pub retiring_writes : now.value d.retiring.writes.index ≡ 0
+  pub loads : now.value d.access.loads.index ≡ 0
+  pub stores : now.value d.access.stores.index ≡ 0
+
 -- What the core has right of the words it is working with: what each stage that carries a real instruction
 -- carries of it, and what decode read out of the register file.
 pub record DeepValues (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
@@ -1461,6 +1479,48 @@ deep_runs now next d places holds fits step = record
   ; holds = record
     { values = deep_kept_values now next d places holds fits step
     ; front = deep_kept_front now next d places holds fits step
+    }
+  }
+
+-- The invariant holds the moment the core is let go. Nothing is in flight, so every clause about a stage that
+-- carries an instruction is empty; what is left is that the registers read out as zeros, which they do, and that the
+-- core is fetching from where the machine is, which at the start is nowhere.
+pub deep_holds_start : (now : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStarts now d → ((i : ℕ) → now.word d.regs.index i ≡ 0) → DeepHolds now d places
+deep_holds_start now d places starts regs = record
+  { values = record
+    { zero = regs 0
+    ; x_first = starts.first ∙ sym (regs (rs1 (x_word now d)))
+    ; x_second = starts.second ∙ sym (regs (rs2 (x_word now d)))
+    ; m_value = λ live plain. absurd (grind only (rw (starts.accessing) at live))
+    ; m_rd = starts.accessing_rd ∙ sym (ap (λ w. Risc.rd w) starts.accessing_ir)
+    ; m_writes =
+        rw (starts.accessing, and_right_false (Risc.writes (now.value d.accessing.ir.index)))
+          starts.accessing_writes
+    ; m_address = λ live. absurd (grind only (rw (starts.accessing) at live))
+    ; m_written = λ live. absurd (grind only (rw (starts.accessing) at live))
+    ; m_strobe = λ live. absurd (grind only (rw (starts.accessing) at live))
+    ; m_loads =
+        rw (starts.accessing,
+            and_right_false (eqb (opcode (now.value d.accessing.ir.index)) op_load))
+          starts.loads
+    ; m_stores =
+        rw (starts.accessing,
+            and_right_false (eqb (opcode (now.value d.accessing.ir.index)) op_store))
+          starts.stores
+    ; w_rd = starts.retiring_rd ∙ sym (ap (λ w. Risc.rd w) starts.retiring_ir)
+    ; w_writes =
+        rw (starts.retiring, and_right_false (Risc.writes (now.value d.retiring.ir.index)))
+          starts.retiring_writes
+    ; no_load_use = λ is_load live.
+        ( aims_not_live now d.accessing (rs1 (x_word now d)) (rw (starts.accessing) refl)
+        , aims_not_live now d.accessing (rs2 (x_word now d)) (rw (starts.accessing) refl)
+        )
+    }
+  ; front = record
+    { x_place = λ live. absurd (grind only (rw (starts.issued) at live))
+    ; d_place = λ ready gone. absurd (grind only (rw (starts.fetched) at ready))
+    ; place = λ gone. rw (starts.fetched, starts.issued, starts.accessing) refl
     }
   }
 
