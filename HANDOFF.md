@@ -329,6 +329,32 @@ two-stage core's `before now b = machine regs ram pc` a one-liner. Three ways ou
   the proof, and write it in `riscv/specs/Lib.antt` beside `Runs` so that the two cores' theorems can be read side by
   side.
 
+**Where the retirement theorem stands.** The second way out was taken: the hardware is untouched and the pending
+register write is carried in the abstraction. `riscv/specs/Lib.antt` holds the whole of it, beside `Runs`:
+
+- `seen now d` is the machine as everything that has retired left it — the register file and the memory as they stand,
+  at the place the front is fetching from. `after_m now d` is that machine stepped by the instruction the memory stage
+  is holding, and `after_x now d` is *that* stepped by the instruction execute is holding. The overlay is these two
+  `step_on`s, and nothing else: a read of a register goes through `value_of (after_m now d)`, which is the register
+  file as the instruction in execute should see it.
+- `DeepStep` says what one clock does to the state alone, field by field, with no wire named; `wiring_edges` and `deep`
+  ensure it. `WiresShow` does the same for the combinational wires of a clock. Both are records, so a clock can be read
+  in one piece.
+- `DeepValues` is what the core has right of the words it is working with, and `DeepFront` what it has right of where
+  it is in the program; `DeepHolds` is the two together. `DeepFits` is what the memory's size asks of it.
+- `deep_runs` is the theorem for one clock, and it is proved: with the invariant and `DeepStep`, the machine moves on
+  by the instruction the memory stage was holding, and the core is left holding the next one. `deep_reads` is the
+  forwarding lemma it leans on — what execute works from is what the machine would read — and it came out of the
+  invariant rather than being assumed.
+
+What is left: `DeepFits` across the edge, then bounded progress (every instruction fetched retires within a bounded
+number of clocks), and then the run over many clocks that `Runs` is for the other core.
+
+The front was the hard half, and three clocks in one. A stall holds the fetched place and the decoded one where they
+are, and leans on a load being no jump, so `waits_stays` shows a stall and a flush never fall together. A flush throws
+the front away and the place read next is the one execute worked out. Otherwise the front moves on by four. A bubble in
+execute is the quiet case, where `after_x` is `after_m` and nothing is claimed of what the stage carries.
+
 What is left around the old core:
 
 - Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
@@ -581,6 +607,30 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   through the `ensures` of `and` and of both `get`s. Both were fixed the same way, by a one-line function whose
   contract says the thing once — `fields_of` and `both` in `pipeline.rt` exist for nothing else. A width that a
   contract could state directly, or a `Has` that follows from `wire`'s own clauses, would make both unnecessary.
+- **A clause said of the wires needs a proof; the same clause said of the machine proves itself.** Every `shows` clause
+  of the deeper core's combinational functions was first written over the wires it reads — "this wire is that wire
+  picked apart thus" — and each wanted a hand proof that was a case analysis over the opcode. Restated against
+  `Circuits.Risc` with `FieldsShow` and `KindsShow` as hypotheses — "this wire is what the instruction set says of the
+  word" — the default tactic discharged twenty-two of twenty-seven at once. The rule is worth having in the library's
+  own words: state a contract against the specification, not against the circuit, and the automation has something to
+  work with. What is missing is anything that says so; the first form type-checks just as well and only costs a week.
+- **A record field's name hides an import inside the record's own body.** A `WiresShow` with a field `writes` could not
+  mention `Risc.writes` in any later field: the field won, silently, and the error was about the wrong arity three
+  clauses further down. Renaming the field to `writing` fixed it. A record body is the one place where the names in
+  scope are not the file's, and nothing says which of the two a bare name is.
+- **`rw` is a sequence, and a later rewrite can put back what an earlier one took away.** Rewriting the address before
+  the strobe left a stale wire inside `store_strobe`, because the strobe's own clause mentions the address; rewriting
+  `empty` before `holds.place` undid the place. There is no way to say "rewrite these together", so the order is found
+  by reading the failure and shuffling. Worse, rewriting a sub-term of a hypothesis unfolds whatever it sits inside:
+  rewriting the opcode test inside `deep_waits` unfolded `writes`, because `writes` is a case analysis over the opcode,
+  and the result no longer matched the clause it came from. The way out is `ap (λ x. f x) e`, which substitutes only
+  where the hole is written — used throughout the retirement proof, and it should be the first thing reached for rather
+  than the last.
+- **A big term printed is a proof that cannot be read.** Rewriting inside `seen` or `after_m` — the overlay — made AnTT
+  print a type of more than 65536 steps and then refuse to compute it, which is neither a proof nor an error anyone can
+  act on. The whole of the front's proof is written as `∙`-chains of small `ap`s for this reason: each step is a path
+  between two terms that fit on a line. A printer that named the definitions it unfolded, or a `rw` that did not unfold
+  at all, would have saved most of the time this proof took.
 - **An `if` in the middle of a chain doubles every proof after it.** Putting the core's trace ports behind a `trace`
   flag turned each of the five chain proofs into two cases, `inl` and `inr`, each rewriting the circuit through
   `way.circuit-is`, because the circuit after the `if` is only equal to one of two things. For five ports that is not
