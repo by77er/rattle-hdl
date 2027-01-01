@@ -22,7 +22,7 @@ Whoever calls it reasons from that and not from the registers inside.
 | Folder | |
 |---|---|
 | [`logic/`](logic/src) | What a circuit is and means, in AnTT: [expressions](logic/src/Expr.antt), [circuits](logic/src/Circuit.antt), the [SystemVerilog subset](logic/src/Verilog.antt) |
-| [`hdl/`](hdl/src) | Circuits and expressions as Rattle values, and the writer of SystemVerilog |
+| [`hdl/`](hdl/src) | Circuits and expressions as Rattle values, the connectives and bundles they are written with, and the writer of SystemVerilog |
 | [`parts/`](parts/src) | Counters, queues, delays, synchronisers, edge detectors, registers that wait, shift registers, clock dividers, ready/valid streams and an AXI4-Lite bus |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |

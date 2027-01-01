@@ -4,7 +4,7 @@
 //! read twice has to be a signal, since an expression is used up where it is put: wire it first.
 
 use crate::circuit::Signal;
-use crate::expr::{equal, join, lit, mux, not, slice, Expr};
+use crate::expr::{equal, join, lit, mux, not, signal, slice, Expr};
 use std::marker::Model;
 use std::vec::Vec;
 
@@ -95,4 +95,35 @@ pub fn first_of(mut choices: Vec<Choice>, other: Expr) -> Expr
         out = mux(choice.guard, choice.value, out);
     }
     out
+}
+
+/// The words of `parts` joined above `low`, in order: the last of `parts` sits just above it.
+pub fn concat(mut parts: Vec<Expr>, low: Expr) -> Expr
+    requires { logic.widths parts + logic.width low ≤ 65536 }
+    ensures { result ≡ logic.above parts low }
+{
+    match parts.pop() {
+        Some(part) => concat(parts, join(part, low)),
+        None => low,
+    }
+}
+
+/// A word, `times` copies of it joined.
+fn repeat_from(bits: u32, index: usize, times: u32) -> Expr
+    requires { 0 < times × times * bits ≤ 65536 }
+    ensures { result ≡ logic.repeat (times - 1) (logic.signal bits index) }
+{
+    if times == 1 {
+        signal(bits, index)
+    } else {
+        join(signal(bits, index), repeat_from(bits, index, times - 1))
+    }
+}
+
+/// A signal's word, `times` copies of it joined.
+pub fn repeated(a: Signal, times: u32) -> Expr
+    requires { 0 < times × times * a.bits ≤ 65536 }
+    ensures { result ≡ logic.repeat (times - 1) (logic.signal a.bits a.index) }
+{
+    repeat_from(a.bits, a.index, times)
 }

@@ -4,7 +4,11 @@ from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, ◌≡◌
+from native.List use
+    get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, take, take-length, take-suc
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- Two operands of one width, and a result of that width. Adding, subtracting and multiplying wrap around.
 pub data Math : Type 0 where
@@ -95,6 +99,70 @@ pub record Choice : Type 0 where
 abbrev pub chosen : List Choice → Expr → Expr
 chosen [] other = other
 chosen (first ∷ rest) other = choose first.guard first.value (chosen rest other)
+
+-- ---- Words joined, and a word repeated
+
+-- The words of a list, joined above a word in order: the last of the list sits just above it. The word below is
+-- apart, so there is no empty word.
+abbrev pub above : List Expr → Expr → Expr
+above [] low = low
+above (next ∷ rest) low = join next (above rest low)
+
+-- The bits of a list of words, added up.
+abbrev pub widths : List Expr → ℕ
+widths [] = 0
+widths (next ∷ rest) = width next + widths rest
+
+-- An empty list joins nothing onto the word below.
+pub above_empty : (l : List Expr) (low : Expr) → length l ≡ 0 → above l low ≡ low
+above_empty [] low _ = refl
+above_empty (next ∷ rest) low h = absurd (cc h)
+
+-- The bits of two lists, added up.
+pub widths_append : (s t : List Expr) → widths (s ++ t) ≡ widths s + widths t
+widths_append [] t = omega
+widths_append (next ∷ rest) t = grind only (widths_append rest t)
+
+-- A list whose last place holds a word is the rest of it with that word at the end.
+pub split_last : (l : List Expr) (x : Expr) → get_elem? l (length l - 1) ≡ some x
+    → l ≡ take (length l - 1) l ++ [ x ]
+split_last l x there =
+  let cases : (0 < length l) ⊎ (length l ≡ 0) = omega in
+  let nonempty : 0 < length l
+    = elim cases
+      [ inl there_is ↦ there_is
+      | inr empty ↦
+        (let beyond : length l ≤ length l - 1 = omega in
+         absurd (cc (sym there ∙ get_elem?-eq-none l beyond)))
+      ] in
+  let below : length l - 1 < length l = omega in
+  let back : get_elem? l (length l - 1) ≡ some (get_or l (length l - 1) x)
+    = get_elem?-eq-get_or l x below in
+  let same : get_or l (length l - 1) x ≡ x = grind only (there, back) in
+  let whole : length l ≡ suc (length l - 1) = omega in
+  sym (take-length l) ∙ ap (λ n. take n l) whole
+    ∙ take-suc l (length l - 1) x below
+    ∙ ap (λ y. take (length l - 1) l ++ [ y ]) same
+
+-- The last word of the list can move into the word below.
+pub above_last : (l : List Expr) (x low : Expr) → above (l ++ [ x ]) low ≡ above l (join x low)
+above_last [] x low = refl
+above_last (next ∷ rest) x low = ap (λ e. join next e) (above_last rest x low)
+
+-- How wide the joined word is.
+pub width_above : (l : List Expr) (low : Expr) → width (above l low) ≡ widths l + width low
+width_above [] low = omega
+width_above (next ∷ rest) low = grind only (width_above rest low)
+
+-- A word after it, once more for each `again`.
+abbrev pub repeat : ℕ → Expr → Expr
+repeat zero a = a
+repeat (suc again) a = join a (repeat again a)
+
+-- How wide the repeated word is.
+pub width_repeat : (again : ℕ) (a : Expr) → width (repeat again a) ≡ (again + 1) * width a
+width_repeat zero a = omega
+width_repeat (suc again) a = grind only (width_repeat again a)
 
 -- The last choice can move into the default.
 pub chosen_last : (l : List Choice) (c : Choice) (other : Expr) → chosen (l ++ [ c ]) other ≡ chosen l (choose c.guard c.value other)

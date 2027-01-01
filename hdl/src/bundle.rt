@@ -1,0 +1,35 @@
+//! Bundles: named groups of signals that travel as one word.
+//!
+//! A bundle is an ordinary Rattle struct whose fields are expressions. `pack` joins them into one word, which can
+//! go through a flop, over the bus or into a memory, and `unpack` cuts the fields out of a word again. The trait
+//! says how wide the word is and which word `pack` builds; that the fields come back out is shown where a bundle
+//! is used, since only there is the word's value known.
+
+use crate::circuit::Signal;
+use crate::expr::Expr;
+
+ghost { use Circuits.Expr as logic };
+
+/// A group of signals that travels as one word.
+pub trait Bundle: Drop {
+    /// How wide the word is.
+    ghost bits: { ℕ };
+
+    /// The word that this group packs into.
+    ghost word: { Self → logic.Expr };
+
+    /// How wide the word is.
+    fn bits() -> u32
+        ensures { result ≡ bits }
+    ;
+
+    /// The group as one word.
+    fn pack(self) -> Expr
+        ensures { result ≡ word self × logic.width result ≡ bits }
+    ;
+
+    /// The group, read out of a word of that width.
+    fn unpack(from: Signal) -> Self
+        requires { from.bits ≡ bits }
+    ;
+}

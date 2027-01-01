@@ -1,0 +1,40 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Joins ⦃this_target : ThisTarget⦄ where
+
+use Rattle.hdl.crate.needs as needs
+from Circuits.Expr use above, above_empty, above_last, split_last, width, widths, widths_append
+from native.List use length, take
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌≤◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- Joining the words of a list: each step takes the last word off the list and puts it above the word below, so
+-- what is left to join is the rest of the list, and its bits are the list's less that word's.
+pub connect-concat-join-requires {ᵍ} : needs.connect-concat-join-requires-goal {ᵍ}
+connect-concat-join-requires known =
+  let there = sym known.pop.ensures.last ∙ known.in-Some.is in
+  let decomp = split_last known.args.parts known.in-Some.field-0 there in
+  let parts = widths_append (take (length known.args.parts - 1) known.args.parts) [ known.in-Some.field-0 ] in
+  let whole = ap widths decomp in
+  omega (known.requires, parts, whole)
+
+pub connect-concat-concat-requires {ᵍ} : needs.connect-concat-concat-requires-goal {ᵍ}
+connect-concat-concat-requires known =
+  let there = sym known.pop.ensures.last ∙ known.in-Some.is in
+  let decomp = split_last known.args.parts known.in-Some.field-0 there in
+  let parts = widths_append (take (length known.args.parts - 1) known.args.parts) [ known.in-Some.field-0 ] in
+  let whole = ap widths decomp in
+  rw (known.pop.ensures.rest, known.join.ensures.value) (omega (known.requires, parts, whole))
+
+pub connect-concat-returns {ᵍ} : needs.connect-concat-returns-goal {ᵍ}
+connect-concat-returns known = elim known.match-pop.branch [
+  | inl way ↦
+    (let there = sym known.pop.ensures.last ∙ way.in-Some.is in
+     let decomp = split_last known.args.parts way.in-Some.field-0 there in
+     let step = above_last (take (length known.args.parts - 1) known.args.parts) way.in-Some.field-0 known.args.low in
+     grind only (way.value-is, way.concat.ensures.value, way.join.ensures.value, known.pop.ensures.rest, decomp, step))
+  | inr way ↦
+    (let empty = known.pop.ensures.some way.in-None.is in
+     grind only (way.value-is, above_empty known.args.parts known.args.low empty))
+]

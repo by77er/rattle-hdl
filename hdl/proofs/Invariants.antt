@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Expr use
+from Circuits.Expr use above, repeat,
     Expr, choose, chosen, invert, join, literal, math, read, shift, signal, slice, test
 from Circuits.Circuit use Circuit, Item, drive, input, memory, output, register, wire, write
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
@@ -16,6 +16,8 @@ from std.Bool use true
 from std.Logic use ◌≢◌
 from Rattle.hdl.crate.given use verilog-push_body-given, verilog-push_ports-given, verilog-times_set-given, verilog-bad_name-given, verilog-named_before-given, verilog-names-given, verilog-same_name-given, verilog-unset-given, connect-first_of-given
 from Circuits.Crossing use Crosses, mark_of
+use Rattle.alloc.crate.declarations as alloc
+use Rattle.hdl.contracts as contracts
 from native.List use drop, get_elem?, length
 from std.List use ◌++◌
 from std.Option use some
@@ -130,6 +132,13 @@ connect-first_of = record {
 
 abbrev pub crossing-reads_from-size : RefValue (List ℕ) → RefValue Expr → ℕ
 crossing-reads_from-size _ e = size e.now
+
+abbrev pub connect-concat-size
+    : alloc.vec-Vec-Value contracts.expr-Expr-Value alloc.alloc-Global-Value → contracts.expr-Expr-Value → ℕ
+connect-concat-size parts _ = length parts
+
+abbrev pub connect-repeat_from-size : ℕ → ℕ → ℕ → ℕ
+connect-repeat_from-size _ _ times = times
 
 abbrev pub crossing-mark_rows-size : RefValue Circuit → MutValue (List ℕ) → ℕ → ℕ
 crossing-mark_rows-size circuit _ i = length circuit.now - i
