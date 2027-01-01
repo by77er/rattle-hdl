@@ -50,6 +50,14 @@ impl Netlist {
         &self.circuit
     }
 
+    /// The circuit itself, handed over once nothing more will be added to it, so that it can be run.
+    pub fn into_circuit(self) -> Circuit
+        ensures same { result ≡ self }
+        ensures gates { logic.Sound self × gates.IsGates self }
+    {
+        self.circuit
+    }
+
     pub fn zero(&self) -> usize
         ensures bit { gates.IsBit self.now result }
         ensures level { (now : expr.Moment) → logic.Settled self.now now → gates.level now result ≡ false }

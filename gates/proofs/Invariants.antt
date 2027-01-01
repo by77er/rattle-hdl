@@ -134,7 +134,8 @@ abbrev pub words-input {𝓁} : words-input-given {𝓁, _}
 words-input = record {
   loop-i = λ now. (now.i ≤ now.size) × Extends (now.args.g.old ++ [ input now.name.now now.size ]) now.g.old × (length now.out ≡ now.i)
     × (signal_bits now.g.old now.port ≡ some now.size)
-    × Part now.g.old now.out (λ m. binary now.size (m.value now.port)) (λ m. binary (now.size - now.i) (m.value now.port / 2 ^ now.i));
+    × Part now.g.old now.out (λ m. binary now.size (m.value now.port)) (λ m. binary (now.size - now.i) (m.value now.port / 2 ^ now.i))
+    × Deep now.g.old now.out 0;
   loop-i-measure = λ now. now.size - now.i;
 }
 

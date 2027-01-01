@@ -418,6 +418,7 @@ pub fn input(g: &mut Netlist, name: &str, size: u32) -> Vec<usize>
     ensures grows { Extends g.old g.new }
     ensures port { get_elem? g.new (length g.old) ≡ Some (logic.input name.now size) }
     ensures word { gates.IsWord g.new result size (λ now. now.value (length g.old)) }
+    ensures depth { cost.Deep g.new result 0 }
 {
     let port = g.port(name, size);
     let mut out = Vec::new();

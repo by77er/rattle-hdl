@@ -3,10 +3,11 @@ mod Words ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bits use any, any-differs, at_least, binary, half_more, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
+from Circuits.Circuit use input
 from Circuits.Edges use same_or_not
 from Circuits.Gates use IsBit, part_bits, get_or_far, nth, nth-append, nth_is, AreBits, AreFlopWords, AreFlops, AreWords, still_bit, reads_bits, reads_say, flop_words-nth, words-nth, words_both, flop_words_both, still_words, still_flop_words, word_bits, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
 from Circuits.Growth use at_end, at_last, extends_refl, extends_trans, follows_settled, last_settled, still_at, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
-from Circuits.Cost use arrival, costs_refl, costs_same, costs_trans, deep-append, deep-at, deep_more, deep_one, deeper_within, still_deep_bits, still_within
+from Circuits.Cost use arrival, still_arrival, costs_refl, costs_same, costs_trans, deep-append, deep-at, deep_more, deep_one, deeper_within, still_deep_bits, still_within
 use Rattle.gates.crate.needs as needs
 from native.List use drop, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from native.Bool use eqb, ltb
@@ -538,7 +539,7 @@ words-pick-returns-clause-width known =
 pub words-input-loop-i-init {𝓁} : needs.words-input-loop-i-init-goal {𝓁}
 words-input-loop-i-init known =
   rw (known.new-out.ensures.value) (omega, rw (known.port-port.ensures.value) (extends_refl _), refl, known.port-port.ensures.fits,
-    part_from (λ m _. ap₂ binary whole (by_one (m.value known.port-port.result))))
+    part_from (λ m _. ap₂ binary whole (by_one (m.value known.port-port.result))), tt)
   where
     whole : known.args.size ≡ known.args.size - 0
     whole = omega
@@ -547,21 +548,31 @@ words-input-loop-i-init known =
 
 pub words-input-loop-i-preserved {𝓁} : needs.words-input-loop-i-preserved-goal {𝓁}
 words-input-loop-i-preserved known =
-  let (_, grown, size, fits, part) = known.loop-i.invariant in
+  let (_, grown, size, fits, part, deep) = known.loop-i.invariant in
   let made = known.part.ensures in
+  let room : known.port-port.result < length (known.args.g.old ++ [ input known.args.name.now known.args.size ])
+    = omega (length-append known.args.g.old [ input known.args.name.now known.args.size ],
+      known.port-port.ensures.at) in
+  let stays = still_arrival known.port-port.result grown room
+    ∙ rw (known.port-port.ensures.value) at known.port-port.ensures.depth in
   (omega (known.loop-i-test.is, known.i.is), extends_trans grown made.grows,
    rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.part.result ] ∙ omega (size)),
    still_signal made.grows fits,
    rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit (λ now settled.
      (let one_more : known.args.size - known.loop-i.i ≡ suc (known.args.size - (known.loop-i.i + 1)) = omega in
-       rw (one_more, made.level now settled) (ap (λ n. eqb (now.value known.port-port.result / 2 ^ known.loop-i.i % 2) 1 ∷ binary (known.args.size - (known.loop-i.i + 1)) n) (half_more (now.value known.port-port.result) known.loop-i.i))))))
+       rw (one_more, made.level now settled) (ap (λ n. eqb (now.value known.port-port.result / 2 ^ known.loop-i.i % 2) 1 ∷ binary (known.args.size - (known.loop-i.i + 1)) n) (half_more (now.value known.port-port.result) known.loop-i.i))))),
+   rw (known.push.ensures.value) (deep-append _ _ _ _ (still_deep_bits _ _ _ _ made.grows (part_bits part) deep)
+     (deep_one _ _ _ (omega (made.depth, stays)))))
+
+pub words-input-returns-clause-depth {𝓁} : needs.words-input-returns-clause-depth-goal {𝓁}
+words-input-returns-clause-depth known = rw (known.end-g) known.loop-i.invariant.5
 
 pub words-input-returns-clause-port {𝓁} : needs.words-input-returns-clause-port-goal {𝓁}
 words-input-returns-clause-port known = rw (known.end-g) (still_at _ known.loop-i.invariant.1 (at_last known.args.g.old _))
 
 pub words-input-returns-clause-word {𝓁} : needs.words-input-returns-clause-word-goal {𝓁}
 words-input-returns-clause-word known =
-  let (_, grown, size, fits, part) = known.loop-i.invariant in
+  let (_, grown, size, fits, part, _) = known.loop-i.invariant in
   let at : known.port-port.result ≡ length known.args.g.old = known.port-port.ensures.at in
   rw (known.end-g) (reads_word (part_last part (λ now. (let none : known.args.size - known.loop-i.i ≡ 0 = omega in rw none refl))) (omega (size))
     (λ now settled. rw (at) (number-binary known.args.size (now.value (length known.args.g.old))

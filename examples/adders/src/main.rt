@@ -1,0 +1,292 @@
+//! Picking an adder to fit a budget, and holding what was proved up against what the gates do.
+//!
+//! Three budgets are tried at each width. A loose one buys the plain ripple, which is the cheaper in gates. One that
+//! allows about half the levels buys the carry-select adder instead, which costs about twice as much. One that
+//! allows too little of either buys nothing at all, and leaves the netlist as it found it.
+//!
+//! Each adder that was bought is then run: every pair of four-bit words, and a seeded sample of eight- and
+//! sixteen-bit ones, checked against plain addition. The budget it was asked for, and the gate count and depth
+//! measured off the circuit afterwards, are printed side by side. Finally the carry-select adder at eight bits is
+//! written out as SystemVerilog, on standard output.
+//!
+//! The gate counts and levels here are this library's cost model and nothing else: an item of a netlist, and a step
+//! along a path through those items. They are not cells and not nanoseconds. A synthesis tool asked to build any of
+//! these will report its own numbers, which are about its own library and its own timing, and which nothing here
+//! proves anything about.
+//!
+//! Words here are at most sixteen bits. The remainders in the arithmetic below never bite at that width; they are
+//! there so that it is plain to the checker that nothing runs past a machine word.
+
+#![targets("x86_64-linux")]
+
+use budget::pick::{Adder, Plan, make_adder};
+use gates::netlist::Netlist;
+use gates::words::{input, output};
+use hdl::circuit::{Circuit, Item};
+use hdl::expr::{Expr, Tree};
+use hdl::verilog;
+use sim::run::Run;
+use std::io::Write;
+use std::vec::Vec;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Cost as cost };
+ghost { use Circuits.Gates as gates };
+ghost { from Circuits.Growth use Extends };
+
+/// The larger of two numbers.
+fn deeper(a: usize, b: usize) -> usize {
+    if a < b { b } else { a }
+}
+
+/// The worse of two exit codes.
+fn worse(a: u8, b: u8) -> u8 {
+    if a < b { b } else { a }
+}
+
+/// One more than a count.
+fn one_more(count: usize) -> usize {
+    count % 4294967296 + 1
+}
+
+/// Two words on ports, a carry in of zero, and whatever adder the budget buys for them.
+///
+/// Gives the places of the two ports, so that a simulator can set them, beside what was bought. Both words come
+/// straight off a port and so stand at depth zero, which is why the budget's levels are the adder's own.
+fn bought(g: &mut Netlist, bits: u32, gates_allowed: usize, levels_allowed: usize)
+    -> (usize, usize, Option<Adder>)
+    requires width { logic.IsWidth bits }
+    ensures grows { Extends g.old g.new }
+{
+    let a_port = g.circuit().items().len();
+    let a = input(g, "a", bits);
+    let b_port = g.circuit().items().len();
+    let b = input(g, "b", bits);
+    let carry = g.root(false);
+    (a_port, b_port, make_adder(g, &a, &b, carry, 0, gates_allowed, levels_allowed))
+}
+
+/// How many of a circuit's items are gates, counted the way the cost model counts them: an and, an or, an xor or a
+/// not, and nothing else. Ports, the bits taken out of them and constants cost nothing.
+#[unconfined]
+fn gates_of(circuit: &Circuit) -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < circuit.items().len() {
+        match &circuit.items()[i] {
+            Item::Wire(_, value) => match value.tree() {
+                Tree::Invert(_) => count = one_more(count),
+                Tree::Math(_, _, _) => count = one_more(count),
+                _ => (),
+            },
+            _ => (),
+        }
+        i += 1;
+    }
+    count
+}
+
+/// How deep what an expression works out stands, given the depth reached at each place before it. This is
+/// `Circuits.Cost.expr_rank` written again in Rattle, so that the table below reports something measured off the
+/// circuit rather than something read back off the proof.
+#[unconfined]
+fn rank_of(ranks: &[usize], value: &Expr) -> usize {
+    match value.tree() {
+        Tree::Signal(_, index) => if *index < ranks.len() { ranks[*index] } else { 0 },
+        Tree::Literal(_, _) => 0,
+        Tree::Read(_, _, address) => one_more(rank_of(ranks, address)),
+        Tree::Invert(a) => one_more(rank_of(ranks, a)),
+        Tree::Math(_, a, b) => one_more(deeper(rank_of(ranks, a), rank_of(ranks, b))),
+        Tree::Test(_, a, b) => one_more(deeper(rank_of(ranks, a), rank_of(ranks, b))),
+        Tree::Choose(when, then, otherwise) =>
+            one_more(deeper(rank_of(ranks, when), deeper(rank_of(ranks, then), rank_of(ranks, otherwise)))),
+        Tree::Join(high, low) => deeper(rank_of(ranks, high), rank_of(ranks, low)),
+        Tree::Slice(_, _, a) => rank_of(ranks, a),
+        Tree::Shift(_, amount, by) => one_more(deeper(rank_of(ranks, amount), rank_of(ranks, by))),
+    }
+}
+
+/// The depth at every place, in one left-to-right pass.
+#[unconfined]
+fn ranks_of(circuit: &Circuit) -> Vec<usize> {
+    let mut ranks = Vec::new();
+    let mut i = 0;
+    while i < circuit.items().len() {
+        let rank = match &circuit.items()[i] {
+            Item::Wire(_, value) => rank_of(ranks.as_slice(), value),
+            _ => 0,
+        };
+        ranks.push(rank);
+        i += 1;
+    }
+    ranks
+}
+
+/// The deepest place of a word, and of one bit beside it.
+#[unconfined]
+fn depth_of(ranks: &[usize], word: &[usize], also: usize) -> usize {
+    let mut most = if also < ranks.len() { ranks[also] } else { 0 };
+    let mut i = 0;
+    while i < word.len() {
+        let here = if word[i] < ranks.len() { ranks[word[i]] } else { 0 };
+        most = deeper(most, here);
+        i += 1;
+    }
+    most
+}
+
+/// What the adder works out for two numbers, read back as one number with the carry out on top. Nothing if the
+/// simulator will not take the numbers.
+#[unconfined]
+fn sum_of(run: &mut Run, a_port: usize, b_port: usize, word: &[usize], carry_out: usize, a: u64, b: u64)
+    -> Option<u64>
+{
+    if !run.put(a_port, a) {
+        return None;
+    }
+    if !run.put(b_port, b) {
+        return None;
+    }
+    let mut value = 0;
+    let mut place = 1;
+    let mut i = 0;
+    while i < word.len() {
+        let step = place % 131072;
+        value = value % 131072 + run.value(word[i]) % 2 * step;
+        place = step * 2;
+        i += 1;
+    }
+    Some(value % 131072 + run.value(carry_out) % 2 * (place % 131072))
+}
+
+/// A plain linear congruential generator, enough to spread test cases about.
+fn next(seed: u64) -> u64
+    ensures { result < 2147483648 }
+{
+    (seed % 2147483648 * 1103515245 + 12345) % 2147483648
+}
+
+/// Runs one adder over every pair of words when there are few enough of them, and over a seeded sample when there
+/// are not. Gives how many cases disagreed with plain addition, or nothing if the circuit would not run.
+#[unconfined]
+fn checked(circuit: Circuit, a_port: usize, b_port: usize, word: &[usize], carry_out: usize, span: u64,
+           cases: usize) -> Option<usize>
+    requires sound { logic.Sound circuit }
+    requires span { 0 < span × span ≤ 65536 }
+{
+    match Run::new(circuit) {
+        None => None,
+        Some(mut run) => {
+            let mut wrong = 0;
+            if span <= 32 {
+                let mut a = 0;
+                while a < span {
+                    let mut b = 0;
+                    while b < span {
+                        match sum_of(&mut run, a_port, b_port, word, carry_out, a, b) {
+                            None => return None,
+                            Some(got) => if got != a + b { wrong = one_more(wrong); },
+                        }
+                        b += 1;
+                    }
+                    a += 1;
+                }
+            } else {
+                let mut seed = 20260101;
+                let mut left = cases;
+                while left > 0 {
+                    seed = next(seed);
+                    let a = seed % span;
+                    seed = next(seed);
+                    let b = seed % span;
+                    match sum_of(&mut run, a_port, b_port, word, carry_out, a, b) {
+                        None => return None,
+                        Some(got) => if got != a + b { wrong = one_more(wrong); },
+                    }
+                    left -= 1;
+                }
+            }
+            Some(wrong)
+        }
+    }
+}
+
+/// One budget, tried. Prints its line of the table, runs what it bought, and gives an exit code.
+#[unconfined]
+fn trial(title: &str, bits: u32, span: u64, gates_allowed: usize, levels_allowed: usize, cases: usize) -> u8
+    requires width { logic.IsWidth bits }
+    requires span { 0 < span × span ≤ 65536 }
+{
+    let mut g = Netlist::new();
+    let (a_port, b_port, made) = bought(&mut g, bits, gates_allowed, levels_allowed);
+    match made {
+        None => {
+            eprintln!("{}  width {:>2}  budget {:>3} gates {:>2} levels  |  refused, {} items left standing",
+                title, bits, gates_allowed, levels_allowed, g.circuit().items().len());
+            0
+        }
+        Some(adder) => {
+            let plan = match adder.plan {
+                Plan::Ripple => "ripple ",
+                Plan::Guessed => "guessed",
+            };
+            let ranks = ranks_of(g.circuit());
+            let counted = gates_of(g.circuit());
+            let deep = depth_of(ranks.as_slice(), &adder.sum, adder.carry_out);
+            eprintln!("{}  width {:>2}  budget {:>3} gates {:>2} levels  |  {} split {:>2}  measured {:>3} gates {:>2} deep",
+                title, bits, gates_allowed, levels_allowed, plan, adder.split, counted, deep);
+            if counted > gates_allowed || deep > levels_allowed {
+                eprintln!("    MEASURED OVER THE BUDGET");
+                return 5;
+            }
+            match checked(g.into_circuit(), a_port, b_port, &adder.sum, adder.carry_out, span, cases) {
+                None => {
+                    eprintln!("    the simulator would not take it");
+                    6
+                }
+                Some(0) => {
+                    eprintln!("    every case agreed with plain addition");
+                    0
+                }
+                Some(wrong) => {
+                    eprintln!("    {} cases disagreed with plain addition", wrong);
+                    7
+                }
+            }
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut code = 0;
+    code = worse(code, trial("loose  ", 4, 16, 64, 32, 0));
+    code = worse(code, trial("tight  ", 4, 16, 64, 8, 0));
+    code = worse(code, trial("refused", 4, 16, 8, 4, 0));
+    code = worse(code, trial("loose  ", 8, 256, 64, 32, 400));
+    code = worse(code, trial("tight  ", 8, 256, 128, 12, 400));
+    code = worse(code, trial("refused", 8, 256, 30, 12, 400));
+    code = worse(code, trial("loose  ", 16, 65536, 128, 64, 400));
+    code = worse(code, trial("tight  ", 16, 65536, 256, 20, 400));
+    if code != 0 {
+        return code;
+    }
+    // The carry-select adder at eight bits, written out for a tool that knows nothing of any of this.
+    let mut g = Netlist::new();
+    let a = input(&mut g, "a", 8);
+    let b = input(&mut g, "b", 8);
+    let carry = g.root(false);
+    match make_adder(&mut g, &a, &b, carry, 0, 128, 12) {
+        None => 3,
+        Some(adder) => {
+            output(&mut g, "sum", &adder.sum);
+            match verilog::write(g.circuit(), "guessed_adder") {
+                Err(_) => 2,
+                Ok(text) => match std::io::stdout().write_all(&text) {
+                    Err(_) => 1,
+                    Ok(()) => 0,
+                },
+            }
+        }
+    }
+}
