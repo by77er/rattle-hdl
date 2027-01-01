@@ -2,24 +2,12 @@
 
 use hdl::circuit::Circuit;
 use hdl::expr::{Expr, Math, Shift, Test, Tree};
-use std::marker::Model;
 use std::vec::Vec;
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Values as tables };
 ghost { from native.List use get_or };
-
-/// The value of each of a circuit's signals, and the words of each of its memories.
-pub struct State {
-    pub values: Vec<u64>,
-    pub words: Vec<Vec<u64>>,
-}
-
-impl Model for State {
-    ghost Value = { tables.Tables };
-    ghost State = { λ values words. record { values = values; words = words } };
-}
 
 /// A word of so many bits, all ones.
 pub fn mask(bits: u32) -> u64
@@ -45,97 +33,95 @@ pub fn low(x: u64, bits: u32) -> u64
     }
 }
 
-impl State {
-    /// What a signal holds now.
-    pub fn value(&self, index: usize) -> u64
-        ensures { result ≡ (tables.moment self.now).value index }
-    {
-        if index < self.values.len() {
-            self.values[index]
+/// What a signal holds now.
+pub fn value(values: &[u64], index: usize) -> u64
+    ensures { result ≡ get_or values.now index 0 }
+{
+    if index < values.len() {
+        values[index]
+    } else {
+        0
+    }
+}
+
+/// What a memory holds at a place now.
+pub fn word(words: &[Vec<u64>], index: usize, place: usize) -> u64
+    ensures { result ≡ get_or (get_or words.now index []) place 0 }
+{
+    if index < words.len() {
+        let row = &words[index];
+        if place < row.len() {
+            row[place]
         } else {
             0
         }
+    } else {
+        0
     }
+}
 
-    /// What a memory holds at a place now.
-    pub fn word(&self, index: usize, place: usize) -> u64
-        ensures { result ≡ (tables.moment self.now).word index place }
-    {
-        if index < self.words.len() {
-            let words = &self.words[index];
-            if place < words.len() {
-                words[place]
+/// What an expression stands for now.
+pub fn eval(values: &[u64], words: &[Vec<u64>], circuit: &Circuit, e: &Expr) -> u64
+    requires small { tables.Small e.now }
+    requires fits { logic.Fits circuit.now e.now }
+    requires within { tables.Within circuit.now values.now words.now }
+    ensures { result ≡ expr.meaning (tables.moment values.now words.now) e.now }
+{
+    match e.tree() {
+        Tree::Signal(_, index) => value(values, *index),
+        Tree::Literal(_, number) => *number,
+        Tree::Read(_, store, address) => {
+            let place = eval(values, words, circuit, address);
+            word(words, *store, place as usize)
+        }
+        Tree::Invert(a) => mask(a.width()) - eval(values, words, circuit, a),
+        Tree::Math(op, a, b) => {
+            let first = eval(values, words, circuit, a);
+            let second = eval(values, words, circuit, b);
+            let bits = a.width();
+            match op {
+                Math::Both => first & second,
+                Math::Either => first | second,
+                Math::Differ => first ^ second,
+                Math::Add => low(first.wrapping_add(second), bits),
+                Math::Sub => low(first.wrapping_sub(second), bits),
+                Math::Mul => low(first.wrapping_mul(second), bits),
+            }
+        }
+        Tree::Test(op, a, b) => {
+            let first = eval(values, words, circuit, a);
+            let second = eval(values, words, circuit, b);
+            let holds = match op {
+                Test::Equal => first == second,
+                Test::Less => first < second,
+            };
+            if holds { 1 } else { 0 }
+        }
+        Tree::Choose(when, then, otherwise) => {
+            if eval(values, words, circuit, when) == 1 {
+                eval(values, words, circuit, then)
             } else {
-                0
+                eval(values, words, circuit, otherwise)
             }
-        } else {
-            0
         }
-    }
-
-    /// What an expression stands for now.
-    pub fn eval(&self, circuit: &Circuit, e: &Expr) -> u64
-        requires small { tables.Small e.now }
-        requires fits { logic.Fits circuit.now e.now }
-        requires within { tables.Within circuit.now self.now }
-        ensures { result ≡ expr.meaning (tables.moment self.now) e.now }
-    {
-        match e.tree() {
-            Tree::Signal(_, index) => self.value(*index),
-            Tree::Literal(_, number) => *number,
-            Tree::Read(_, store, address) => {
-                let place = self.eval(circuit, address);
-                self.word(*store, place as usize)
-            }
-            Tree::Invert(a) => mask(a.width()) - self.eval(circuit, a),
-            Tree::Math(op, a, b) => {
-                let first = self.eval(circuit, a);
-                let second = self.eval(circuit, b);
-                let bits = a.width();
-                match op {
-                    Math::Both => first & second,
-                    Math::Either => first | second,
-                    Math::Differ => first ^ second,
-                    Math::Add => low(first.wrapping_add(second), bits),
-                    Math::Sub => low(first.wrapping_sub(second), bits),
-                    Math::Mul => low(first.wrapping_mul(second), bits),
-                }
-            }
-            Tree::Test(op, a, b) => {
-                let first = self.eval(circuit, a);
-                let second = self.eval(circuit, b);
-                let holds = match op {
-                    Test::Equal => first == second,
-                    Test::Less => first < second,
-                };
-                if holds { 1 } else { 0 }
-            }
-            Tree::Choose(when, then, otherwise) => {
-                if self.eval(circuit, when) == 1 {
-                    self.eval(circuit, then)
-                } else {
-                    self.eval(circuit, otherwise)
-                }
-            }
-            Tree::Join(high, low) => {
-                let above = self.eval(circuit, high);
-                let below = self.eval(circuit, low);
-                above * (1u64 << low.width()) + below
-            }
-            Tree::Slice(low_bit, bits, a) => {
-                let word = self.eval(circuit, a);
-                low(word >> *low_bit, *bits)
-            }
-            Tree::Shift(way, value, amount) => {
-                let word = self.eval(circuit, value);
-                let by = self.eval(circuit, amount);
-                if by >= 64 {
-                    0
-                } else {
-                    match way {
-                        Shift::Left => low(word.wrapping_shl(by as u32), value.width()),
-                        Shift::Right => word >> by,
-                    }
+        Tree::Join(high, low) => {
+            let above = eval(values, words, circuit, high);
+            let below = eval(values, words, circuit, low);
+            above * (1u64 << low.width()) + below
+        }
+        Tree::Slice(low_bit, bits, a) => {
+            let word = eval(values, words, circuit, a);
+            low(word >> *low_bit, *bits)
+        }
+        Tree::Shift(way, value, amount) => {
+            let word = eval(values, words, circuit, value);
+            let by = eval(values, words, circuit, amount);
+            if by >= 64 {
+                0
+            } else {
+                match way {
+                    Shift::Left => low(word.wrapping_shl(by as u32), value.width()),
+                    Shift::Right => word >> by,
                 }
             }
         }

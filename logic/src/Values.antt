@@ -4,24 +4,22 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Circuit use Circuit, Clock, Fits, IsMemory, Settled, memory, signal_bits
 from Circuits.Expr use
-    Expr, Moment, join, invert, choose, literal, math, meaning, read, shift, signal, slice, test, width
+    Expr, Moment, compute, holds, join, invert, choose, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Bounds use meaning_fits
-from native.List use get_or, get_elem?, length
+from Circuits.Gates use memory_there, signal_there
+from native.List use get_or, get_elem?, length, length-take, take
 from native.Nat use add-mul-mod_self_left, div-add-mod, mul-sub, pow-add, pow-le-pow_right
+from std.Bool use cond
+from native.Bool use eqb
 from std.List use List, [], ◌∷◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
--- The numbers a circuit holds while it runs: the value of each signal, and the words of each memory.
-pub record Tables : Type 0 where
-  pub values : List ℕ
-  pub words : List (List ℕ)
-
--- The moment that those numbers stand for.
-abbrev pub moment : Tables → Moment
-moment t = record {
-  value = λ i. get_or t.values i 0;
-  word = λ i place. get_or (get_or t.words i []) place 0;
+-- The moment that two tables of numbers stand for: the value of each signal, and the words of each memory.
+abbrev pub moment : List ℕ → List (List ℕ) → Moment
+moment values words = record {
+  value = λ i. get_or values i 0;
+  word = λ i place. get_or (get_or words i []) place 0;
 }
 
 -- Every value of the expression fits in 64 bits, so a program can hold it in one machine word.
@@ -39,16 +37,17 @@ Small (shift _ value amount) = Small value × Small amount
 
 -- What a table has to say of a circuit for the expressions of that circuit to mean what they should: every signal's
 -- value and every memory's words are within their widths.
-abbrev pub Within : Circuit → Tables → Type 0
-Within c t =
-  ((i bits : ℕ) → signal_bits c i ≡ some bits → (moment t).value i < 2 ^ bits)
+abbrev pub Within : Circuit → List ℕ → List (List ℕ) → Type 0
+Within c values words =
+  ((i bits : ℕ) → signal_bits c i ≡ some bits → (moment values words).value i < 2 ^ bits)
   × ((i bits places : ℕ) (name : List ℕ) (which : Clock) (first : Option (List ℕ))
       → get_elem? c i ≡ some (memory name which bits places first)
-      → (place : ℕ) → (moment t).word i place < 2 ^ bits)
+      → (place : ℕ) → (moment values words).word i place < 2 ^ bits)
 
 -- So every expression of that circuit means a number within its own width.
-pub within_fits : (c : Circuit) (t : Tables) → Within c t → (e : Expr) → Fits c e → meaning (moment t) e < 2 ^ width e
-within_fits c t w = meaning_fits c (moment t) w.0 w.1
+pub within_fits : (c : Circuit) (values : List ℕ) (words : List (List ℕ)) → Within c values words
+    → (e : Expr) → Fits c e → meaning (moment values words) e < 2 ^ width e
+within_fits c values words w = meaning_fits c (moment values words) w.0 w.1
 
 -- Such an expression is itself no wider than a machine word.
 pub small_width : (e : Expr) → Small e → width e ≤ 64
@@ -100,3 +99,40 @@ wrapped a b bits h k =
     = omega (room, k, pow-le-pow_right {n = 2} omega {i = bits} {j = 64} h) in
   cut (a + 2 ^ 64 - b) bits h ∙ ap (λ y. y % 2 ^ bits) same
     ∙ add-mul-mod_self_left (a + (2 ^ bits - b)) (2 ^ bits) (2 ^ (64 - bits) - 1)
+
+-- ---- What an expression reads
+
+-- An expression that fits the first so many items means the same in two moments that agree there.
+pub meaning_below : (c : Circuit) (i : ℕ) (now later : Moment)
+    → ((j : ℕ) → j < i → now.value j ≡ later.value j)
+    → ((j place : ℕ) → j < i → now.word j place ≡ later.word j place)
+    → (e : Expr) → Fits (take i c) e → meaning now e ≡ meaning later e
+meaning_below c i now later values words = go
+  where
+    near : (j : ℕ) → j < length (take i c) → j < i
+    near j h = omega (h, length-take i c)
+
+    go : (e : Expr) → Fits (take i c) e → meaning now e ≡ meaning later e
+    go (signal bits j) f = values j (near j (signal_there (take i c) j bits f))
+    go (literal _ _) _ = refl
+    go (read bits j a) (f, m) =
+      ap (λ x. now.word j x) (go a f)
+        ∙ words j (meaning later a) (near j (memory_there (take i c) j bits (width a) m))
+    go (invert a) f = ap (λ x. 2 ^ width a - 1 - x) (go a f)
+    go (math op a b) (f, g, _) =
+      ap (λ x. compute op (width a) x (meaning now b)) (go a f)
+        ∙ ap (λ y. compute op (width a) (meaning later a) y) (go b g)
+    go (test op a b) (f, g, _) =
+      ap (λ x. cond (holds op x (meaning now b)) 1 0) (go a f)
+        ∙ ap (λ y. cond (holds op (meaning later a) y) 1 0) (go b g)
+    go (choose when then otherwise) (f, g, k, _, _) =
+      ap (λ x. cond (eqb x 1) (meaning now then) (meaning now otherwise)) (go when f)
+        ∙ ap (λ y. cond (eqb (meaning later when) 1) y (meaning now otherwise)) (go then g)
+        ∙ ap (λ z. cond (eqb (meaning later when) 1) (meaning later then) z) (go otherwise k)
+    go (join high low) (f, g, _) =
+      ap (λ x. x * 2 ^ width low + meaning now low) (go high f)
+        ∙ ap (λ y. meaning later high * 2 ^ width low + y) (go low g)
+    go (slice low bits a) (f, _, _) = ap (λ x. x / 2 ^ low % 2 ^ bits) (go a f)
+    go (shift way value amount) (f, g) =
+      ap (λ x. moved way (width value) x (meaning now amount)) (go value f)
+        ∙ ap (λ y. moved way (width value) (meaning later value) y) (go amount g)

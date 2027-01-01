@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Circuit use Circuit
-from Circuits.Values use Tables
+from std.List use List
 from Circuits.Expr use Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use ℕ, ◌+◌
 from RattleOwnership.References use RefValue
@@ -20,5 +20,5 @@ size (join high low) = size high + size low + 1
 size (slice _ _ a) = size a + 1
 size (shift _ value amount) = size value + size amount + 1
 
-abbrev pub state-impl-State-eval-size : RefValue Tables → RefValue Circuit → RefValue Expr → ℕ
-state-impl-State-eval-size _ _ e = size e.now
+abbrev pub state-eval-size : RefValue (List ℕ) → RefValue (List (List ℕ)) → RefValue Circuit → RefValue Expr → ℕ
+state-eval-size _ _ _ e = size e.now
