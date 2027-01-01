@@ -128,6 +128,10 @@ Settle this early, since everything after it is written in it.
 - ~~A literal takes the width of the other operand.~~ Done, in those impls.
 - Constants of any width. A literal and a register's first value hold a `u64` now. Plan: a `Number` of 64-bit limbs whose model is
   a natural number, and hexadecimal digits in the text, which need no long division.
+  **Parked on purpose, and last of the section 2 work.** Nothing built on the library has wanted a constant wider than 64 bits:
+  RV32I's widest immediate is 32, the UART's periods and depths are small, and a register's first value is one word. The cost is
+  not the limbs, it is that every proof that reads a literal as a number would have to read it through `Number`'s model instead
+  of `u64`'s, so the change is wide and shallow and buys nothing until something needs it. Do it when a circuit asks.
 - ~~Signed numbers as another reading of the same bits, in two's complement, with theorems in `ℤ`.~~ Done: `hdl/src/signed.rt`
   and `logic/src/Signed.antt`. `native.Int` is mounted in every antt library, so the integers need not be written again, and its
   `omega linear` reads `diff a b` together with naturals, which is what makes the four sign cases go. `less_signed` adds half the
@@ -136,8 +140,11 @@ Settle this early, since everything after it is written in it.
   word into quotient and remainder with `div-add-mod`, carry the sign in as `2 ^ bits - 2 ^ (bits - k)`, and `div-mod_unique`
   of `native.Int` turns that into a division on ℤ that rounds towards minus infinity; `right_signed_means` says it of the
   expression that `right_signed` builds. Widening was already there as `widened_signed`.
-- Bundles: named groups of signals, as Rattle structs, with a trait that gives the width and packs and unpacks them. Look at what
-  Rattle's derives can do.
+- ~~Bundles: named groups of signals, as Rattle structs, with a trait that gives the width and packs and unpacks them.~~ Done:
+  `hdl/src/bundle.rt`. A bundle is an ordinary struct of expressions and the `Bundle` trait says how wide the word is and which
+  word `pack` builds; that the fields come back out is shown where a bundle is used, not once for all bundles. Nothing outside
+  `hdl` uses one yet, which is a gap the brief names: the core is meant to carry its decoded instruction as a bundle, and the
+  pipelined core is where that should happen.
 - Connectives, half done: `hdl/src/connect.rt` has `bit`, `zeros`, `ones`, `widened`, `widened_signed`, `any_bit`, `all_bits`
   and `first_of`, the priority selection, whose loop is carried by `chosen` and `chosen_last` in `logic/src/Expr.antt`. All-ones
   is `invert` of zero, so it needs no number and has no width to fit in, and a reduction is a comparison with zero or with all
@@ -155,8 +162,8 @@ nesting that was planned here was dropped.
   their spans, writes each title once with the prefix stripped from its names and with every signal that it reads
   from outside as an input port, connects those at each use, and refuses two uses of one title whose text differs.
 - ~~Prove it by showing that the text with the instances, inlined again, is the flat text that `Faithful.antt`
-  already proves right.~~ **That does not hold as written, and nothing should be built on it until the owner has
-  picked a way.** The body of a definition can be the span's statements just as they are, and then the pasting is
+  already proves right.~~ **Parked on purpose, and not for want of reaching it: as specified, this section does not
+  give one definition per title, and the proof plan does not hold as written. What it would take is below.** The body of a definition can be the span's statements just as they are, and then the pasting is
   exact: the items inside a span give nothing to the top body, so the two lists of statements really are equal,
   because `[] ++ x` is `x`. What breaks is the boundary. A name that the span declares and the outside reads has to
   be an output port, and SystemVerilog will not let the body declare a name that the header already declares, so the
@@ -166,10 +173,16 @@ nesting that was planned here was dropped.
   exactly those statements, which is a theorem about a function written to make it true. The honest way is a
   semantic theorem instead: every run of the modular text is a run of the flat one, through a lemma that `AllSay`
   does not mind the order of its statements. That is days of work, with the writer's own grouping to prove as well.
-- Two more things this section did not account for. Names are numbered by their place in the whole circuit, so two
-  uses of one title never have the same text, and a definition can only ever be shared if the numbering inside a
-  module becomes relative to it, which `name_at` is not. And hierarchical reads (`use.name_7`), which would make the
-  inlining a plain prefix strip, are not what Yosys will synthesise.
+- The part that decides it. Names are numbered by their place in the whole circuit, so two uses of one title never
+  have the same text, and the writer would emit one definition per use. That is not a proof difficulty, it is the
+  feature not working: a module per use is flat text with extra ceremony. Sharing a definition needs the numbering
+  inside a module to be relative to it, which `name_at` is not, and that change touches every name the writer emits
+  and every proof that speaks of one. So what this section asks for costs a semantic theorem to prove and, until the
+  numbering changes, is not worth having even once proved. Hierarchical reads (`use.name_7`), which would make the
+  inlining a plain prefix strip, are not what Yosys will synthesise either.
+- What to keep, for whoever picks this up. The `instance` item stays: it is free, it is green, and it records the
+  structure. The builder's `begin`/`end_module` stay with it. And whatever is done for the writer has to be done
+  again for the gates, which is the same work a second time, so count it twice when deciding.
 - A module's contract carries over to each use because a use is an ordinary call of a Rattle function, as `counter`
   and `sender` are today. Its items show in the circuit's length, and in nothing that a contract says.
 - Outside modules, like an FPGA's clock generator: a run of `input` items for what it gives, whose values nothing
@@ -195,6 +208,13 @@ nesting that was planned here was dropped.
   an edge, and what waits on any other keeps what it holds. Nothing is said about when the edges fall, which is what "no known
   relation" means. `circuit.clock`, `register_on`, `memory_on`, `drive_on` and `write_on` build them.
 - Crossings with proofs: a handshake, and an asynchronous queue with Gray-coded pointers. Metastability is a stated assumption.
+  **Parked on purpose, after the pipelined core.** Not "not yet reached": it was looked at, and what it needs is not here. Both
+  parts are easy to build and the contracts are the problem. A handshake between two clocks is only correct over a trace — some
+  tick set `Steps c ticks now next`, then another, with the flags sampled in between — and nothing in `logic/` reasons about a
+  run of several steps with arbitrary tick sets. `parts/src/sync.rt`'s own contracts (`delayed`, `synchronised`, `edges`) speak
+  only of `Follows`, which is every clock ticking, so they say nothing about the case the crossing is for. `feed` in section 7
+  already proves the handshake rules for one clock, so the single-clock half is done and the crossing half is the whole of what
+  is left. Doing it honestly means a theory of runs first, which is larger than both parts put together.
 - ~~A circuit that reads a signal of another clock without a crossing has to be refused before anything is written out.~~ Done,
   to the plan below and with no new item. `logic/src/Crossing.antt` marks every signal with the clock it belongs to: 0 for one
   that reads no register and no memory, 1 for the circuit's own clock, 2 for more than one, and 3 + i for the clock that comes
@@ -218,7 +238,39 @@ covers what the core wants.
 ### 8. A RISC-V core
 
 Done: the core, its proof, a program printing through the UART, the official `riscv-tests`, `riscv-formal` on the
-SystemVerilog and the numbers from an FPGA flow. What is left:
+SystemVerilog and the numbers from an FPGA flow. It is two stages, fetch overlapped with execute: one clock an
+instruction, and one more for a load or a store. That is narrower than "pipelined" usually means — no separate decode,
+memory and writeback stages, and so no hazards, no forwarding and no flush, because the register read, the arithmetic
+and the writeback all land in one clock.
+
+**The owner's decision, 1 January 2027: build a deeper pipelined core beside this one**, in their words "if only to test
+the limits of the library". The point is not a faster core. The point is to find out what the library cannot yet say
+comfortably, so the list of what fought you is a deliverable equal to the core itself — see the last section of this
+file, which is kept as the work goes, not written up at the end.
+
+- **The two-stage core stays.** Do not restructure `core.rt`, do not widen `Runs`, do not touch `Cores.antt`. It is the
+  one fully verified result here, and it is not to be risked to make room for something harder. The new core is its own
+  module with its own proofs, and every script goes on building and checking the old one. Two cores is a feature: it
+  gives a like-for-like comparison of cells and clock speed, which is itself evidence about the library.
+- Five stages, and the classic hazards and no more: forwarding from execute and from memory back into execute, a
+  load-use interlock of one bubble, and branch resolution with the wrongly-fetched instructions flushed. No speculation
+  beyond not-taken, no predictor, nothing out of order.
+- The theorem is the part to think about before writing a line of it. `Runs` says "this clock is one instruction, or
+  none", which works only because nothing is in flight, and that shape cannot survive. The plan: an abstraction from the
+  pipeline's state to an architectural state taken at the retirement point; an invariant that the entries in flight are
+  exactly the next instructions the model would run from the committed state; and a retirement theorem saying that when
+  an instruction retires the architectural state steps the model by that one instruction. Progress becomes "every
+  instruction fetched retires within a bounded number of clocks", bounded by the interlock depth. Forwarding should then
+  fall out as a lemma that what execute reads is what the model's register file holds at that instruction's point, which
+  is the statement that makes forwarding correct rather than merely present.
+- Use `riscv-formal` and `riscv-tests` early and throughout, not at the end. riscv-formal was built for pipelined cores
+  and handles multi-cycle retirement through `rvfi_valid`, so it catches a hazard bug in minutes that would cost a day in
+  the proof. A pipelined core that passes both with the proof half written is worth more than a finished proof of
+  something never run. If the theorem starts to look like it will eat everything else, say so early.
+- Report when it runs a program, when riscv-formal passes on it, and when it is known whether the retirement theorem is
+  days or weeks.
+
+What is left around the old core:
 
 - Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
   memory and register is on the one clock, and the UART's own divider is what slows the line.
@@ -235,13 +287,31 @@ SystemVerilog and the numbers from an FPGA flow. What is left:
   - It reads the width of `n'(…)` inside `a ? b : c` as the whole machine word, so a part of a `{…}` came out 32 bits wide and
     pushed the rest of the concatenation away. Every store of a byte or a half word was wrong in Yosys and right everywhere
     else. The writer now puts the width around a choice as well, which Yosys reads right; never take it out.
-  - A closed circuit folds away in synthesis, and this one is not understood. `examples/machine`, whose only outputs are
-    the UART's three wires, comes out of `synth` as 42 cells and of `synth_ecp5` as 97, and Yosys's own `sim` shows its line
-    dead, while after `prep` alone the same design runs and fetches its program. The collapse is in `opt_expr -full`, which
-    both flows run and `prep` does not. The same core with its pc and `go` as outputs, which is what `examples/tests` and
-    `examples/formal` write, synthesises whole, and that is what `tests/fpga.sh` measures; `tests/outside.sh` puts the
-    machine through `synth_ecp5` anyway, which says the text is synthesisable but little else. Whoever wants the answer
-    should bisect the passes: the design is right in Verilator, in Icarus and under riscv-formal, which reads it with Yosys.
+    What that means for what came before: every Yosys number and every Yosys equivalence result from before `b02897d` was
+    for a netlist that was not the circuit, the gate-level comparison in `tests/outside.sh` and the earlier cell counts
+    included. Discard them rather than compare against them. Verilator, Icarus and the simulator all had it right, which is
+    how it was found at all.
+  - **`examples/machine` does not survive Yosys at all, and the fold is a symptom, not the illness.** It comes out of
+    `synth` as 42 cells and of `synth_ecp5` as 97, against 3580 after `prep; memory_map`. That much was recorded before as a
+    mystery in `opt_expr -full`; that was wrong, and here is what it actually is.
+    Take the written text through the plainest round trip there is — `read_verilog -sv; prep; write_verilog` — with no
+    optimisation whatever, and run the result under the machine's own test bench: it prints nothing where the text prints
+    `Hello, Rattle!`. Probing both clock by clock, the core is identical: pc and `ir` agree for the first 24 clocks, so it
+    fetches and decodes exactly as it should. What is lost is the bus write to the UART. In the text `writing_96` goes high
+    and `value_107` holds the byte on clock 5; in the round trip both stay at 0 for ever, so the line never leaves idle.
+    After that the design has nothing to do, and since it is closed — no inputs, and only the UART's three wires out —
+    `opt -full`'s x-optimisations fold the rest away. That last step is Yosys being reasonable about a netlist that really
+    does nothing: plain `opt` leaves 179 cells where `opt -full` leaves 17.
+    What is ruled out, so nobody pays for it twice: the program is not lost. All 512 words are in the memory's `INIT`
+    parameter after `prep` (925 ones, word 0 right) and are written back out as an `initial` block. `setundef -zero -init`
+    does not stop the fold, nor does mapping the memory to flops first. The concat of width casts that `value_107` is built
+    from round-trips correctly on its own, in a file of ten lines. And the UART alone round-trips perfectly: the same test
+    bench, 400 words, 377 received, identical to the text. So the break is between the core and the UART, in the bus, and it
+    is a reading bug of the same family as the one above rather than anything the optimiser does.
+    Until it is found, treat every Yosys result about a closed design as suspect. The counter and the UART as gates are not
+    affected — both have inputs, both are checked against their own test benches after the round trip — and `tests/fpga.sh`
+    measures `examples/tests`, whose pc and `go` are ports, so its numbers stand. riscv-formal drives the bare core and
+    never sees the bus, which is why it passes; that is a reason to look at the bus, not a guarantee about it.
 - No formal RV32I model was found in AnTT or Rattle, so `logic/src/Risc.antt` is written here, in the style of `x86-model`.
 
 If parts are done side by side, keep sections 2 to 5 in one pair of hands until their interfaces are settled.
@@ -409,3 +479,12 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
 - An operator renames the call in a proved body: `plus(a, b)` is `known.plus-3` and `a + b` is `known.add-3`, and the `get-N`
   after it shift, since `.get()` is gone too. The counter had no proofs and was rewritten; the queue and the UART were left as
   they were. Write new code with the operators, or be ready to renumber.
+
+## Where the library was awkward
+
+Kept as the pipelined core is built, and written down as each one bites rather than remembered afterwards. This section is
+why the owner said yes to a second core: every place where something was reached for and not there, every contract that had
+to be said more clumsily than it should be, every proof that went through a case analysis that better primitives would have
+avoided. Nothing here is a complaint; each entry is a candidate for the library's next piece.
+
+- Nothing yet. The first entries will come from the five-stage core.
