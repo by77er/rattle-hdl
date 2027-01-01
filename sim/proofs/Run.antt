@@ -1,0 +1,73 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Run ⦃this_target : ThisTarget⦄ where
+
+use Rattle.sim.crate.needs as needs
+from Rattle.sim.contracts use cycle-settle-requires-within
+
+from Circuits.Circuit use Sound, input, item_bits, signal_bits
+from Circuits.Edges use Roomy, still_follows, within_set
+use Circuits.Values as tables
+from Circuits.Values use moment
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌, ◌^◌, ◌-◌
+from native.Bits use two-pow-pos
+from native.List use get_elem?, length, set
+from std.List use []
+from std.Bool use Bool, false, true
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A value that fits an input's width keeps the tables within their widths.
+pub run-impl-Run-put-settle-settled-requires-clause-within {ᵍ}
+    : needs.run-impl-Run-put-settle-settled-requires-clause-within-goal {ᵍ}
+run-impl-Run-put-settle-settled-requires-clause-within known =
+  let holds = known.invariant_of-self.holds in
+  let room : known.args.index < length known.fields_of-self.values
+    = omega (known.if-index-len.is, known.len.ensures.value, ap length known.items.ensures.value,
+        holds.2.0) in
+  let nowhere : (b : Bool) → known.match-items.fits ≡ b → b ≡ false
+      → tables.Within known.fields_of-self.circuit
+        (set known.fields_of-self.values known.args.index known.args.value) known.fields_of-self.words
+    = λ b to_b no.
+      let not_true : false ≡ true = sym (to_b ∙ no) ∙ known.if-fits.is in
+      absurd cc in
+  let gives : tables.Within known.fields_of-self.circuit
+      (set known.fields_of-self.values known.args.index known.args.value) known.fields_of-self.words
+    = elim known.match-items.branch [
+    | inl way ↦ elim way.after-if-bits-le64.branch [
+      | inl one ↦
+        let at : get_elem? known.fields_of-self.circuit known.args.index
+            ≡ some (input way.in-Input.field-0 way.in-Input.field-1)
+          = rw (way.in-Input.is) at
+              (rw (known.items-then-index-len.ensures.value) at known.element-value.is) in
+        within_set known.fields_of-self.circuit known.fields_of-self.values known.fields_of-self.words
+          known.args.index known.args.value holds.1 room
+          (λ bits about.
+            let same : way.in-Input.field-1 ≡ bits
+              = some-injective _ _ (sym (ap item_bits at) ∙ about) in
+            rw (sym same) (omega (one.if-value-mask.is, one.mask.ensures.value,
+              two-pow-pos way.in-Input.field-1)))
+      | inr none ↦ nowhere _ (way.fits-is ∙ none.fits-is) refl
+      ]
+    | inr (inl way) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inl way)) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inl way))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inl way)))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inr (inl way))))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ nowhere _ way.fits-is refl
+    ] in
+  rw (cycle-settle-requires-within, known.as_slice.ensures.value,
+      known.as_slice-then-fits.ensures.value, known.put.ensures.value) gives
+
+
+-- Settling the circuit again keeps the edge that was taken.
+pub run-impl-Run-cycle-returns-clause-follows {ᵍ} : needs.run-impl-Run-cycle-returns-clause-follows-goal {ᵍ}
+run-impl-Run-cycle-returns-clause-follows known =
+  rw (known.fields_of-self.is, known.end-self)
+    (still_follows known.fields_of-self.circuit
+      (moment known.fields_of-self.values known.fields_of-self.words)
+      known.step-next.result known.settle-settled.result known.borrow-step.new
+      known.invariant_of-self.kinds.0
+      (rw (sym known.as_slice-2.ensures.value, sym known.as_slice-3.ensures.value)
+        known.step-next.ensures.follows)
+      (rw (sym known.as_slice-4.ensures.value) known.settle-settled.ensures.kept))

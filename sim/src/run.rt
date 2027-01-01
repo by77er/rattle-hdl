@@ -1,0 +1,111 @@
+//! A circuit and the numbers it holds, going round cycle by cycle.
+
+use crate::check::{all_small, complete};
+use crate::cycle::{copy_words, settle, step};
+use crate::start::start;
+use crate::state::{mask, put, value, word};
+use hdl::circuit::{Circuit, Item};
+use std::marker::Model;
+use std::vec::Vec;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Values as tables };
+ghost { use Circuits.Edges as edges };
+ghost { from native.List use get_or, length };
+
+/// A circuit with what it holds in the cycle it is in.
+#[derive(Drop)]
+pub struct Run {
+    circuit: Circuit,
+    values: Vec<u64>,
+    words: Vec<Vec<u64>>,
+    ghost kinds: { logic.Sound circuit × logic.Complete circuit × tables.AllSmall circuit },
+    ghost holds: {
+        logic.Settled circuit (tables.moment values words)
+        × tables.Within circuit values words
+        × edges.Roomy circuit values words },
+}
+
+impl Model for Run {
+    ghost Value = { edges.Held };
+    ghost Run = { λ circuit values words. record { circuit = circuit; values = values; words = words } };
+}
+
+impl Run {
+    /// Sets a circuit up to run, if every register is driven once and its numbers fit a machine word.
+    pub fn new(circuit: Circuit) -> Option<Run>
+        requires sound { logic.Sound circuit }
+    {
+        if complete(&circuit) && all_small(&circuit) {
+            let mut values = Vec::new();
+            let mut words = Vec::new();
+            start(&circuit, &mut values, &mut words, 0);
+            let settled = settle(&circuit, values.as_slice(), words.as_slice());
+            Some(Run { circuit, values: settled, words })
+        } else {
+            None
+        }
+    }
+
+    /// The circuit it runs, for writing it out.
+    pub fn circuit(&self) -> &Circuit
+        ensures { result.now ≡ self.now.circuit }
+    {
+        &self.circuit
+    }
+
+    /// What a signal holds in this cycle.
+    pub fn value(&self, index: usize) -> u64
+        ensures { result ≡ get_or self.now.values index 0 }
+    {
+        value(self.values.as_slice(), index)
+    }
+
+    /// What a memory holds at a place in this cycle.
+    pub fn word(&self, index: usize, place: usize) -> u64
+        ensures { result ≡ get_or (get_or self.now.words index []) place 0 }
+    {
+        word(self.words.as_slice(), index, place)
+    }
+
+    /// Gives an input a value and works the circuit out again. False if it is no input of that width.
+    pub fn put(&mut self, index: usize, value: u64) -> bool {
+        if index < self.circuit.items().len() {
+            let fits = match &self.circuit.items()[index] {
+                Item::Input(_, bits) => *bits <= 64 && value <= mask(*bits),
+                Item::Clock(_) => false,
+                Item::Output(_, _) => false,
+                Item::Wire(_, _) => false,
+                Item::Register(_, _, _, _) => false,
+                Item::Memory(_, _, _, _, _) => false,
+                Item::Drive(_, _, _) => false,
+                Item::Write(_, _, _, _, _) => false,
+            };
+            if fits {
+                put(&mut self.values, index, value);
+                let settled = settle(&self.circuit, self.values.as_slice(), self.words.as_slice());
+                self.values = settled;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+    }
+
+    /// Takes the circuit over one clock edge and works it out again.
+    pub fn cycle(&mut self)
+        ensures follows {
+            logic.Follows self.old.circuit (tables.moment self.old.values self.old.words)
+              (tables.moment self.new.values self.new.words) }
+        ensures same { self.new.circuit ≡ self.old.circuit }
+    {
+        let mut later = copy_words(self.words.as_slice());
+        let next = step(&self.circuit, self.values.as_slice(), self.words.as_slice(), &mut later);
+        let settled = settle(&self.circuit, next.as_slice(), later.as_slice());
+        self.values = settled;
+        self.words = later;
+    }
+}

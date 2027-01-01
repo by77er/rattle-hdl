@@ -18,6 +18,7 @@ pub fn settle(circuit: &Circuit, old: &[u64], words: &[Vec<u64>]) -> Vec<u64>
     ensures settled { logic.Settled circuit.now (tables.moment result words.now) }
     ensures held { tables.Within circuit.now result words.now }
     ensures kept { tables.Kept circuit.now old.now result }
+    ensures rows { length result ≡ length circuit.now }
 {
     let mut values = Vec::new();
     fill(circuit, old, words, &mut values, 0);
@@ -37,6 +38,7 @@ fn fill(circuit: &Circuit, old: &[u64], words: &[Vec<u64>], values: &mut Vec<u64
     ensures settled { logic.Settled circuit.now (tables.moment values.new words.now) }
     ensures held { tables.Within circuit.now values.new words.now }
     ensures kept { tables.Kept circuit.now old.now values.new }
+    ensures rows { length values.new ≡ length circuit.now }
 {
     if i == circuit.items().len() {
     } else {

@@ -4,6 +4,7 @@
 #![total]
 
 pub mod check;
+pub mod run;
 pub mod start;
 pub mod state;
 pub mod cycle;
