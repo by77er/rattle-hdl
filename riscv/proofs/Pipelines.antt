@@ -1,6 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Pipelines ⦃this_target : ThisTarget⦄ where
 
+use Circuits.Risc as Risc
 from Circuits.Bounds use one_fits, signal_fits, zero_fits
 from Circuits.Ring use and_bit, or_bit
 from Circuits.Plain use both_bit, either_bit, is_one
@@ -13,7 +14,7 @@ from Circuits.Growth use
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, drives_access_stays,
     drives_carried_stays, drives_front_stays, fetched_stays, issued_stays
-from Rattle.riscv.specs use base_stays
+from Rattle.riscv.specs use base_stays, x_word
 from Rattle.riscv.crate.proofs.Cores use fields_stay, has_stays, kinds_stay
 use Rattle.riscv.crate.needs as needs
 
@@ -705,4 +706,82 @@ pipeline-memory_words-returns-clause-shows known = λ now settled w says.
       at (known.store_merged-merged.ensures.shows now
         (still_settled known.output.ensures.grows settled))
   )
+
+-- ---- What the wiring knows about the words it is given
+
+-- The fields and kinds the wiring works from are those of the words the stages hold. `kinds` reads the opcode
+-- off the fields, so the two have to be put together.
+pub pipeline-deep_wiring-wiring_reads-requires-clause-decoded {𝓁}
+    : needs.pipeline-deep_wiring-wiring_reads-requires-clause-decoded-goal {𝓁}
+pipeline-deep_wiring-wiring_reads-requires-clause-decoded known = λ now settled.
+  let after_df = extends_trans known.fields_of-xf.ensures.grows
+    (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows) in
+  let xf_shows = known.fields_of-xf.ensures.shows now
+    (still_settled (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows) settled) in
+  ( known.fields_of-df.ensures.shows now (still_settled after_df settled)
+  , xf_shows
+  , rw (xf_shows.opcode)
+      at (known.kinds-xk.ensures.shows now (still_settled known.fields_of-mf.ensures.grows settled))
+  , known.fields_of-mf.ensures.shows now settled
+  )
+
+-- The same facts, one call further in.
+pub pipeline-wiring_reads-wiring_values-requires-clause-decoded {𝓁}
+    : needs.pipeline-wiring_reads-wiring_values-requires-clause-decoded-goal {𝓁}
+pipeline-wiring_reads-wiring_values-requires-clause-decoded known = λ now settled.
+  known.requires.decoded now (still_settled
+    (extends_trans known.read_now-first.ensures.grows
+      (extends_trans known.read_now-second.ensures.grows
+        (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows))) settled)
+
+pub pipeline-wiring_values-wiring_controls-requires-clause-decoded {𝓁}
+    : needs.pipeline-wiring_values-wiring_controls-requires-clause-decoded-goal {𝓁}
+pipeline-wiring_values-wiring_controls-requires-clause-decoded known = λ now settled.
+  known.requires.decoded now (still_settled
+    (extends_trans known.worked_out-value.ensures.grows
+      (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows)) settled)
+
+-- What all fifteen wires the clock works out come to, put together as one record for the edges to be driven
+-- from. The reads and the values were asked for further out; what is left is the jump, the write and the stall.
+pub pipeline-wiring_controls-wiring_edges-requires-clause-means {𝓁}
+    : needs.pipeline-wiring_controls-wiring_edges-requires-clause-means-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-means known = λ now settled.
+  let g2 = known.writes_one-any.ensures.grows in
+  let g3 = known.both-writes.ensures.grows in
+  let g4 = known.stall_of-stall.ensures.grows in
+  let g5 = known.show_execute.ensures.grows in
+  let after_away = extends_trans g2 (extends_trans g3 (extends_trans g4 g5)) in
+  let whole = extends_trans known.away_and_to-away.ensures.grows after_away in
+  let outer = still_settled whole settled in
+  let decoded = known.requires.decoded now outer in
+  let reads = known.requires.reads now outer in
+  let worked = known.requires.worked now outer in
+  let jump = known.away_and_to-away.ensures.shows now (still_settled after_away settled)
+    (x_word now known.args.d) decoded.1 decoded.2 worked.1 in
+  let any_is = known.writes_one-any.ensures.shows now
+    (still_settled (extends_trans g3 (extends_trans g4 g5)) settled)
+    (x_word now known.args.d) decoded.1.rd decoded.2 in
+  let writes_is = rw (any_is, is_one (Risc.writes (x_word now known.args.d)))
+    at (known.both-writes.ensures.shows now (still_settled (extends_trans g4 g5) settled)) in
+  record
+    { first = reads.0
+    ; second = reads.1
+    ; a = reads.2
+    ; b = reads.3
+    ; value = worked.0
+    ; address = worked.1
+    ; strobe = worked.2
+    ; written = worked.3
+    ; away = jump.0
+    ; to = jump.1
+    ; writing = writes_is
+    ; stall = rw (decoded.2.load, is_one (eqb (Risc.opcode (x_word now known.args.d)) Risc.op_load),
+        writes_is,
+        is_one (Risc.writes (x_word now known.args.d) && eqb (now.value known.args.d.issued.valid.index) 1),
+        decoded.1.rd, decoded.0.rs1, decoded.0.rs2)
+      at (known.stall_of-stall.ensures.shows now (still_settled g5 settled))
+    ; which = decoded.1.rd
+    ; loads = decoded.2.load
+    ; stores = decoded.2.store
+    }
 

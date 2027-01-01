@@ -3,7 +3,8 @@
 from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, Settled, signal_bits
 from Circuits.Growth use Extends, still_memory, still_register_on, still_signal
 from Circuits.Expr use Moment, meaning
-from Circuits.Risc use State, address_from, alt, arith, step, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
+use Circuits.Risc as Risc
+from Circuits.Risc use State, address_from, alt, arith, step, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -325,10 +326,72 @@ pub record Moved (now next : Moment) (b : core-Base) (f : decode-Fields) (k : co
 -- Whether a stage of the deeper core is about to put a newer word in the register that is being read: it carries
 -- a real instruction, that instruction writes a register, and that register is this one. Register 0 is never
 -- written, so a stage never aims at it.
-abbrev pub aims_at : Moment → pipeline-Carried → circuit-Signal → Bool
-aims_at now stage which =
+abbrev pub aims_at_reg : Moment → pipeline-Carried → ℕ → Bool
+aims_at_reg now stage i =
   not (eqb (now.value stage.rd.index) 0) && eqb (now.value stage.writes.index) 1
-    && eqb (now.value stage.valid.index) 1 && eqb (now.value stage.rd.index) (now.value which.index)
+    && eqb (now.value stage.valid.index) 1 && eqb (now.value stage.rd.index) i
+
+-- The same, of the register a wire names.
+abbrev pub aims_at : Moment → pipeline-Carried → circuit-Signal → Bool
+aims_at now stage which = aims_at_reg now stage (now.value which.index)
+
+-- The word execute holds, and the word decode holds. Both are whatever the flops say, bubble or not; a clause
+-- that cares whether the stage carries a real instruction says so with its `valid`.
+abbrev pub x_word : Moment → pipeline-Deep → ℕ
+x_word now d = now.value d.issued.ir.index
+
+abbrev pub d_word : Moment → pipeline-Deep → ℕ
+d_word now d = now.value d.fetched.ir.index
+
+-- What each wire the clock works out comes to, of the machine in `Circuits.Risc`. This is what the edges are
+-- driven from, so it is all the edge equations need to know about the wires.
+pub record WiresShow (now : Moment) (d : pipeline-Deep) (w : pipeline-Wires) : Type 0 where
+  pub first : now.value w.first.index
+      ≡ cond (aims_at_reg now d.retiring (rs1 (d_word now d))) (now.value d.retiring.value.index)
+        (now.word d.regs.index (rs1 (d_word now d)))
+  pub second : now.value w.second.index
+      ≡ cond (aims_at_reg now d.retiring (rs2 (d_word now d))) (now.value d.retiring.value.index)
+        (now.word d.regs.index (rs2 (d_word now d)))
+  pub a : now.value w.a.index
+      ≡ cond (aims_at_reg now d.accessing (rs1 (x_word now d))) (now.value d.accessing.value.index)
+        (cond (aims_at_reg now d.retiring (rs1 (x_word now d))) (now.value d.retiring.value.index)
+          (now.value d.issued.first.index))
+  pub b : now.value w.b.index
+      ≡ cond (aims_at_reg now d.accessing (rs2 (x_word now d))) (now.value d.accessing.value.index)
+        (cond (aims_at_reg now d.retiring (rs2 (x_word now d))) (now.value d.retiring.value.index)
+          (now.value d.issued.second.index))
+  pub value : (word : ℕ) → eqb (opcode (x_word now d)) op_load ≡ false
+      → now.value w.value.index
+        ≡ result_from (x_word now d) (now.value d.issued.pc.index) (now.value w.a.index)
+          (now.value w.b.index) word
+  pub address : now.value w.address.index ≡ address_from (x_word now d) (now.value w.a.index)
+  pub strobe : now.value w.strobe.index
+      ≡ store_strobe (funct3 (x_word now d)) (now.value w.address.index)
+  pub written : now.value w.written.index
+      ≡ store_value (funct3 (x_word now d)) (now.value w.b.index)
+  pub away : now.value w.away.index
+      ≡ cond (eqb (now.value d.issued.valid.index) 1
+          && (eqb (opcode (x_word now d)) op_jal
+            || eqb (opcode (x_word now d)) op_jalr
+            || (eqb (opcode (x_word now d)) op_branch
+              && taken (funct3 (x_word now d)) (now.value w.a.index) (now.value w.b.index))))
+        1 0
+  pub to : eqb (now.value w.away.index) 1 ≡ true
+      → now.value w.to.index
+        ≡ next_from (x_word now d) (now.value d.issued.pc.index) (now.value w.a.index)
+          (now.value w.b.index)
+  pub writing : now.value w.writes.index
+      ≡ cond (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1) 1 0
+  pub stall : now.value w.stall.index
+      ≡ cond ((eqb (opcode (x_word now d)) op_load
+          && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1))
+          && eqb (now.value d.fetched.valid.index) 1
+          && (eqb (Risc.rd (x_word now d)) (rs1 (d_word now d))
+            || eqb (Risc.rd (x_word now d)) (rs2 (d_word now d))))
+        1 0
+  pub which : now.value w.rd.index ≡ Risc.rd (x_word now d)
+  pub loads : now.value w.loads.index ≡ cond (eqb (opcode (x_word now d)) op_load) 1 0
+  pub stores : now.value w.stores.index ≡ cond (eqb (opcode (x_word now d)) op_store) 1 0
 
 -- ---- What a clock of the deeper core leaves behind
 

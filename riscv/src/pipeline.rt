@@ -1485,6 +1485,9 @@ fn wiring_edges(
     requires deep { specs.HasDeep circuit.old d places }
     requires fields { specs.HasFields circuit.old mf }
     requires wires { specs.HasWires circuit.old w }
+    requires means {
+        (now : expr.Moment) → logic.Settled circuit.old now → specs.WiresShow now d w
+    }
     requires ends {
         specs.EndsFrontParts d pc_end fetched_ends issued_ends
         × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
@@ -1560,6 +1563,45 @@ fn wiring_controls(
         × ram_port.places ≡ places
     }
     requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
+    requires decoded {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        specs.FieldsShow now df (specs.d_word now d) × specs.FieldsShow now xf (specs.x_word now d)
+        × specs.KindsShow now xk (risc.opcode (specs.x_word now d))
+        × specs.FieldsShow now mf (now.value d.accessing.ir.index)
+    }
+    requires reads {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        (now.value first.index
+          ≡ cond (specs.aims_at_reg now d.retiring (risc.rs1 (specs.d_word now d)))
+            (now.value d.retiring.value.index)
+            (now.word d.regs.index (risc.rs1 (specs.d_word now d))))
+        × (now.value second.index
+          ≡ cond (specs.aims_at_reg now d.retiring (risc.rs2 (specs.d_word now d)))
+            (now.value d.retiring.value.index)
+            (now.word d.regs.index (risc.rs2 (specs.d_word now d))))
+        × (now.value a.index
+          ≡ cond (specs.aims_at_reg now d.accessing (risc.rs1 (specs.x_word now d)))
+            (now.value d.accessing.value.index)
+            (cond (specs.aims_at_reg now d.retiring (risc.rs1 (specs.x_word now d)))
+              (now.value d.retiring.value.index) (now.value d.issued.first.index)))
+        × (now.value b.index
+          ≡ cond (specs.aims_at_reg now d.accessing (risc.rs2 (specs.x_word now d)))
+            (now.value d.accessing.value.index)
+            (cond (specs.aims_at_reg now d.retiring (risc.rs2 (specs.x_word now d)))
+              (now.value d.retiring.value.index) (now.value d.issued.second.index)))
+    }
+    requires worked {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        ((word : ℕ) → eqb (risc.opcode (specs.x_word now d)) risc.op_load ≡ false →
+          now.value value.index
+            ≡ risc.result_from (specs.x_word now d) (now.value d.issued.pc.index) (now.value a.index)
+              (now.value b.index) word)
+        × (now.value address.index ≡ risc.address_from (specs.x_word now d) (now.value a.index))
+        × (now.value strobe.index
+          ≡ risc.store_strobe (risc.funct3 (specs.x_word now d)) (now.value address.index))
+        × (now.value written.index
+          ≡ risc.store_value (risc.funct3 (specs.x_word now d)) (now.value b.index))
+    }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
     requires words {
@@ -1626,6 +1668,33 @@ fn wiring_values(
         × ram_port.places ≡ places
     }
     requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
+    requires decoded {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        specs.FieldsShow now df (specs.d_word now d) × specs.FieldsShow now xf (specs.x_word now d)
+        × specs.KindsShow now xk (risc.opcode (specs.x_word now d))
+        × specs.FieldsShow now mf (now.value d.accessing.ir.index)
+    }
+    requires reads {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        (now.value first.index
+          ≡ cond (specs.aims_at_reg now d.retiring (risc.rs1 (specs.d_word now d)))
+            (now.value d.retiring.value.index)
+            (now.word d.regs.index (risc.rs1 (specs.d_word now d))))
+        × (now.value second.index
+          ≡ cond (specs.aims_at_reg now d.retiring (risc.rs2 (specs.d_word now d)))
+            (now.value d.retiring.value.index)
+            (now.word d.regs.index (risc.rs2 (specs.d_word now d))))
+        × (now.value a.index
+          ≡ cond (specs.aims_at_reg now d.accessing (risc.rs1 (specs.x_word now d)))
+            (now.value d.accessing.value.index)
+            (cond (specs.aims_at_reg now d.retiring (risc.rs1 (specs.x_word now d)))
+              (now.value d.retiring.value.index) (now.value d.issued.first.index)))
+        × (now.value b.index
+          ≡ cond (specs.aims_at_reg now d.accessing (risc.rs2 (specs.x_word now d)))
+            (now.value d.accessing.value.index)
+            (cond (specs.aims_at_reg now d.retiring (risc.rs2 (specs.x_word now d)))
+              (now.value d.retiring.value.index) (now.value d.issued.second.index)))
+    }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
     requires words {
@@ -1682,6 +1751,12 @@ fn wiring_reads(
         × ram_port.places ≡ places
     }
     requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
+    requires decoded {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        specs.FieldsShow now df (specs.d_word now d) × specs.FieldsShow now xf (specs.x_word now d)
+        × specs.KindsShow now xk (risc.opcode (specs.x_word now d))
+        × specs.FieldsShow now mf (now.value d.accessing.ir.index)
+    }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
 {
