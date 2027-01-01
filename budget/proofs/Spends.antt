@@ -139,6 +139,8 @@ direct-steer-returns-clause-uses known =
 
 pub direct-multiplier-returns-clause-uses {𝓁} : needs.direct-multiplier-returns-clause-uses-goal {𝓁}
 direct-multiplier-returns-clause-uses known =
+  let ready_is = rw (known.not.ensures.value, known.get.ensures.value) at known.wire-ready.ensures.value in
   uses_same (uses_trans known.rest-held.ensures.uses
-      (uses_trans known.product-made.ensures.uses known.steer.ensures.uses))
+      (uses_trans known.product-made.ensures.uses
+        (uses_trans known.steer.ensures.uses (uses_added _ 0 0 0 0 ready_is omega omega omega omega))))
     omega omega omega omega

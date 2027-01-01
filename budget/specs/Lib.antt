@@ -7,13 +7,15 @@
 
 from Circuits.Bits use bit, last_carry, number, number-ripple, ripple
 from Circuits.Circuit use Circuit, Follows, IsRegisterOn, IsWidth, Settled, signal_bits
+from Circuits.Sites use Uses
+from Circuits.Time use Run
 from Circuits.Cost use Deep, arrival, flop_count, gate_count
 from Circuits.Expr use Moment
 from Circuits.Multiply use next_direct, next_state
 from native.Bool use eqb
 from Circuits.Gates use AreBits, IsBit, Reads, length-levels, levels, level, reads_bits, reads_say
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.budget.types use direct-Ready, pick-Adder, times-Ends, times-Held
+from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.budget.types use choose-Multiplier, direct-Ready, pick-Adder, times-Ends, times-Held
 from Rattle.hdl.types use circuit-Next, circuit-Signal
 from native.List use length
 from std.Bool use Bool
@@ -137,3 +139,44 @@ Fast c h offer taken a b wide =
   rest_of next h
     ≡ next_direct wide (eqb (now.value offer.index) 1) (eqb (now.value taken.index) 1)
         (now.value a.index) (now.value b.index) (rest_of now h)
+
+-- ---- What a multiplier promises, whichever architecture it is
+--
+-- The shared transaction-level specification, over a whole run of the circuit and over nothing else. `ready` and
+-- `offer` are the handshake coming in, `full` and `product` the one going out, and `wait` is the availability
+-- latency: how many clocks after an accepted request the product is there. Two clauses:
+--
+--   * **Availability.** A request accepted in moment `t` — `ready` and `offer` both 1 — has its product in moment
+--     `t + wait`, and the product is the product. No assumption about the consumer: this is availability latency,
+--     not transfer latency, which cannot be bounded without one.
+--   * **Stability.** While a product is offered and not taken, it does not move.
+--
+-- What is *not* here, because it does not need to be: that no product is invented, duplicated, lost or reordered.
+-- `Circuits.Multiply.runs` makes what the registers hold a function of the input streams alone, so those are
+-- properties of that function rather than further assumptions about the circuit, and they are settled where the
+-- machine is defined.
+unfoldable pub Promised : Circuit → (ready full product offer taken a b : circuit-Signal) → (wide wait : ℕ)
+    → Type 0
+Promised c ready full product offer taken a b wide wait =
+  (moments : ℕ → Moment) → Run c moments →
+  ((t : ℕ) → (moments t).value ready.index ≡ 1 → (moments t).value offer.index ≡ 1
+    → ((moments (t + wait)).value full.index ≡ 1)
+      × ((moments (t + wait)).value product.index
+          ≡ (moments t).value a.index * (moments t).value b.index % 2 ^ wide))
+  × ((t : ℕ) → (moments t).value full.index ≡ 1 → (moments t).value taken.index ≡ 0
+      → ((moments (suc t)).value full.index ≡ 1)
+        × ((moments (suc t)).value product.index ≡ (moments t).value product.index))
+
+-- ---- What the selector hands back
+--
+-- A circuit that meets the shared specification, with the four counts it actually spent and the clocks it actually
+-- takes, and each of those inside the budget it was given. The counts are fields of what comes back rather than
+-- numbers hidden in the proof, so the caller can print the figures the proof is about.
+unfoldable pub Bought : Circuit → Circuit → Option choose-Multiplier → (offer taken a b : circuit-Signal)
+    → (wide products sums others bits wait : ℕ) → Type 0
+Bought old new none _ _ _ _ _ _ _ _ _ _ = new ≡ old
+Bought old new (some m) offer taken a b wide products sums others bits wait =
+  Promised new m.ready m.full m.product offer taken a b wide m.wait
+  × Uses old new m.products m.sums m.others m.bits
+  × (m.products ≤ products) × (m.sums ≤ sums) × (m.others ≤ others) × (m.bits ≤ bits)
+  × (m.wait ≤ wait)

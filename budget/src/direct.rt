@@ -111,7 +111,7 @@ pub fn steer(circuit: &mut Circuit, held: Ready, full_end: Next, product_end: Ne
 
 /// The whole parallel multiplier: two registers, one multiplication, two drives.
 pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32,
-                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> Ready
+                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> (Ready, Signal)
     requires widths { logic.IsWidth wide × logic.IsWidth narrow × narrow < wide }
     requires sound { logic.Sound circuit.old }
     requires ports {
@@ -120,17 +120,25 @@ pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32,
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures sound { logic.Sound circuit.new }
-    ensures has { specs.IsReady circuit.new result }
-    ensures shape { (result.full.bits ≡ 1) × (result.product.bits ≡ wide) }
+    ensures has { specs.IsReady circuit.new result.0 }
+    ensures shape { (result.0.full.bits ≡ 1) × (result.0.product.bits ≡ wide) }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now → specs.rest_of now result ≡ mul.direct_start
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.rest_of now result.0 ≡ mul.direct_start
     }
     ensures uses { spend.Uses circuit.old circuit.new 1 0 0 (1 + wide) }
-    ensures times { specs.Fast circuit.new result offer taken a b wide }
+    ensures times { specs.Fast circuit.new result.0 offer taken a b wide }
+    ensures ready {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.1.index ≡ cond (not (eqb (now.value result.0.full.index) 1)) 1 0
+    }
+    ensures promised {
+        specs.Promised circuit.new result.1 result.0.full result.0.product offer taken a b wide 1
+    }
 {
     let (held, ends) = rest(circuit, wide);
     let made = product(circuit, wide, narrow, a, b);
     let ReadyEnds { full: full_end, product: product_end } = ends;
     steer(circuit, held, full_end, product_end, offer, taken, made);
-    held
+    let ready = circuit.wire("ready", not(held.full.get()));
+    (held, ready)
 }

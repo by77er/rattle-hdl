@@ -443,3 +443,57 @@ direct_runs _ _ _ _ _ _ begins _ zero = begins
 direct_runs w offer taken first second state begins each (suc t) =
   each t ∙ ap (λ s. next_direct w (offer t) (taken t) (first t) (second t) s)
     (direct_runs w offer taken first second state begins each t)
+
+-- ---- Two facts about where the machine can be
+--
+-- The iterative machine never works and holds a product at once, so a held product is also a finished one. This is
+-- a fact about one step and needs no induction: of the four shapes a step can leave, only two leave `full` set, and
+-- both leave the counter at nothing.
+pub hold_idle : (w steps : ℕ) (offered taken : Bool) (a b : ℕ) (s : ℕ × Bool × ℕ × ℕ × ℕ)
+    → (next_state w steps offered taken a b s).1 ≡ true
+    → (next_state w steps offered taken a b s).0 ≡ 0
+hold_idle _ _ _ true _ _ (zero, true, _, _, _) says = absurd cc
+hold_idle _ _ _ false _ _ (zero, true, _, _, _) _ = refl
+hold_idle _ _ true _ _ _ (zero, false, _, _, _) says = absurd cc
+hold_idle _ _ false _ _ _ (zero, false, _, _, _) says = absurd cc
+hold_idle _ _ _ _ _ _ (suc zero, _, _, _, _) _ = refl
+hold_idle _ _ _ _ _ _ (suc (suc _), _, _, _, _) says = absurd cc
+
+pub holds_idle : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t : ℕ)
+    → (machine w steps offer taken first second t).1 ≡ true
+    → (machine w steps offer taken first second t).0 ≡ 0
+holds_idle _ _ _ _ _ _ zero says = absurd cc
+holds_idle w steps offer taken first second (suc t) says =
+  hold_idle w steps (offer t) (taken t) (first t) (second t) (machine w steps offer taken first second t) says
+
+-- And the counter is at nothing exactly when `is_busy` says there is nothing to do.
+pub not_busy : (left : ℕ) → is_busy left ≡ false → left ≡ 0
+not_busy zero _ = refl
+not_busy (suc _) says = absurd cc
+
+-- `arrives` again, over a step count that is not zero rather than over its predecessor, since that is the shape a
+-- builder's contract carries.
+pub arrives_at : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t acc shifted rest : ℕ)
+    → machine w steps offer taken first second t ≡ (0, false, acc, shifted, rest)
+    → offer t ≡ true → second t < 2 ^ steps → 0 < steps
+    → machine w steps offer taken first second (t + (steps + 1))
+      ≡ (0, true, first t * second t % 2 ^ w, (after w steps 0 (first t) (second t)).1,
+         (after w steps 0 (first t) (second t)).2)
+arrives_at _ zero _ _ _ _ _ _ _ _ _ _ _ none = absurd (omega none)
+arrives_at w (suc m) offer taken first second t acc shifted rest is offered small _ =
+  let same : t + (suc m + 1) ≡ suc t + suc m = omega in
+  rw (same) (arrives w m offer taken first second t acc shifted rest is offered small)
+
+-- Three small readings of one-bit values, for turning what a builder's contract says into what the machine wants.
+pub not_says : (b : Bool) → not b ≡ true → b ≡ false
+not_says false _ = refl
+not_says true says = absurd cc
+
+pub both_says : (x y : Bool) → (x && y) ≡ true → (x ≡ true) × (y ≡ true)
+both_says true true _ = (refl, refl)
+both_says true false says = absurd cc
+both_says false _ says = absurd cc
+
+pub chose : (b : Bool) → ◌≡◌ {A = ℕ} (cond b 1 0) 1 → b ≡ true
+chose true _ = refl
+chose false says = absurd (omega says)

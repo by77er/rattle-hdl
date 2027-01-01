@@ -1,0 +1,50 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Chooses ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Growth use extends_refl
+from Rattle.budget.specs use Bought
+use Rattle.budget.crate.needs as needs
+from Prim.Native.Nat use ℕ, ◌+◌, ◌≤◌
+
+-- ---- The selector
+--
+-- Three answers, three proofs, and each of them is the same move: take the clauses of the one call the branch made,
+-- and match them against the budget the branch has already tested. Nothing is computed here that the architectures
+-- did not already promise, which is the point — the selector's job is to choose, not to argue.
+
+pub choose-make_multiplier-returns-then-wait_allowed-clause-chosen {𝓁}
+    : needs.choose-make_multiplier-returns-then-wait_allowed-clause-chosen-goal {𝓁}
+unfolding Bought
+choose-make_multiplier-returns-then-wait_allowed-clause-chosen known =
+  let got = known.multiplier-state.ensures in
+  (got.promised,
+   rw (← known.fast_bits.is) at got.uses,
+   known.if-products_allowed.is,
+   omega,
+   omega,
+   known.if-fast_bits-bits_allowed.is,
+   known.if-wait_allowed.is)
+
+pub choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen {𝓁}
+    : needs.choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen-goal {𝓁}
+unfolding Bought
+choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen known =
+  let got = known.multiplier-work.ensures in
+  (got.promised,
+   rw (← known.slow_bits.is) at got.uses,
+   omega,
+   known.if-sums_allowed.is,
+   known.if-others_allowed.is,
+   known.if-slow_bits-bits_allowed.is,
+   known.if-steps-wait_allowed.is)
+
+-- Nothing was built, so nothing was changed, and what the budget refused is these two candidates and no others.
+pub choose-make_multiplier-returns-clause-grows {𝓁}
+    : needs.choose-make_multiplier-returns-clause-grows-goal {𝓁}
+choose-make_multiplier-returns-clause-grows known =
+  rw (known.end-circuit) (extends_refl known.args.circuit.old)
+
+pub choose-make_multiplier-returns-clause-chosen {𝓁}
+    : needs.choose-make_multiplier-returns-clause-chosen-goal {𝓁}
+unfolding Bought
+choose-make_multiplier-returns-clause-chosen known = known.end-circuit

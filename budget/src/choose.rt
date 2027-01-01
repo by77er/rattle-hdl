@@ -1,0 +1,89 @@
+//! Which multiplier a budget can afford.
+//!
+//! One specification, two architectures, and a budget in five numbers: how many product sites, sum sites and other
+//! operator sites the design may name, how many bits it may hold, and how many clocks the consumer will wait for an
+//! accepted request. The parallel multiplier is tried first, because it is the one that answers in a single clock;
+//! if its multiplication site is not in the budget, the iterative one is tried, which wants no multiplication but
+//! wants clocks and registers instead. If neither fits, nothing is built and nothing is changed — and what that
+//! means is *no supported candidate passed the certified budget test*, not that no circuit exists.
+
+use hdl::circuit::{Circuit, Signal};
+use crate::direct;
+use crate::times;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Rattle.budget.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// Which architecture was bought.
+#[derive(Clone, Copy, Drop)]
+pub enum Shape {
+    /// One wide multiplication, and a product in one clock.
+    Fast,
+    /// One adder and one shifter, and a product in as many clocks as the multiplier has bits.
+    Slow,
+}
+
+/// A multiplier that was bought, and what it cost.
+#[derive(Clone, Copy)]
+pub struct Multiplier {
+    pub shape: Shape,
+    /// 1 while a request would be accepted.
+    pub ready: Signal,
+    /// 1 while a product is being held for the consumer.
+    pub full: Signal,
+    /// The product.
+    pub product: Signal,
+    /// Clocks from an accepted request to the product being there.
+    pub wait: u64,
+    /// Product sites named.
+    pub products: u64,
+    /// Sum sites named.
+    pub sums: u64,
+    /// Comparison, shift and bitwise sites named.
+    pub others: u64,
+    /// Bits held from one clock to the next.
+    pub bits: u64,
+}
+
+/// Build the cheapest multiplier the budget allows, or report that neither candidate fits it.
+pub fn make_multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, steps: u64,
+                       products_allowed: u64, sums_allowed: u64, others_allowed: u64,
+                       bits_allowed: u64, wait_allowed: u64,
+                       offer: Signal, taken: Signal, a: Signal, b: Signal) -> Option<Multiplier>
+    requires widths {
+        logic.IsWidth wide × logic.IsWidth narrow × logic.IsWidth count × narrow < wide × 1 < 2 ^ count
+    }
+    requires sound { logic.Sound circuit.old }
+    requires ports {
+        specs.OneBit circuit.old offer × specs.OneBit circuit.old taken
+        × specs.Wordy circuit.old a wide × specs.Wordy circuit.old b narrow
+    }
+    requires enough { 0 < steps × narrow ≤ steps × steps < 2 ^ count × steps < 2 ^ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures sound { logic.Sound circuit.new }
+    ensures chosen {
+        specs.Bought circuit.old circuit.new result offer taken a b wide
+          products_allowed sums_allowed others_allowed bits_allowed wait_allowed
+    }
+{
+    let fast_bits = 1 + wide as u64;
+    if 1 <= products_allowed && fast_bits <= bits_allowed && 1 <= wait_allowed {
+        let (state, ready) = direct::multiplier(circuit, wide, narrow, offer, taken, a, b);
+        return Some(Multiplier {
+            shape: Shape::Fast, ready, full: state.full, product: state.product,
+            wait: 1, products: 1, sums: 0, others: 0, bits: fast_bits,
+        });
+    }
+    let slow_bits = count as u64 + 1 + wide as u64 + wide as u64 + narrow as u64;
+    if 2 <= sums_allowed && 9 <= others_allowed && slow_bits <= bits_allowed
+        && steps + 1 <= wait_allowed
+    {
+        let (work, ready) = times::multiplier(circuit, wide, narrow, count, steps, offer, taken, a, b);
+        return Some(Multiplier {
+            shape: Shape::Slow, ready, full: work.full, product: work.acc,
+            wait: steps + 1, products: 0, sums: 2, others: 9, bits: slow_bits,
+        });
+    }
+    None
+}

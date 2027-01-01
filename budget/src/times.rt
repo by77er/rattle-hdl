@@ -263,8 +263,9 @@ pub fn steer_data(circuit: &mut Circuit, held: Held, acc_end: Next, shifted_end:
 /// handshake going out — a request is taken while `left` is 0 and `full` is 0, and a product is offered while
 /// `full` is 1 — and `acc` is the product.
 pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, steps: u64,
-                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> Held
+                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> (Held, Signal)
     requires widths { logic.IsWidth wide × logic.IsWidth narrow × logic.IsWidth count × 1 < 2 ^ count }
+    requires enough { 0 < steps × narrow ≤ steps }
     requires sound { logic.Sound circuit.old }
     requires ports {
         specs.OneBit circuit.old offer × specs.OneBit circuit.old taken
@@ -273,22 +274,30 @@ pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, ste
     requires room { steps < 2 ^ count }
     ensures grows { Extends circuit.old circuit.new }
     ensures sound { logic.Sound circuit.new }
-    ensures has { specs.HasWork circuit.new result }
+    ensures has { specs.HasWork circuit.new result.0 }
     ensures shape {
-        (result.left.bits ≡ count) × (result.full.bits ≡ 1) × (result.acc.bits ≡ wide)
-        × (result.rest.bits ≡ narrow)
+        (result.0.left.bits ≡ count) × (result.0.full.bits ≡ 1) × (result.0.acc.bits ≡ wide)
+        × (result.0.rest.bits ≡ narrow)
     }
     ensures starts {
-        (now : expr.Moment) → logic.Starts circuit.new now → specs.work_of now result ≡ mul.start
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.work_of now result.0 ≡ mul.start
     }
     ensures uses { spend.Uses circuit.old circuit.new 0 2 9 (count + 1 + wide + wide + narrow) }
-    ensures times { specs.Times circuit.new result offer taken a b wide steps }
+    ensures times { specs.Times circuit.new result.0 offer taken a b wide steps }
+    ensures ready {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.1.index
+          ≡ cond (mul.is_idle (now.value result.0.left.index) (eqb (now.value result.0.full.index) 1)) 1 0
+    }
+    ensures promised {
+        specs.Promised circuit.new result.1 result.0.full result.0.acc offer taken a b wide (steps + 1)
+    }
 {
     let (held, ends) = state(circuit, wide, narrow, count);
-    let (working, last, _idle, load) = control(circuit, held, offer);
+    let (working, last, idle, load) = control(circuit, held, offer);
     let (low, sum, up, down, dec) = datapath(circuit, held);
     let Ends { left: left_end, full: full_end, acc: acc_end, shifted: shifted_end, rest: rest_end } = ends;
     steer_control(circuit, held, left_end, full_end, working, last, load, dec, taken, steps);
     steer_data(circuit, held, acc_end, shifted_end, rest_end, working, load, low, sum, up, down, a, b);
-    held
+    (held, idle)
 }

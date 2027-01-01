@@ -3,16 +3,20 @@ mod Times ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Circuit use IsWidth, signal_bits
 from Circuits.Bounds use signal_fits
-from Circuits.Growth use extends_trans, follows_settled, still_follows, still_settled, still_signal
+from Circuits.Growth use
+    extends_trans, follows_settled, still_follows, still_settled, still_signal, still_starts
+from Prim.Native.Nat use suc
 from Circuits.Multiply use
     busy_is, cond_bit, dec_choice, goes_acc, goes_full, goes_is, goes_left, goes_shifted, idle_is, is_busy, is_idle,
-    direct_goes, goes_held, is_last, is_load, last_is, not_is
+    arrives_at, both_says, chose, direct_arrives, direct_goes, direct_held, direct_runs, goes_held,
+    held as held_at, holds_idle, is_last, is_load, last_is, not_busy, not_is, not_says, runs
 from Circuits.Plain use as_bit, both_bit, down, is_one
-from Rattle.budget.specs use Fast, Times
+from Rattle.budget.specs use Fast, Promised, Times, rest_of, work_of
 use Rattle.budget.crate.needs as needs
 from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
-from native.Bool use eqb
-from std.Bool use cond, not, ◌&&◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Nat use pow-le-pow_right
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -255,19 +259,20 @@ direct-multiplier-returns-clause-times known =
     let held = known.rest-held.result.0 in
     let times_it = known.product-made.ensures in
     let steered = known.steer.ensures in
-    let settled = follows_settled follows in
+    let whole = follows_settled follows in
+    let settled = still_settled known.wire-ready.ensures.grows whole in
     let at_product = still_settled steered.grows settled in
-    let moves = steered.moves now next follows in
+    let moves = steered.moves now next (still_follows known.wire-ready.ensures.grows follows) in
     let size = known.args.wide in
     let holding = eqb (now.value held.full.index) 1 in
     let offered = eqb (now.value known.args.offer.index) 1 in
     let takes = eqb (now.value known.args.taken.index) 1 in
-    let full_fits = signal_fits known.args.circuit.new steered.sound settled held.full.index 1
+    let full_fits = signal_fits known.borrow-steer.new steered.sound settled held.full.index 1
       (still_signal (extends_trans times_it.grows steered.grows) made.at.0) in
-    let taken_fits = signal_fits known.args.circuit.new steered.sound settled known.args.taken.index 1
+    let taken_fits = signal_fits known.borrow-steer.new steered.sound settled known.args.taken.index 1
       (still_signal (extends_trans made.grows (extends_trans times_it.grows steered.grows))
         known.requires.ports.1.0) in
-    let offer_fits = signal_fits known.args.circuit.new steered.sound settled known.args.offer.index 1
+    let offer_fits = signal_fits known.borrow-steer.new steered.sound settled known.args.offer.index 1
       (still_signal (extends_trans made.grows (extends_trans times_it.grows steered.grows))
         known.requires.ports.0.0) in
     let taken_not = not_is (now.value known.args.taken.index) takes
@@ -287,3 +292,131 @@ direct-multiplier-returns-clause-times known =
       ∙ ap (λ x. (goes_held holding offered takes, x)) product_next
       ∙ direct_goes size (now.value held.product.index) (now.value known.args.a.index)
           (now.value known.args.b.index) holding offered takes
+
+-- ---- From a step of the machine to a whole run
+--
+-- The shared specification, met twice. Both proofs have the same three moves: read the builder's own step clause and
+-- start clause as the hypotheses of the machine's whole-run theorem, turn the handshake's one-bit values into the
+-- booleans the machine takes, and quote the machine's own latency and stability theorems. Each proof reuses the
+-- clause proofs above rather than redoing them, since they are ordinary definitions of this module and take the same
+-- facts.
+
+pub direct-multiplier-returns-clause-ready {𝓁} : needs.direct-multiplier-returns-clause-ready-goal {𝓁}
+direct-multiplier-returns-clause-ready known =
+  λ now settled.
+    let made = known.rest-held.ensures in
+    let held = known.rest-held.result.0 in
+    let full_fits = signal_fits known.args.circuit.new known.wire-ready.ensures.sound settled
+      held.full.index 1 (still_signal (extends_trans known.product-made.ensures.grows
+        (extends_trans known.steer.ensures.grows known.wire-ready.ensures.grows)) made.at.0) in
+    let shape = rw (known.not.ensures.value, known.get.ensures.value, made.wide_as.0)
+      at (known.wire-ready.ensures.holds now settled) in
+    shape ∙ not_is (now.value held.full.index) (eqb (now.value held.full.index) 1)
+      (as_bit (now.value held.full.index) full_fits)
+
+pub direct-multiplier-returns-clause-promised {𝓁} : needs.direct-multiplier-returns-clause-promised-goal {𝓁}
+unfolding Promised Fast
+direct-multiplier-returns-clause-promised known =
+  λ moments run.
+    let held = known.rest-held.result.0 in
+    let size = known.args.wide in
+    let offer_at : ℕ → Bool = λ t. eqb ((moments t).value known.args.offer.index) 1 in
+    let taken_at : ℕ → Bool = λ t. eqb ((moments t).value known.args.taken.index) 1 in
+    let first_at : ℕ → ℕ = λ t. (moments t).value known.args.a.index in
+    let second_at : ℕ → ℕ = λ t. (moments t).value known.args.b.index in
+    let began = known.rest-held.ensures.starts (moments 0)
+      (still_starts (extends_trans known.product-made.ensures.grows
+        (extends_trans known.steer.ensures.grows known.wire-ready.ensures.grows)) run.0) in
+    let begins = ap (λ x. (eqb x 1, (moments 0).value held.product.index)) began.0
+      ∙ ap (λ x. (false, x)) began.1 in
+    let every = direct_runs size offer_at taken_at first_at second_at (λ t. rest_of (moments t) held)
+      begins
+      (λ t. direct-multiplier-returns-clause-times known (moments t) (moments (suc t)) (run.1 t)) in
+    (λ t free offered.
+       let ready_at = direct-multiplier-returns-clause-ready known (moments t)
+         (follows_settled (run.1 t)) in
+       let empty : eqb ((moments t).value held.full.index) 1 ≡ false
+         = not_says _ (chose _ (sym ready_at ∙ free)) in
+       let place = sym (every t) ∙ ap (λ x. (x, (moments t).value held.product.index)) empty in
+       let there = direct_arrives size offer_at taken_at first_at second_at t
+         ((moments t).value held.product.index) place (ap (λ x. eqb x 1) offered) in
+       let landed = every (suc t) ∙ there in
+       let step : suc t ≡ t + 1 = omega in
+       (rw (step) at ((eqb-eq-true_iff ((moments (suc t)).value held.full.index) 1).0
+           (ap (λ s. s.0) landed)),
+        rw (step) at (ap (λ s. s.1) landed)),
+     λ t offering quiet.
+       let place = sym (every t) ∙ ap (λ x. (x, (moments t).value held.product.index))
+         (ap (λ x. eqb x 1) offering) in
+       let still = direct_held size offer_at taken_at first_at second_at t
+         ((moments t).value held.product.index) place (ap (λ x. eqb x 1) quiet) in
+       let landed = every (suc t) ∙ still in
+       ((eqb-eq-true_iff ((moments (suc t)).value held.full.index) 1).0 (ap (λ s. s.0) landed),
+        ap (λ s. s.1) landed))
+
+pub times-multiplier-returns-clause-promised {𝓁} : needs.times-multiplier-returns-clause-promised-goal {𝓁}
+unfolding Promised Times
+times-multiplier-returns-clause-promised known =
+  λ moments run.
+    let made = known.state-held.ensures in
+    let held = known.state-held.result.0 in
+    let size = known.args.wide in
+    let over = known.args.steps in
+    let offer_at : ℕ → Bool = λ t. eqb ((moments t).value known.args.offer.index) 1 in
+    let taken_at : ℕ → Bool = λ t. eqb ((moments t).value known.args.taken.index) 1 in
+    let first_at : ℕ → ℕ = λ t. (moments t).value known.args.a.index in
+    let second_at : ℕ → ℕ = λ t. (moments t).value known.args.b.index in
+    let after_control = extends_trans known.datapath-low.ensures.grows
+      (extends_trans known.steer_control.ensures.grows known.steer_data.ensures.grows) in
+    let grew = extends_trans known.control-working.ensures.grows after_control in
+    let began = made.starts (moments 0) (still_starts grew run.0) in
+    let begins =
+      ap (λ x. (x, eqb ((moments 0).value held.full.index) 1, (moments 0).value held.acc.index,
+           (moments 0).value held.shifted.index, (moments 0).value held.rest.index)) began.0
+        ∙ ap (λ x. (0, eqb x 1, (moments 0).value held.acc.index, (moments 0).value held.shifted.index,
+             (moments 0).value held.rest.index)) began.1
+        ∙ ap (λ x. (0, false, x, (moments 0).value held.shifted.index,
+             (moments 0).value held.rest.index)) began.2
+        ∙ ap (λ x. (0, false, 0, x, (moments 0).value held.rest.index)) began.3
+        ∙ ap (λ x. (0, false, 0, 0, x)) began.4 in
+    let every = runs size over offer_at taken_at first_at second_at (λ t. work_of (moments t) held) begins
+      (λ t. times-multiplier-returns-clause-times known (moments t) (moments (suc t)) (run.1 t)) in
+    (λ t free offered.
+       let ready_at = (known.control-working.ensures.says (moments t)
+         (still_settled after_control (follows_settled (run.1 t)))).2 in
+       let split = both_says _ _ (chose _ (sym ready_at ∙ free)) in
+       let nothing_left : (moments t).value held.left.index ≡ 0 = not_busy _ (not_says _ split.0) in
+       let empty : eqb ((moments t).value held.full.index) 1 ≡ false = not_says _ split.1 in
+       let place = sym (every t)
+         ∙ ap (λ x. (x, eqb ((moments t).value held.full.index) 1, (moments t).value held.acc.index,
+              (moments t).value held.shifted.index, (moments t).value held.rest.index)) nothing_left
+         ∙ ap (λ x. (0, x, (moments t).value held.acc.index, (moments t).value held.shifted.index,
+              (moments t).value held.rest.index)) empty in
+       let second_fits = signal_fits known.args.circuit.new known.steer_data.ensures.sound
+         (follows_settled (run.1 t)) known.args.b.index known.args.narrow
+         (still_signal (extends_trans made.grows grew) known.requires.ports.3.0) in
+       let room = pow-le-pow_right {n = 2} omega known.requires.enough.1 in
+       let small : second_at t < 2 ^ over = omega (second_fits, room) in
+       let there = arrives_at size over offer_at taken_at first_at second_at t
+         ((moments t).value held.acc.index) ((moments t).value held.shifted.index)
+         ((moments t).value held.rest.index) place (ap (λ x. eqb x 1) offered) small
+         known.requires.enough.0 in
+       let landed = every (t + (over + 1)) ∙ there in
+       ((eqb-eq-true_iff ((moments (t + (over + 1))).value held.full.index) 1).0 (ap (λ s. s.1) landed),
+        ap (λ s. s.2) landed),
+     λ t offering quiet.
+       let holding = ap (λ x. eqb x 1) offering in
+       let idle_now = holds_idle size over offer_at taken_at first_at second_at t
+         (ap (λ s. s.1) (sym (every t)) ∙ holding) in
+       let nothing_left = ap (λ s. s.0) (every t) ∙ idle_now in
+       let place = sym (every t)
+         ∙ ap (λ x. (x, eqb ((moments t).value held.full.index) 1, (moments t).value held.acc.index,
+              (moments t).value held.shifted.index, (moments t).value held.rest.index)) nothing_left
+         ∙ ap (λ x. (0, x, (moments t).value held.acc.index, (moments t).value held.shifted.index,
+              (moments t).value held.rest.index)) holding in
+       let still = held_at size over offer_at taken_at first_at second_at t
+         ((moments t).value held.acc.index) ((moments t).value held.shifted.index)
+         ((moments t).value held.rest.index) place (ap (λ x. eqb x 1) quiet) in
+       let landed = every (suc t) ∙ still in
+       ((eqb-eq-true_iff ((moments (suc t)).value held.full.index) 1).0 (ap (λ s. s.1) landed),
+        ap (λ s. s.2) landed))
