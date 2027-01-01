@@ -92,6 +92,8 @@ There are no Bazel tests: building a library checks its proofs.
 | It goes on: a load waits one clock, anything else takes one, and the clock after a store it is running again. | Proved, as the same theorem's `waited`, `running` and `soon` |
 | The pc and every address stay inside the memory, and a store does not write the word the next fetch reads. | Assumed of the moment, as [`Inside`](riscv/specs/Lib.antt) asks. A misaligned load or store is not trapped: the address is cut down to a word |
 | A program the core runs prints through the bus and the UART onto the line. | Tested by `examples/machine`, in the simulator and by Icarus Verilog on the SystemVerilog it writes out |
+| The core runs the official riscv-tests. | Tested: all 41 of rv32ui pass by `tests/riscv.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog. `fence_i` and `ma_data` are left out, since the core has neither Zifencei nor misaligned accesses |
+| What the core costs and how fast it runs. | Told by the tools, through `tests/fpga.sh`: 2003 logic cells, 73 flops, 16 block RAMs and 32 slices of distributed RAM on a Lattice ECP5 (LFE5U-25F, speed grade 6), and nextpnr times it at about 30 MHz. The board is the owner's to try |
 | Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, is folded away by `synth`; see the handoff |
 
 Proofs are only as good as Rattle and AnTT, which check them. Both are research projects too.

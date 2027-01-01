@@ -60,7 +60,8 @@ Done:
   it, and `examples/machine` prints "Hello, Rattle!" through the line.
   **What is assumed, and said in `specs.Inside`:** the pc and every address stay inside the memory, and a store never writes
   the word the next fetch reads. Misaligned loads and stores are defined, not trapped: the address is cut down to a word.
-  **What is left:** the official `riscv-tests`, `riscv-formal` on the SystemVerilog, and size and speed from an FPGA flow.
+  All 41 of the official `riscv-tests` for rv32ui pass, in the simulator and in Icarus on the written SystemVerilog
+  (`tests/riscv.sh`), and `tests/fpga.sh` says what it costs on an ECP5. **What is left:** `riscv-formal`.
 
 In progress: section 8's core runs and is proved; what is left of it is the outside checks and the numbers.
 
@@ -189,14 +190,15 @@ covers what the core wants.
 
 ### 8. A RISC-V core
 
-Done: the core, its proof, and a program printing through the UART. What is left:
+Done: the core, its proof, a program printing through the UART, the official `riscv-tests` and the numbers from an FPGA
+flow. What is left:
 
-- The official `riscv-tests`, and `riscv-formal` on the SystemVerilog as an independent check.
-- Size and speed from an FPGA flow. **Watch out:** the machine has no inputs at all -- its program is in its memory and the only
-  ports are the clock, the reset and the line -- so `synth` and `synth_ice40` fold the whole of it away (36 cells, and the line
-  never moves in Icarus on that netlist). `prep` and `memory_map` keep it (3572 cells), and the RTL itself is right: Icarus on
-  the written SystemVerilog prints the text. A number worth quoting wants a top with a real memory port, which waits on modules
-  and interfaces, or a flow that leaves `opt_dff` out.
+- `riscv-formal` on the SystemVerilog as an independent check. `sby`, boolector and z3 are installed. It wants the core to
+  carry the RVFI signals, which means a top that puts out `rvfi_valid`, the instruction, the places read and written and what
+  the memory did, and a counter of the instructions it has finished.
+- **Watch out, about synthesis:** a top with nothing outside to see is folded away. `examples/machine`, whose only outputs are
+  the UART's three wires, comes out of `synth_ice40` as 36 cells with a dead line in Icarus, while the same core with its pc and
+  `go` as outputs, which is what `examples/tests` writes, synthesises whole. `tests/fpga.sh` uses that one.
 - Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
   memory and register is on the one clock, and the UART's own divider is what slows the line.
 - No formal RV32I model was found in AnTT or Rattle, so `logic/src/Risc.antt` is written here, in the style of `x86-model`.
