@@ -1859,6 +1859,14 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         ((t : ℕ) → specs.DeepFits (moments t) result places) →
         (t : ℕ) → specs.DeepRuns (moments t) (moments (t + 1)) result places
     }
+    /// And it does not stand still: within three clocks of any moment the memory stage is holding a real
+    /// instruction, which by `over_a_run` is the clock the machine moves on by it. Nothing is asked of the core for
+    /// this, so a core that stalls for ever, or one that fetches nothing, cannot satisfy it.
+    ensures moves {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →
+        (i : ℕ) × (t ≤ i) × (i ≤ t + 3)
+        × (eqb ((moments i).value result.accessing.valid.index) 1 ≡ true)
+    }
     /// The invariant holds as soon as the core is let go, so `runs` below applies from the first clock onwards and
     /// carries itself from there: nothing is in flight, the registers read out as zeros, and the core is fetching
     /// from where the machine is.
