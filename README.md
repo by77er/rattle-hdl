@@ -49,6 +49,8 @@ tests/outside.sh       # lint, simulation and synthesis: needs verilator, iveril
 tests/riscv.sh         # the official riscv-tests on the core: needs a RISC-V gcc
 tests/formal.sh        # riscv-formal on the core's SystemVerilog: needs sby and z3
 tests/fpga.sh          # what the core costs on an ECP5: needs nextpnr-ecp5
+tests/deep.sh          # the same riscv-tests on the deeper, pipelined core
+tests/deep_formal.sh   # riscv-formal on the deeper core's SystemVerilog
 bazel-bin/examples/serial/serial 434 > uart.sv
 bazel-bin/examples/run_counter/run_counter > counter.vcd
 ```
@@ -98,6 +100,7 @@ There are no Bazel tests: building a library checks its proofs.
 | A program the core runs prints through the bus and the UART onto the line. | Tested by `examples/machine`, in the simulator and by Icarus Verilog on the SystemVerilog it writes out. Not after Yosys has read and written that text back: the core still runs but the write to the UART is lost, so nothing comes out. The bug is in the reading, not the circuit, and `HANDOFF.md` says what is known about it |
 | The core runs the official riscv-tests. | Tested: all 41 of rv32ui pass by `tests/riscv.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog. `fence_i` and `ma_data` are left out, since the core has neither Zifencei nor misaligned accesses |
 | Every instruction of RV32I does what the instruction set says, on the SystemVerilog itself. | Tested, independently of the proofs: all 43 of riscv-formal's checks pass through `tests/formal.sh`, each instruction against its own model, with the register file, the pc both ways, that each instruction finished is its own, that what the core does follows from what it was given, and that it goes on |
+| A second, deeper core: five stages, with forwarding, a one-bubble load-use interlock and branches settled in execute. | Tested, not proved. All 41 of rv32ui pass by `tests/deep.sh`, in the simulator and in Icarus Verilog on the written SystemVerilog, and all 43 of riscv-formal's checks pass through `tests/deep_formal.sh`. What it does clock by clock is not proved against the instruction set: the handoff says what that theorem runs into. It was built to find out what the library cannot yet say comfortably, and the last section of the handoff is that list |
 | What the core costs and how fast it runs. | Told by the tools, through `tests/fpga.sh`: 2098 logic cells, 145 flops, 16 block RAMs and 32 slices of distributed RAM on a Lattice ECP5 (LFE5U-25F, speed grade 6), and nextpnr times it at about 29 MHz, the long way being the instruction to the register file. Nothing has run on a board |
 | Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, folds away in Yosys's synthesis flows while running in every simulator; see the handoff |
 

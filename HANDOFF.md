@@ -270,6 +270,56 @@ file, which is kept as the work goes, not written up at the end.
 - Report when it runs a program, when riscv-formal passes on it, and when it is known whether the retirement theorem is
   days or weeks.
 
+**Where the deeper core stands.** `riscv/src/pipeline.rt` holds it: the state, what each stage works out, and what the
+clock's edge does to it, ending in `deep`, which hands back a circuit. `examples/deep` runs one of the official
+riscv-tests on it and `tests/deep.sh` runs the suite: all 41 of rv32ui pass, in the simulator and again in Icarus on
+the SystemVerilog it writes out. `examples/deep_formal` and `tests/deep_formal.sh` are the same for riscv-formal, and all 43 of its checks pass on
+it, the same set the two-stage core passes: every instruction of RV32I, the register file, the pc both ways, that
+each instruction finished is its own, that what it does follows from what it was given, and that it goes on. What
+riscv-formal asks about one instruction is spread over three stages here, so `tests/deep_formal/wrapper.sv` shifts
+what execute said two clocks and what the memory stage said one. That lines them up exactly, because the three
+boundaries behind the front move every clock whatever the core is doing — a stall holds the pc and the two front
+boundaries only. Nothing in the wrapper repeats the core's stalling or flushing; if it had to, it could not be
+trusted.
+Against the two-stage core, clock for clock, it is slower where branches are thick (312 against 257 on `beq`, since a
+taken branch throws two instructions away) and faster where the memory is (403 against 498 on `st_ld`, since a load or
+a store costs no extra clock). That is the shape you would expect, and it is the first like-for-like number the two
+cores give.
+
+The core is written as a chain of small functions, not one that reads top to bottom: `deep_wiring` works out the
+fields, then `wiring_reads` the words, then `wiring_values` what execute settles, then `wiring_controls` where the
+core goes, and `wiring_edges` drives every register. Each hands the whole of the state to the next, because no
+function may hold more than about six items and a `Next` cannot be dropped. `fields_of` and `both` are there only to
+say a width once behind a contract.
+
+What riscv-formal found, and it is worth knowing before writing any more of this core: **a pipelined core's
+invariants are about the states it reaches, and a solver begins anywhere.** A stage that writes never names x0,
+because `writes_one` says so of the instruction — but in this core `rd` and `writes` are two registers, and from a
+start where one holds 0 and the other 1, the core wrote x0 and forwarded it, which is wrong from the first clock. The
+two-stage core cannot have that bug: there both come off the one instruction word in the same clock, so the fact is
+structural. The fix is to take the bit again at the forward and at the write. Expect more of these: every fact that
+was structural in one clock becomes an invariant over registers in five, and riscv-formal will find the ones that are
+false at an arbitrary start long before a proof would.
+
+**What the retirement theorem runs into, and it is not the library.** In the classic five-stage arrangement a store
+lands in the memory at the memory stage and a register write lands at writeback, so on any one edge the architectural
+effects of *two adjacent instructions* land together: the store of the instruction in memory and the register write of
+the one behind it. There is no single point in the state where "everything up to instruction n has happened and
+nothing after it has" — which is exactly what an abstraction to an architectural state needs, and what makes the
+two-stage core's `before now b = machine regs ram pc` a one-liner. Three ways out, none free:
+  - Move the store to writeback, so one instruction's whole effect lands on one edge. Then a load behind a store in
+    flight must be answered from the store rather than the memory: either store-to-load forwarding (a fourth forward)
+    or a second interlock. Cleanest theorem, and a deviation from the hazards the owner asked for.
+  - Keep the hardware and carry the pending register write in the abstraction, as a one-entry overlay on the register
+    file. The state stays a `State`, but every lemma about reading a register now goes through the overlay.
+  - Abstract at the edge rather than at a moment: say what the pair of edges does, which is two instructions at a
+    time. Honest, but the statement stops looking like the instruction set's own `step`.
+  Whichever is chosen, it is weeks and not days: the two-stage core's theorem is 499 lines of `Cores.antt` over a state
+  with nothing in flight, and here the invariant has to pin four stage registers to consecutive instructions of the
+  model and survive a stall, a flush and a bubble in every combination. Start from the invariant's statement, not from
+  the proof, and write it in `riscv/specs/Lib.antt` beside `Runs` so that the two cores' theorems can be read side by
+  side.
+
 What is left around the old core:
 
 - Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
@@ -509,3 +559,22 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   clause and a proof that chains `extends_trans` through its own items by hand. That is most of the proof text written
   so far and none of it says anything about a RISC-V core. A derived `stays` for a record of `Has`es, and a `keeps` that
   defaults to "everything this function was given", would remove nearly all of it.
+- **A `Next` cannot be dropped, so a function takes the registers it drives one at a time.** `step_issued` was written
+  to take the whole `IssuedEnds` and drive three of its five registers, which the compiler refuses: "a value that can't
+  be dropped is lost here". So it takes `pc_end`, `ir_end` and `valid_end` as three arguments, and `step_issued_words`
+  takes the other two. That pulls straight against the six-item ceiling above — the ceiling wants small functions, and
+  this wants long argument lists — and the deeper core's wiring ends up as `wiring_edges`, which takes twenty-five
+  arguments because it may take neither a record it would split nor more items than it can hold. Something like "drive
+  these three and hand the rest back" is what is missing.
+- **A contract cannot say a width the caller can use, unless a function says it.** `decode::fields` ends in twenty-two
+  equalities in a row, so every caller that wants the `HasFields` record has to build it from `at.0` to `at.21`; and a
+  wire made from `and(a.get(), b.get())` has width `width (math both a b)`, which the caller has to rewrite back to 1
+  through the `ensures` of `and` and of both `get`s. Both were fixed the same way, by a one-line function whose
+  contract says the thing once — `fields_of` and `both` in `pipeline.rt` exist for nothing else. A width that a
+  contract could state directly, or a `Has` that follows from `wire`'s own clauses, would make both unnecessary.
+- **An `if` in the middle of a chain doubles every proof after it.** Putting the core's trace ports behind a `trace`
+  flag turned each of the five chain proofs into two cases, `inl` and `inr`, each rewriting the circuit through
+  `way.circuit-is`, because the circuit after the `if` is only equal to one of two things. For five ports that is not
+  worth it, so the ports are always there and a bench leaves them unconnected. The cost is real though: any
+  configuration flag in a builder costs an `elim` in every proof downstream of it, which is why a library of parts
+  would want its options at the edges and not in the middle.
