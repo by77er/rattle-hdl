@@ -1,0 +1,66 @@
+//! Two clocks, a signal sampled across them, and what the writer refuses.
+//!
+//! A flag toggles on the fast clock. The slow clock reads it through two flops: the first takes the bare signal,
+//! which is the sample a synchroniser is built of, and the second gives it a whole clock to settle. The writer
+//! allows that. Reading the same flag through a gate is a crossing with nothing in the way, and the writer refuses
+//! it with `Fault::Crossing`, which is what this prints first.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::expr::{and, mux, not};
+use hdl::verilog;
+use hdl::verilog::Fault;
+use std::io::Write;
+
+/// The flag on the fast clock, and the two clocks it goes between.
+fn both_clocks(circuit: &mut Circuit, gated: bool) {
+    let fast = circuit.clock("fast");
+    let slow = circuit.clock("slow");
+    let tick = circuit.input("tick", 1);
+    let (flag, flag_next) = circuit.register_on(fast, "flag", 1, Some(0));
+    circuit.drive_on(fast, flag_next, mux(tick.get(), not(flag.get()), flag.get()));
+    let (seen, seen_next) = circuit.register_on(slow, "seen", 1, Some(0));
+    if gated {
+        circuit.drive_on(slow, seen_next, and(flag.get(), tick.get()));
+    } else {
+        circuit.drive_on(slow, seen_next, flag.get());
+    }
+    let (settled, settled_next) = circuit.register_on(slow, "settled", 1, Some(0));
+    circuit.drive_on(slow, settled_next, seen.get());
+    circuit.output("settled", settled.get());
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut gated = Circuit::new();
+    both_clocks(&mut gated, true);
+    match verilog::write(&gated, "crossing") {
+        Ok(_) => {
+            let _ = std::io::stderr().write_all(b"wrong: a gated read across the clocks was written\n");
+            return 3;
+        }
+        Err(fault) => match fault {
+            Fault::Crossing(place) => {
+                let _ = std::io::stderr().write_all(b"refused: a gated read across the clocks, at a place\n");
+                let _ = place;
+            }
+            _ => {
+                let _ = std::io::stderr().write_all(b"wrong: refused for another reason\n");
+                return 4;
+            }
+        },
+    }
+    let mut sampled = Circuit::new();
+    both_clocks(&mut sampled, false);
+    match verilog::write(&sampled, "crossing") {
+        Ok(text) => match std::io::stdout().write_all(&text) {
+            Ok(()) => {
+                let _ = std::io::stderr().write_all(b"ok: the sampled read was written\n");
+                0
+            }
+            Err(_) => 1,
+        },
+        Err(_) => 2,
+    }
+}

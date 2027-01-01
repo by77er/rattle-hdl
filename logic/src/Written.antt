@@ -1,5 +1,6 @@
 -- The SystemVerilog module that a circuit is written as.
 
+from Circuits.Crossing use Crossings
 from Circuits.Circuit use Circuit, Clock, Complete, Item, clock, drive, input, memory, output, register, wire, write
 from Circuits.Expr use Expr, choose, invert, join, literal, math, read, right, shift, signal, slice, test, width
 from Circuits.Text use ascii, decimal
@@ -115,4 +116,4 @@ Legal c = (i : ℕ) (item : Item) → get_elem? c i ≡ some item → named item
 
 -- Nothing keeps the circuit from being written under that title.
 abbrev pub Writable : (title : Name) → Circuit → Type 0
-Writable title c = (verilog.is_legal title ≡ true) × Legal c × Distinct c × Complete c
+Writable title c = (verilog.is_legal title ≡ true) × Legal c × Distinct c × Complete c × Crossings c

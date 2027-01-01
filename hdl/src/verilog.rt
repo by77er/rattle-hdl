@@ -1,6 +1,7 @@
 //! Writes a circuit as a SystemVerilog module.
 
 use crate::circuit::{Circuit, Item};
+use crate::crossing;
 use crate::expr::{Expr, Math, Shift, Test, Tree};
 
 ghost { use Circuits.Circuit as logic };
@@ -405,6 +406,8 @@ pub enum Fault {
     Same(usize, usize),
     /// The register or memory at this place isn't set by exactly one item.
     Unset(usize),
+    /// What is driven at this place reads a signal of another clock with no sample in the way.
+    Crossing(usize),
 }
 
 /// The reserved words of IEEE 1800-2017 and the names of the clock and the reset.
@@ -558,7 +561,17 @@ fn fault_of(circuit: &Circuit, title: &[u8]) -> Option<Fault>
     if let Some(fault) = same_name(circuit, &names) {
         return Some(fault);
     }
-    unset(circuit)
+    if let Some(fault) = unset(circuit) {
+        return Some(fault);
+    }
+    let marks = crossing::marks(circuit);
+    if let Some(i) = crossing::unmarked(circuit, &marks[..]) {
+        return Some(Fault::Crossing(i));
+    }
+    match crossing::crossed(circuit, &marks[..]) {
+        Some(i) => Some(Fault::Crossing(i)),
+        None => None,
+    }
 }
 
 fn bad_name(circuit: &Circuit, names: &Vec<Vec<u8>>) -> Option<Fault>

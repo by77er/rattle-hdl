@@ -1,6 +1,8 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
+pub mod Crossings
+
 from Circuits.Bounds use half_fits, power_fits, proper_item, width_fits, zero_fits
 from Circuits.Circuit use Circuit, Complete, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
 from Circuits.Declared use is_same

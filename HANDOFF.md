@@ -154,10 +154,14 @@ nesting that was planned here was dropped.
   an edge, and what waits on any other keeps what it holds. Nothing is said about when the edges fall, which is what "no known
   relation" means. `circuit.clock`, `register_on`, `memory_on`, `drive_on` and `write_on` build them.
 - Crossings with proofs: a handshake, and an asynchronous queue with Gray-coded pointers. Metastability is a stated assumption.
-- A circuit that reads a signal of another clock without a crossing has to be refused before anything is written out. A plan that
-  needs no new item: a `drive` on one clock may read a register or memory of another only when its expression is that signal
-  alone, which is the sample into the first flop of a synchroniser; anything else is refused. That a second flop follows is then
-  the writer's part, like metastability, and the README should say so.
+- ~~A circuit that reads a signal of another clock without a crossing has to be refused before anything is written out.~~ Done,
+  to the plan below and with no new item. `logic/src/Crossing.antt` marks every signal with the clock it belongs to: 0 for one
+  that reads no register and no memory, 1 for the circuit's own clock, 2 for more than one, and 3 + i for the clock that comes
+  in at place i. `hdl/src/crossing.rt` works the marks out and checks them, `verilog::write` refuses a circuit with
+  `Fault::Crossing(place)`, `examples/crossing` shows both sides of it, and `Writable` now asks for `Crossings c` as well, so the theorem says the circuit that was written
+  has no crossing in it. A `drive` or a `write` on one clock may read a signal of mark 0, or of that clock, or a bare register
+  or memory of any clock, which is the sample into the first flop of a synchroniser; anything else is refused. That a second
+  flop follows the sample is the writer's part, like metastability.
 
 ### 6. Simulator
 

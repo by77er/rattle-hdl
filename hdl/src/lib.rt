@@ -3,6 +3,7 @@
 #![targets("x86_64-linux")]
 #![total]
 
+pub mod crossing;
 pub mod expr;
 pub mod circuit;
 pub mod connect;

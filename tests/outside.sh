@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus
+bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus //examples/crossing
 bazel-bin/examples/counter/counter > "$out/decade.sv"
 verilator --lint-only -Wall "$out/decade.sv"
 iverilog -g2012 -o "$out/decade" "$out/decade.sv" tests/verilog/decade_tb.sv
@@ -31,6 +31,12 @@ verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/bus.sv"
 yosys -q -p "read_verilog -sv $out/bus.sv; synth -top bus; check -assert; tee -o $out/bus.stat stat"
 grep -E "Number of cells" -A 14 "$out/bus.stat" | grep -E "cells|mem|DFF" | head -5
 echo "the bus holds together, by Verilator and Yosys"
+
+# Two clocks, with a flag sampled across them. Running it also checks that a gated read across the clocks is refused.
+bazel-bin/examples/crossing/crossing > "$out/crossing.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/crossing.sv"
+yosys -q -p "read_verilog -sv $out/crossing.sv; synth -top crossing; check -assert"
+echo "the crossing holds together, by Verilator and Yosys"
 
 for pair in 16/16 64/64 64/62 64/66; do
   period=${pair%/*} other=${pair#*/}

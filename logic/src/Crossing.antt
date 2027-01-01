@@ -1,0 +1,108 @@
+-- Clock crossings: what the writer refuses, so that nothing leaves here that reads a signal of another clock with
+-- no synchroniser in the way.
+--
+-- Each signal carries a mark that says which clock it belongs to: 0 for a signal that reads no register and no
+-- memory, 1 for the circuit's own clock, 2 for more than one clock, and 3 + i for the clock that comes in at place
+-- i. A register or a memory is marked with its own clock, a wire with whatever it reads, and a port with 0. What is
+-- driven on a clock may read a signal marked 0, or with that clock, or a bare register or memory of any clock,
+-- which is the sample into a synchroniser's first flop. The writer refuses anything else. That a second flop
+-- follows the sample is the writer's part, as metastability is.
+
+from Circuits.Circuit use Circuit, Clock, Item, clock, drive, input, keeps, memory, output, register, wire, write
+from Circuits.Expr use Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, ltb
+from native.List use get_elem?, get_or
+from std.Bool use Bool, cond, false, true, ◌||◌
+from std.List use List
+from std.Option use none, some
+from std.Path use ◌≡◌
+
+-- The mark of a clock: 1 for the circuit's own, 3 + i for the one that comes in at place i. A place so high that
+-- 3 + i is not a number a machine here counts to is marked 2, more than one clock, which nothing reads across; a
+-- circuit that is in memory has no such place.
+abbrev pub clock_mark : Clock → ℕ
+clock_mark none = 1
+clock_mark (some i) = cond (ltb i 18446744073709551613) (3 + i) 2
+
+-- The mark of an expression that reads both sides: either side where the other reads nothing, that mark where both
+-- read the same clock, and 2, more than one clock, where they differ.
+abbrev pub merge : ℕ → ℕ → ℕ
+merge a b = cond (eqb a 0) b (cond (eqb b 0) a (cond (eqb a b) a 2))
+
+-- The mark at a place. A place with no mark counts as more than one clock, which nothing may read across; in a
+-- circuit whose expressions fit, there is no such place.
+abbrev pub mark_at : List ℕ → ℕ → ℕ
+mark_at marks i = get_or marks i 2
+
+-- What an expression reads from.
+abbrev pub reads_from : List ℕ → Expr → ℕ
+reads_from marks (signal _ i) = mark_at marks i
+reads_from _ (literal _ _) = 0
+reads_from marks (read _ m address) = merge (mark_at marks m) (reads_from marks address)
+reads_from marks (invert a) = reads_from marks a
+reads_from marks (math _ a b) = merge (reads_from marks a) (reads_from marks b)
+reads_from marks (test _ a b) = merge (reads_from marks a) (reads_from marks b)
+reads_from marks (choose when then otherwise) =
+  merge (reads_from marks when) (merge (reads_from marks then) (reads_from marks otherwise))
+reads_from marks (join high low) = merge (reads_from marks high) (reads_from marks low)
+reads_from marks (slice _ _ a) = reads_from marks a
+reads_from marks (shift _ value amount) = merge (reads_from marks value) (reads_from marks amount)
+
+-- What the item at a place marks its own signal with.
+abbrev pub mark_of : List ℕ → Item → ℕ
+mark_of _ (input _ _) = 0
+mark_of _ (clock _) = 0
+mark_of _ (output _ _) = 0
+mark_of marks (wire _ e) = reads_from marks e
+mark_of _ (register _ which _ _) = clock_mark which
+mark_of _ (memory _ which _ _ _) = clock_mark which
+mark_of _ (drive _ _ _) = 0
+mark_of _ (write _ _ _ _ _) = 0
+
+-- Marks that say, of every item, what its signal belongs to. An item reads only places before it, so the marks
+-- those places carry are already right when the mark here is worked out.
+abbrev pub Marked : Circuit → List ℕ → Type 0
+Marked c marks = (i : ℕ) (item : Item) → get_elem? c i ≡ some item → mark_at marks i ≡ mark_of marks item
+
+-- A bare read of a register or a memory, and nothing else: the sample into a synchroniser's first flop.
+abbrev pub is_sample : Circuit → Expr → Bool
+is_sample c (signal _ i) = elim (get_elem? c i) [ none ↦ false | some item ↦ keeps item ]
+is_sample _ (literal _ _) = false
+is_sample _ (read _ _ _) = false
+is_sample _ (invert _) = false
+is_sample _ (math _ _ _) = false
+is_sample _ (test _ _ _) = false
+is_sample _ (choose _ _ _) = false
+is_sample _ (join _ _) = false
+is_sample _ (slice _ _ _) = false
+is_sample _ (shift _ _ _) = false
+
+-- Whether a signal of this mark may be read by something on that clock. A signal of more than one clock is read
+-- by nothing, which is what keeps the clamp in `clock_mark` safe.
+abbrev pub reaches : ℕ → Clock → Bool
+reaches mark which = cond (eqb mark 0) true (cond (eqb mark 2) false (eqb mark (clock_mark which)))
+
+-- Whether something on a clock may read an expression.
+abbrev pub may_read : List ℕ → Circuit → Clock → Expr → Bool
+may_read marks c which e = is_sample c e || reaches (reads_from marks e) which
+
+-- What each item has to hold to. Only what is driven is on a clock, so only that is held to anything; a wire that
+-- reads two clocks is marked 2, which nothing on a clock may then read.
+abbrev pub Crosses : List ℕ → Circuit → Item → Type 0
+Crosses marks c (drive _ which e) = may_read marks c which e ≡ true
+Crosses marks c (write _ which enable address value) =
+  (may_read marks c which enable ≡ true) × (may_read marks c which address ≡ true)
+    × (may_read marks c which value ≡ true)
+Crosses _ _ (input _ _) = Unit
+Crosses _ _ (clock _) = Unit
+Crosses _ _ (output _ _) = Unit
+Crosses _ _ (wire _ _) = Unit
+Crosses _ _ (register _ _ _ _) = Unit
+Crosses _ _ (memory _ _ _ _ _) = Unit
+
+-- Nothing in the circuit is read in a clock that is not its own, except a sample.
+pub record Crossings (c : Circuit) : Type 0 where
+  pub marks : List ℕ
+  pub right : Marked c marks
+  pub across : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Crosses marks c item

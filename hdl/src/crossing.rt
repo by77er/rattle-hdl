@@ -1,0 +1,228 @@
+//! Which clock each signal belongs to, and what it takes to read one in another clock.
+//!
+//! `Circuits.Crossing` has the rules. A signal is marked with the clock it belongs to: a register or memory with its
+//! own, a wire with whatever it reads, a port with none, and `Several` where it reads two clocks. What is driven on a
+//! clock may read a signal of that clock, or of none, or a bare register or memory of any clock, which is the sample
+//! into a synchroniser's first flop. The writer refuses anything else.
+
+use crate::circuit::{Circuit, Item};
+use crate::expr::{Expr, Tree};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Crossing as crossing };
+ghost { from native.List use get_elem?, length };
+
+/// The mark of a clock: 1 for the circuit's own, 3 + i for the one that comes in at place i.
+fn clock_mark(which: Option<usize>) -> u64
+    ensures { result ≡ crossing.clock_mark which }
+{
+    match which {
+        None => 1,
+        Some(i) => {
+            if i < 18446744073709551613 {
+                3 + i as u64
+            } else {
+                2
+            }
+        }
+    }
+}
+
+/// The mark of an expression that reads both sides.
+pub fn merge(a: u64, b: u64) -> u64
+    ensures { result ≡ crossing.merge a b }
+{
+    if a == 0 {
+        b
+    } else if b == 0 {
+        a
+    } else if a == b {
+        a
+    } else {
+        2
+    }
+}
+
+fn mark_at(marks: &[u64], i: usize) -> u64
+    ensures { result ≡ crossing.mark_at marks.now i }
+{
+    if i < marks.len() {
+        marks[i]
+    } else {
+        2
+    }
+}
+
+/// What an expression reads from.
+pub fn reads_from(marks: &[u64], e: &Expr) -> u64
+    ensures { result ≡ crossing.reads_from marks.now e.now }
+{
+    match e.tree() {
+        Tree::Signal(_, index) => mark_at(marks, *index),
+        Tree::Literal(_, _) => 0,
+        Tree::Read(_, store, address) => merge(mark_at(marks, *store), reads_from(marks, address)),
+        Tree::Invert(a) => reads_from(marks, a),
+        Tree::Math(_, a, b) => merge(reads_from(marks, a), reads_from(marks, b)),
+        Tree::Test(_, a, b) => merge(reads_from(marks, a), reads_from(marks, b)),
+        Tree::Choose(when, then, otherwise) => merge(reads_from(marks, when),
+            merge(reads_from(marks, then), reads_from(marks, otherwise))),
+        Tree::Join(high, low) => merge(reads_from(marks, high), reads_from(marks, low)),
+        Tree::Slice(_, _, a) => reads_from(marks, a),
+        Tree::Shift(_, value, amount) => merge(reads_from(marks, value), reads_from(marks, amount)),
+    }
+}
+
+/// What the item at a place marks its own signal with.
+pub fn mark_of(marks: &[u64], item: &Item) -> u64
+    ensures { result ≡ crossing.mark_of marks.now item.now }
+{
+    match item {
+        Item::Input(_, _) => 0,
+        Item::Clock(_) => 0,
+        Item::Output(_, _) => 0,
+        Item::Wire(_, e) => reads_from(marks, e),
+        Item::Register(_, which, _, _) => clock_mark(*which),
+        Item::Memory(_, which, _, _, _) => clock_mark(*which),
+        Item::Drive(_, _, _) => 0,
+        Item::Write(_, _, _, _, _) => 0,
+    }
+}
+
+/// The marks from a place on, pushed onto what is there already.
+fn mark_rows(circuit: &Circuit, out: &mut Vec<u64>, i: usize) {
+    if i < circuit.items().len() {
+        let mark = mark_of(&out[..], &circuit.items()[i]);
+        out.push(mark);
+        mark_rows(circuit, out, i + 1);
+    }
+}
+
+/// A mark for every item, each worked out from the marks before it.
+pub fn marks(circuit: &Circuit) -> Vec<u64> {
+    let mut out = Vec::new();
+    mark_rows(circuit, &mut out, 0);
+    out
+}
+
+/// The first place from `i` on whose mark is not what its item says, if there is one.
+fn unmarked_from(circuit: &Circuit, marks: &[u64], i: usize) -> Option<usize>
+    ensures {
+        result ≡ None → (k : ℕ) (item : logic.Item) → i ≤ k → get_elem? circuit.now k ≡ Some item
+            → crossing.mark_at marks.now k ≡ crossing.mark_of marks.now item
+    }
+{
+    if i < circuit.items().len() {
+        if mark_at(marks, i) != mark_of(marks, &circuit.items()[i]) {
+            return Some(i);
+        }
+        unmarked_from(circuit, marks, i + 1)
+    } else {
+        None
+    }
+}
+
+/// The first place whose mark is not what its item says, if there is one. There is none in a sound circuit, where
+/// every expression reads only places before it.
+pub fn unmarked(circuit: &Circuit, marks: &[u64]) -> Option<usize>
+    ensures {
+        result ≡ None → (k : ℕ) (item : logic.Item) → get_elem? circuit.now k ≡ Some item
+            → crossing.mark_at marks.now k ≡ crossing.mark_of marks.now item
+    }
+{
+    unmarked_from(circuit, marks, 0)
+}
+
+fn keeps(item: &Item) -> bool
+    ensures { result ≡ logic.keeps item.now }
+{
+    match item {
+        Item::Register(_, _, _, _) => true,
+        Item::Memory(_, _, _, _, _) => true,
+        Item::Input(_, _) => false,
+        Item::Clock(_) => false,
+        Item::Output(_, _) => false,
+        Item::Wire(_, _) => false,
+        Item::Drive(_, _, _) => false,
+        Item::Write(_, _, _, _, _) => false,
+    }
+}
+
+fn is_sample(circuit: &Circuit, e: &Expr) -> bool
+    ensures { result ≡ crossing.is_sample circuit.now e.now }
+{
+    match e.tree() {
+        Tree::Signal(_, index) => {
+            if *index < circuit.items().len() {
+                keeps(&circuit.items()[*index])
+            } else {
+                false
+            }
+        }
+        Tree::Literal(_, _) => false,
+        Tree::Read(_, _, _) => false,
+        Tree::Invert(_) => false,
+        Tree::Math(_, _, _) => false,
+        Tree::Test(_, _, _) => false,
+        Tree::Choose(_, _, _) => false,
+        Tree::Join(_, _) => false,
+        Tree::Slice(_, _, _) => false,
+        Tree::Shift(_, _, _) => false,
+    }
+}
+
+fn reaches(mark: u64, which: Option<usize>) -> bool
+    ensures { result ≡ crossing.reaches mark which }
+{
+    mark == 0 || (mark != 2 && mark == clock_mark(which))
+}
+
+fn may_read(circuit: &Circuit, marks: &[u64], which: Option<usize>, e: &Expr) -> bool
+    ensures { result ≡ crossing.may_read marks.now circuit.now which e.now }
+{
+    is_sample(circuit, e) || reaches(reads_from(marks, e), which)
+}
+
+/// The first place from `i` on that reads a signal of another clock with no sample in the way.
+fn crossed_from(circuit: &Circuit, marks: &[u64], i: usize) -> Option<usize>
+    ensures {
+        result ≡ None → (k : ℕ) (item : logic.Item) → i ≤ k → get_elem? circuit.now k ≡ Some item
+            → crossing.Crosses marks.now circuit.now item
+    }
+{
+    if i < circuit.items().len() {
+        match &circuit.items()[i] {
+            Item::Drive(_, which, e) => {
+                if !may_read(circuit, marks, *which, e) {
+                    return Some(i);
+                }
+            }
+            Item::Write(_, which, enable, address, value) => {
+                if !may_read(circuit, marks, *which, enable)
+                    || !may_read(circuit, marks, *which, address)
+                    || !may_read(circuit, marks, *which, value)
+                {
+                    return Some(i);
+                }
+            }
+            Item::Input(_, _) => (),
+            Item::Clock(_) => (),
+            Item::Output(_, _) => (),
+            Item::Wire(_, _) => (),
+            Item::Register(_, _, _, _) => (),
+            Item::Memory(_, _, _, _, _) => (),
+        }
+        crossed_from(circuit, marks, i + 1)
+    } else {
+        None
+    }
+}
+
+/// The first place that reads a signal of another clock with no sample in the way, if there is one.
+pub fn crossed(circuit: &Circuit, marks: &[u64]) -> Option<usize>
+    ensures {
+        result ≡ None → (i : ℕ) (item : logic.Item) → get_elem? circuit.now i ≡ Some item
+            → crossing.Crosses marks.now circuit.now item
+    }
+{
+    crossed_from(circuit, marks, 0)
+}

@@ -1,0 +1,15 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, still_clock, still_fits, still_follows, still_register, still_register_on,
+    still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+from Prim.Native.Nat use ℕ, ◌+◌
+use Circuits.Circuit as logic
+from std.Option use some
+from std.Path use sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, extends_trans, still_clock, still_fits, still_follows, still_register,
+    still_register_on, still_settled, still_signal, still_starts, one_fits, zero_fits)

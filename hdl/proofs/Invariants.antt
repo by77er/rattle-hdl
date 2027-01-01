@@ -15,6 +15,7 @@ from Circuits.Verilog use is_legal
 from std.Bool use true
 from std.Logic use ◌≢◌
 from Rattle.hdl.crate.given use verilog-push_body-given, verilog-push_ports-given, verilog-times_set-given, verilog-bad_name-given, verilog-named_before-given, verilog-names-given, verilog-same_name-given, verilog-unset-given, connect-first_of-given
+from Circuits.Crossing use Crosses, mark_of
 from native.List use drop, get_elem?, length
 from std.List use ◌++◌
 from std.Option use some
@@ -126,3 +127,15 @@ connect-first_of = record {
   loop-choices = λ now. chosen now.choices-initial now.out-initial ≡ chosen now.choices now.out;
   loop-choices-measure = λ now. length now.choices;
 }
+
+abbrev pub crossing-reads_from-size : RefValue (List ℕ) → RefValue Expr → ℕ
+crossing-reads_from-size _ e = size e.now
+
+abbrev pub crossing-mark_rows-size : RefValue Circuit → MutValue (List ℕ) → ℕ → ℕ
+crossing-mark_rows-size circuit _ i = length circuit.now - i
+
+abbrev pub crossing-unmarked_from-size : RefValue Circuit → RefValue (List ℕ) → ℕ → ℕ
+crossing-unmarked_from-size circuit _ i = length circuit.now - i
+
+abbrev pub crossing-crossed_from-size : RefValue Circuit → RefValue (List ℕ) → ℕ → ℕ
+crossing-crossed_from-size circuit _ i = length circuit.now - i

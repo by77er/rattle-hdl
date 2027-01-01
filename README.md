@@ -27,7 +27,7 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
 | [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
-| [`examples/`](examples) | A decade counter, the UART, a small memory and the counter as gates, written out as SystemVerilog, and the counter and a bus run in the simulator |
+| [`examples/`](examples) | A decade counter, the UART, a small memory, the counter as gates and a flag sampled between two clocks, written out as SystemVerilog, and the counter and a bus run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -84,7 +84,8 @@ There are no Bazel tests: building a library checks its proofs.
 | Words written over the bus come back when they are read. | Tested, by `examples/bus` in the simulator |
 | An arithmetic right shift keeps the sign. | Neither proved nor tested. The circuit is built; what it means is not proved yet |
 | A register on a clock that comes in from outside moves only on that clock's edge. | Proved, for any pattern of edges |
-| A signal of one clock read in another settles. | Assumed, as metastability is. Nothing yet refuses such a circuit |
+| A signal of one clock read in another settles. | Assumed, as metastability is. The writer refuses such a circuit unless what is read is a bare register or memory, the sample into a synchroniser |
+| What was written out reads no signal of another clock, except such a sample. | Proved: `Writable` asks for it, and `verilog::write` works the marks out and checks them |
 | The first flop of a synchroniser settles within a clock. | Assumed. The circuit's meaning has no metastability in it |
 | Timing, power, and the synthesis tool itself. | Neither proved nor tested |
 

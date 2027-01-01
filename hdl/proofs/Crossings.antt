@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Crossings ⦃this_target : ThisTarget⦄ where
+
+use Rattle.hdl.crate.needs as needs
+from native.List use get_elem?, get_elem?-eq-get_or, get_or, get_or-eq_default
+from Prim.Native.Nat use ℕ
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- The mark at a place: what the slice holds where there is one, and more than one clock where there is not.
+pub crossing-mark_at-returns {ᵍ} : needs.crossing-mark_at-returns-goal {ᵍ}
+crossing-mark_at-returns known = elim known.if-i-len.branch [
+  | inl way ↦
+    (let there : get_elem? known.args.marks.now known.args.i
+        ≡ some (get_or known.args.marks.now known.args.i 2)
+      = get_elem?-eq-get_or known.args.marks.now 2 (rw (known.len.ensures.value) at way.if-i-len.is) in
+     grind only (way.value-is, way.element-marks.is, there))
+  | inr way ↦
+    (let past : get_or known.args.marks.now known.args.i 2 ≡ 2
+      = get_or-eq_default known.args.marks.now 2 (rw (known.len.ensures.value) at way.if-i-len.is) in
+     grind only (way.value-is, past))
+]

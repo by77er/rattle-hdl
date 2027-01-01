@@ -16,6 +16,7 @@ pub mod Bits
 pub mod Gates
 pub mod Text
 pub mod Verilog
+pub mod Crossing
 pub mod Written
 pub mod Declared
 pub mod Faithful
