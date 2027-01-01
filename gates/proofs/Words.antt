@@ -1,0 +1,46 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Words ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bits use not_bits, zip_bits
+from Circuits.Gates use bits-at, drop_all, drop_next, level, levels, part_first, part_last, part_more, still_bit, still_bits
+from Circuits.Growth use extends_refl, extends_trans, still_settled
+use Rattle.gates.crate.needs as needs
+from std.Bool use not
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- invert
+
+pub words-invert-loop-i-init {𝓁} : needs.words-invert-loop-i-init-goal {𝓁}
+words-invert-loop-i-init known = (omega, extends_refl _, rw (known.new-out.ensures.value) (part_first _ _))
+
+pub words-invert-loop-i-preserved {𝓁} : needs.words-invert-loop-i-preserved-goal {𝓁}
+words-invert-loop-i-preserved known =
+  let (_, grown, part) = known.loop-i.invariant in
+  let made = known.not.ensures in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows,
+   rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit
+     (λ now settled. rw (drop_next known.args.a.now known.loop-i.i known.element-a.value known.element-a.is, made.level now settled) refl)))
+
+pub words-invert-returns-clause-reads {𝓁} : needs.words-invert-returns-clause-reads-goal {𝓁}
+words-invert-returns-clause-reads known =
+  rw (known.end-g) (part_last known.loop-i.invariant.2
+    (λ now. rw (drop_all known.args.a.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value))) refl))
+
+-- ---- pairwise
+
+pub words-pairwise-loop-i-init {𝓁} : needs.words-pairwise-loop-i-init-goal {𝓁}
+words-pairwise-loop-i-init known = (omega, extends_refl _, rw (known.new-out.ensures.value) (part_first _ _))
+
+pub words-pairwise-loop-i-preserved {𝓁} : needs.words-pairwise-loop-i-preserved-goal {𝓁}
+words-pairwise-loop-i-preserved known =
+  let (_, grown, part) = known.loop-i.invariant in
+  let made = known.of.ensures in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows,
+   rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit
+     (λ now settled. rw (drop_next known.args.a.now known.loop-i.i known.element-a.value known.element-a.is,
+       drop_next known.args.b.now known.loop-i.i known.element-b.value known.element-b.is, made.level now settled) refl)))
+
+pub words-pairwise-returns-clause-reads {𝓁} : needs.words-pairwise-returns-clause-reads-goal {𝓁}
+words-pairwise-returns-clause-reads known =
+  rw (known.end-g) (part_last known.loop-i.invariant.2
+    (λ now. rw (drop_all known.args.a.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value))) refl))

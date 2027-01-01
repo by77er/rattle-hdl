@@ -4,3 +4,4 @@
 #![total]
 
 pub mod netlist;
+pub mod words;

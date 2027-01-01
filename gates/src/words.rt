@@ -1,0 +1,76 @@
+//! Arithmetic on words, each given as its bits, the lowest first.
+
+use crate::netlist::Netlist;
+use std::marker::Model;
+use std::vec::Vec;
+
+ghost { use Circuits.Bits as bits };
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Gates as gates };
+ghost { from Circuits.Growth use Extends };
+
+/// Each bit turned over.
+pub fn invert(g: &mut Netlist, a: &[usize]) -> Vec<usize>
+    requires { gates.AreBits g.old a.now }
+    ensures grows { Extends g.old g.new }
+    ensures reads { gates.Reads g.new result (λ now. bits.not_bits (gates.levels now a.now)) }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < a.len() {
+        out.push(g.not(a[i]));
+        i += 1;
+    }
+    out
+}
+
+/// A gate for two bits.
+#[derive(Clone, Copy)]
+pub enum Gate {
+    And,
+    Or,
+    Xor,
+}
+
+impl Model for Gate {
+    ghost Value = { Bool → Bool → Bool };
+    ghost And = { bits.and_bits };
+    ghost Or = { bits.or_bits };
+    ghost Xor = { bits.xor };
+}
+
+impl Gate {
+    pub fn of(self, g: &mut Netlist, a: usize, b: usize) -> usize
+        requires { gates.IsBit g.old a × gates.IsBit g.old b }
+        ensures grows { Extends g.old g.new }
+        ensures bit { gates.IsBit g.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled g.new now →
+            gates.level now result ≡ self (gates.level now a) (gates.level now b)
+        }
+    {
+        match self {
+            Gate::And => g.and(a, b),
+            Gate::Or => g.or(a, b),
+            Gate::Xor => g.xor(a, b),
+        }
+    }
+}
+
+/// One such gate for each pair of bits.
+pub fn pairwise(g: &mut Netlist, gate: Gate, a: &[usize], b: &[usize]) -> Vec<usize>
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures reads {
+        gates.Reads g.new result (λ now. bits.zip_bits gate (gates.levels now a.now) (gates.levels now b.now))
+    }
+{
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < a.len() {
+        out.push(gate.of(g, a[i], b[i]));
+        i += 1;
+    }
+    out
+}

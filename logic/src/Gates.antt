@@ -6,12 +6,12 @@ from Circuits.Circuit use
     Circuit, Follows, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
-from Circuits.Growth use Extends, old_or_last, still_signal
+from Circuits.Growth use Extends, old_or_last, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use drop, get_elem?, length, take
+from native.List use drop, drop_of_length-le, get_elem?, length, take
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -199,3 +199,45 @@ not_level c {now} {a} {r} sound settled h is = level_is (now.value r) _ (is ∙ 
 pub gates_empty : IsGates []
 unfolding IsGates
 gates_empty i item at = absurd grind
+
+-- ---- Lists of bits that are made one by one
+
+-- These signals have one bit each, and say `whole` in every settled cycle.
+unfoldable pub Reads : Circuit → (ids : List ℕ) → (whole : Moment → List Bool) → Type 0
+Reads c ids whole = AreBits c ids × ((now : Moment) → Settled c now → levels now ids ≡ whole now)
+
+-- So far these, and `rest` is what is still to come.
+unfoldable pub Part : Circuit → (ids : List ℕ) → (whole rest : Moment → List Bool) → Type 0
+Part c ids whole rest = AreBits c ids × ((now : Moment) → Settled c now → levels now ids ++ rest now ≡ whole now)
+
+pub still_reads : {old new : Circuit} {ids : List ℕ} {whole : Moment → List Bool} → Extends old new → Reads old ids whole → Reads new ids whole
+unfolding Reads
+still_reads more (bits, says) = (still_bits more bits, λ now settled. says now (still_settled more settled))
+
+pub part_first : (c : Circuit) (whole : Moment → List Bool) → Part c [] whole whole
+unfolding Part
+part_first c whole = (tt, λ now _. refl)
+
+pub part_more : {old new : Circuit} {ids : List ℕ} {whole rest rest' : Moment → List Bool} {r : ℕ} → Extends old new → Part old ids whole rest
+  → IsBit new r → ((now : Moment) → Settled new now → rest now ≡ level now r ∷ rest' now) → Part new (ids ++ [ r ]) whole rest'
+unfolding Part
+part_more {ids = ids} {rest' = rest'} {r = r} more (bits, says) bit next =
+  (bits-append ids [ r ] (still_bits more bits) (bit, tt),
+   λ now settled. rw (levels-append now ids [ r ]) (append_assoc (levels now ids) [ level now r ] (rest' now))
+     ∙ ap (λ l. levels now ids ++ l) (sym (next now settled)) ∙ says now (still_settled more settled))
+
+pub part_last : {c : Circuit} {ids : List ℕ} {whole rest : Moment → List Bool} → Part c ids whole rest → ((now : Moment) → rest now ≡ []) → Reads c ids whole
+unfolding Part Reads
+part_last {ids = ids} (bits, says) ended = (bits, λ now settled. sym (append-nil _) ∙ ap (λ l. levels now ids ++ l) (sym (ended now)) ∙ says now settled)
+
+-- The next of a list, and those after it.
+pub drop_at : (a : List ℕ) (i x : ℕ) → get_elem? a i ≡ some x → drop i a ≡ x ∷ drop (suc i) a
+drop_at [] i x at = absurd grind
+drop_at (y ∷ a) zero x at = ap (λ z. z ∷ a) (some-injective _ _ at)
+drop_at (y ∷ a) (suc i) x at = drop_at a i x at
+
+pub drop_next : (a : List ℕ) (i x : ℕ) → get_elem? a i ≡ some x → drop i a ≡ x ∷ drop (i + 1) a
+drop_next a i x at = (let one_on : suc i ≡ i + 1 = omega in drop_at a i x at ∙ ap (λ n. x ∷ drop n a) one_on)
+
+pub drop_all : (a : List ℕ) (i : ℕ) → length a ≤ i → drop i a ≡ []
+drop_all a i h = drop_of_length-le a h
