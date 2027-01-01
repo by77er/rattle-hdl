@@ -388,7 +388,12 @@ execute is the quiet case, where `after_x` is `after_m` and nothing is claimed o
   holds a real instruction, with no hypothesis at all, so a core whose front went empty and stayed empty cannot
   satisfy it -- and that was the last place a do-nothing core could have hidden, since every other theorem here is
   happy with a bubble. `deep_ahead` and `deep_after_flush` say the same thing of the front rather than of the memory
-  stage: it carries an instruction on every clock but the one after a flush, and is never empty twice running. `deep` ensures it as `moves`. Three is small because a stall and a flush both ask for an instruction in
+  stage: it carries an instruction on every clock but the one after a flush, and is never empty twice running.
+  `deep_retires` puts the two together as one count -- an instruction the front holds reaches the memory stage within
+  four clocks of the fetch, two where the edge lets the front go and three where a load ahead of it stalls -- so the
+  bound is a theorem and not a sentence a reader has to assemble. Note what is not said: `deep_soon` still takes the
+  front's validity as a hypothesis, which is the honest statement of what that lemma needs, and `deep_ahead`
+  discharges it. Nothing was weakened to make the count come out. `deep` ensures it as `moves`. Three is small because a stall and a flush both ask for an instruction in
   execute, and an instruction in execute is already about to retire; the only way to be idle is to have nothing in
   flight, and `deep_quiet` says a bubble in execute lets the front through untouched.
 - Over a whole run: `deep_always` carries the invariant along a `Circuits.Time` run from the start, and `deep_run`
@@ -627,6 +632,13 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   while working is exactly where such a claim goes unchecked. What is missing is not a facility but a way to find
   one -- a library of proofs wants an index of what can be said, not only of what is defined. The riscv crate now
   imports `Circuits.Time`, so the next person to look will at least find it from here.
+  Read the rest of this list and most of it is this same complaint in other clothes, which is worth saying once here
+  rather than leaving as separate items: nothing tells you how many items a function may make before its facts go
+  (the entry below), which of a contract's clauses were true by construction and have quietly become claims (the x0
+  entry), which of two forms of the same clause the tactic can use (the entry on stating a clause against the
+  specification), or whether a bare name inside a record body is the field or the import (the shadowing entry). In
+  each the system knows the answer and does not say it, and in each the cost was days of writing something twice. If
+  one piece of work comes out of this list, it is that.
 - **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
   means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
   promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the

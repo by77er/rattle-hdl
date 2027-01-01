@@ -1849,6 +1849,60 @@ deep_soon one two three d places first second ready held gone =
   , second.accessing_pc ∙ first.issued_pc
   )
 
+-- The two put together, as a number rather than as a pair of lemmas to compose by hand: a clock that does not throw
+-- the front away leaves an instruction in the front, and that instruction is in the memory stage within three clocks
+-- more -- two where the edge lets the front go, three where a load ahead of it stalls. Four clocks from the fetch to
+-- the machine moving by it, and the one that can be added is the stall's. An instruction the next clock flushes is
+-- not covered, which is right: a flushed instruction is one the machine never runs.
+pub deep_retires : (moments : ℕ → Moment) (d : pipeline-Deep) (places : ℕ)
+    → ((t : ℕ) → DeepStep (moments t) (moments (t + 1)) d places)
+    → (t : ℕ) → deep_leaves (moments t) d ≡ false → deep_leaves (moments (t + 1)) d ≡ false
+    → (i : ℕ) × (t < i) × (i ≤ t + 4)
+      × (eqb ((moments i).value d.accessing.valid.index) 1 ≡ true)
+      × ((moments i).value d.accessing.ir.index ≡ d_word (moments (t + 1)) d)
+      × ((moments i).value d.accessing.pc.index ≡ (moments (t + 1)).value d.fetched.pc.index)
+deep_retires moments d places steps t gone gone_next =
+  sorted (deep_waits (moments (t + 1)) d) refl
+  where
+    twice : t + 1 + 1 ≡ t + 2
+    twice = omega
+
+    thrice : t + 2 + 1 ≡ t + 3
+    thrice = omega
+
+    four_times : t + 3 + 1 ≡ t + 4
+    four_times = omega
+
+    second : DeepStep (moments (t + 1)) (moments (t + 2)) d places
+    second = rw (twice) at (steps (t + 1))
+
+    third : DeepStep (moments (t + 2)) (moments (t + 3)) d places
+    third = rw (thrice) at (steps (t + 2))
+
+    fourth : DeepStep (moments (t + 3)) (moments (t + 4)) d places
+    fourth = rw (four_times) at (steps (t + 3))
+
+    ready : eqb ((moments (t + 1)).value d.fetched.valid.index) 1 ≡ true
+    ready = deep_ahead (moments t) (moments (t + 1)) d places (steps t) gone
+
+    sorted : (waiting : Bool) → deep_waits (moments (t + 1)) d ≡ waiting
+        → (i : ℕ) × (t < i) × (i ≤ t + 4)
+          × (eqb ((moments i).value d.accessing.valid.index) 1 ≡ true)
+          × ((moments i).value d.accessing.ir.index ≡ d_word (moments (t + 1)) d)
+          × ((moments i).value d.accessing.pc.index ≡ (moments (t + 1)).value d.fetched.pc.index)
+    sorted false straight =
+      let soon = deep_soon (moments (t + 1)) (moments (t + 2)) (moments (t + 3)) d places
+        second third ready straight gone_next in
+      (t + 3, omega, omega, soon.0, soon.1, soon.2)
+    sorted true waits =
+      let moved = waits_moves (moments (t + 1)) (moments (t + 2)) d places second waits in
+      let soon = deep_soon (moments (t + 2)) (moments (t + 3)) (moments (t + 4)) d places
+        third fourth moved.0 moved.2 moved.3 in
+      ( t + 4, omega, omega, soon.0
+      , soon.1 ∙ moved.1
+      , soon.2 ∙ rw (waits) at second.fetched_pc
+      )
+
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
   pub opcode : now.value f.opcode.index ≡ opcode w
