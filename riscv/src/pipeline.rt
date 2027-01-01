@@ -1859,6 +1859,18 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         ((t : ℕ) → specs.DeepFits (moments t) result places) →
         (t : ℕ) → specs.DeepRuns (moments t) (moments (t + 1)) result places
     }
+    /// And it is the program in the memory that it runs, not merely the instructions it once fetched: on every clock
+    /// of a run where the memory stage holds a real instruction, the machine the core stands for takes exactly one
+    /// step of the instruction set. What `DeepFits` asks for this is that the store in flight lands on none of the
+    /// three words the core is carrying or fetching -- a program that writes itself must wait for the writes to be
+    /// seen, which is what RV32I leaves to FENCE.I, and this core has none.
+    ensures program {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments →
+        logic.Made circuit.new (moments 0) →
+        ((t : ℕ) → specs.DeepFits (moments t) result places) → (t : ℕ) →
+        eqb ((moments t).value result.accessing.valid.index) 1 ≡ true →
+        specs.seen (moments (t + 1)) result ≡ risc.step (specs.seen (moments t) result)
+    }
     /// And it does not stand still: within three clocks of any moment the memory stage is holding a real
     /// instruction, which by `over_a_run` is the clock the machine moves on by it. Nothing is asked of the core for
     /// this, so a core that stalls for ever, or one that fetches nothing, cannot satisfy it.

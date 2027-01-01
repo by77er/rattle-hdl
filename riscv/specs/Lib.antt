@@ -670,6 +670,16 @@ pub record DeepValues (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0
       ≡ cond (Risc.writes (now.value d.retiring.ir.index) && eqb (now.value d.retiring.valid.index) 1) 1 0
   -- A load's word is not worked out until the end of the memory stage, so nothing in execute may be waiting on
   -- it. The stall is what keeps this true: it holds decode back for the clock where it would have been.
+  -- what a stage in flight is carrying is the word the memory held where it was fetched from. Without this the
+  -- theorem says only that the core runs the instructions it fetched; with it, that it runs the program that is in
+  -- the memory.
+  pub d_ir : eqb (now.value d.fetched.valid.index) 1 ≡ true
+      → d_word now d ≡ now.word d.ram.index (now.value d.fetched.pc.index / 4)
+  pub x_ir : eqb (now.value d.issued.valid.index) 1 ≡ true
+      → x_word now d ≡ now.word d.ram.index (now.value d.issued.pc.index / 4)
+  pub m_ir : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → now.value d.accessing.ir.index
+        ≡ now.word d.ram.index (now.value d.accessing.pc.index / 4)
   pub no_load_use : eqb (opcode (now.value d.accessing.ir.index)) op_load ≡ true
       → eqb (now.value d.issued.valid.index) 1 ≡ true
       → (aims_at_reg now d.accessing (rs1 (x_word now d)) ≡ false)
@@ -706,6 +716,17 @@ pub record DeepFits (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 w
       → now.value d.access.address.index / 4 < 2 ^ places
   pub apart : eqb (now.value d.access.stores.index) 1 ≡ true
       → eqb (now.value d.access.address.index / 4) (now.value d.pc.index / 4) ≡ false
+  -- and not under the two instructions the front is already carrying either. In the two-stage core the one word
+  -- above was everything in flight, because the fetch and the store fall on the same clock; here three instructions
+  -- are in flight, so the exclusion has to name all three places. This is what RV32I leaves to FENCE.I, which
+  -- neither core has: a program that writes itself must wait for the writes to be seen, and the depth of this core
+  -- is three.
+  pub apart_fetched : eqb (now.value d.access.stores.index) 1 ≡ true
+      → eqb (now.value d.fetched.valid.index) 1 ≡ true
+      → eqb (now.value d.access.address.index / 4) (now.value d.fetched.pc.index / 4) ≡ false
+  pub apart_issued : eqb (now.value d.access.stores.index) 1 ≡ true
+      → eqb (now.value d.issued.valid.index) 1 ≡ true
+      → eqb (now.value d.access.address.index / 4) (now.value d.issued.pc.index / 4) ≡ false
 
 -- What one clock of the deeper core does to the machine it stands for: the instruction the memory stage carries
 -- happens to it, and nothing else does; a bubble there leaves it where it was. The core has the rest right again
@@ -1021,6 +1042,28 @@ deep_reads now d places values live =
         sorted true aiming = rw (aiming) (aimed r aiming (plain_load aiming))
         sorted false astray = rw (astray, no_aim r astray) (later r read was)
 
+-- A word of the memory that the store in flight is not writing is the same word on the next clock. The store's
+-- address is cut to the memory's size in the hardware and not in `DeepFits`, so the two have to be put side by side
+-- before they can be compared, which is what `fits.storing` is for.
+pub deep_ram_kept : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepFits now d places → DeepStep now next d places → (a : ℕ)
+    → (eqb (now.value d.access.stores.index) 1 ≡ true
+      → eqb (now.value d.access.address.index / 4) a ≡ false)
+    → next.word d.ram.index a ≡ now.word d.ram.index a
+deep_ram_kept now next d places fits step a elsewhere =
+  sorted (eqb (now.value d.access.stores.index) 1) refl
+  where
+    sorted : (storing : Bool) → eqb (now.value d.access.stores.index) 1 ≡ storing
+        → next.word d.ram.index a ≡ now.word d.ram.index a
+    sorted false quiet = rw (quiet) at (step.ram a)
+    sorted true storing =
+      rw (mod-eq_of_lt (fits.storing storing),
+          eqb-flip a (now.value d.access.address.index / 4),
+          elsewhere storing,
+          and_right_false (eqb (now.value d.access.stores.index) 1
+            && eqb (now.value d.accessing.valid.index) 1))
+        at (step.ram a)
+
 -- ---- The invariant on the next clock
 
 -- No stage ever aims at register 0, whatever it carries.
@@ -1261,6 +1304,76 @@ deep_kept_issued now next d places holds fits step live =
               )
 
 
+-- Where execute carries a real instruction on the next clock, the edge did not throw the front away: neither a
+-- stall nor a flush was on, and the front was holding a real instruction to let go of.
+pub deep_let_go : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep now next d places → eqb (next.value d.issued.valid.index) 1 ≡ true
+    → (eqb (now.value d.fetched.valid.index) 1 ≡ true)
+      × (deep_waits now d ≡ false) × (deep_leaves now d ≡ false)
+deep_let_go now next d places step live = sorted (deep_waits now d || deep_leaves now d) refl
+  where
+    sorted : (thrown : Bool) → deep_waits now d || deep_leaves now d ≡ thrown
+        → (eqb (now.value d.fetched.valid.index) 1 ≡ true)
+          × (deep_waits now d ≡ false) × (deep_leaves now d ≡ false)
+    sorted true e = absurd (grind only (rw (step.issued_valid, e) at live))
+    sorted false kept =
+      ( rw (step.issued_valid, kept) at live
+      , or_left_false (deep_waits now d) (deep_leaves now d) kept
+      , or_right_false (deep_waits now d) (deep_leaves now d) kept
+      )
+
+-- The words in flight, still right after the edge. Each stage hands its instruction on, and the place it was fetched
+-- from goes with it, so what has to be shown is that the store in flight did not land under any of them -- which is
+-- what the three `apart` clauses of `DeepFits` ask.
+pub deep_kept_words : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepValues now d places → DeepFits now d places → DeepStep now next d places
+    → ((eqb (next.value d.fetched.valid.index) 1 ≡ true
+        → d_word next d ≡ next.word d.ram.index (next.value d.fetched.pc.index / 4))
+      × (eqb (next.value d.issued.valid.index) 1 ≡ true
+        → x_word next d ≡ next.word d.ram.index (next.value d.issued.pc.index / 4))
+      × (eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → next.value d.accessing.ir.index
+          ≡ next.word d.ram.index (next.value d.accessing.pc.index / 4)))
+deep_kept_words now next d places values fits step =
+  ( λ ready. fetched ready
+  , λ live.
+      let go = deep_let_go now next d places step live in
+      step.issued_ir ∙ values.d_ir go.0
+        ∙ sym (kept (now.value d.fetched.pc.index / 4)
+          (λ storing. fits.apart_fetched storing go.0))
+        ∙ sym (ap (λ p. next.word d.ram.index (p / 4)) step.issued_pc)
+  , λ live.
+      let live_x : eqb (now.value d.issued.valid.index) 1 ≡ true =
+        rw (step.accessing_valid) at live in
+      step.accessing_ir ∙ values.x_ir live_x
+        ∙ sym (kept (now.value d.issued.pc.index / 4)
+          (λ storing. fits.apart_issued storing live_x))
+        ∙ sym (ap (λ p. next.word d.ram.index (p / 4)) step.accessing_pc)
+  )
+  where
+    kept : (a : ℕ) → (eqb (now.value d.access.stores.index) 1 ≡ true
+        → eqb (now.value d.access.address.index / 4) a ≡ false)
+      → next.word d.ram.index a ≡ now.word d.ram.index a
+    kept a elsewhere = deep_ram_kept now next d places fits step a elsewhere
+
+    fetched : eqb (next.value d.fetched.valid.index) 1 ≡ true
+        → d_word next d ≡ next.word d.ram.index (next.value d.fetched.pc.index / 4)
+    fetched ready = sorted (deep_waits now d) refl
+      where
+        sorted : (waiting : Bool) → deep_waits now d ≡ waiting
+            → d_word next d ≡ next.word d.ram.index (next.value d.fetched.pc.index / 4)
+        sorted true waits =
+          rw (waits) at step.fetched_ir
+            ∙ values.d_ir (waits_ahead now d waits)
+            ∙ sym (kept (now.value d.fetched.pc.index / 4)
+              (λ storing. fits.apart_fetched storing (waits_ahead now d waits)))
+            ∙ sym (ap (λ p. next.word d.ram.index (p / 4)) (rw (waits) at step.fetched_pc))
+        sorted false straight =
+          rw (straight) at step.fetched_ir
+            ∙ ap (λ x. now.word d.ram.index x) (mod-eq_of_lt fits.place)
+            ∙ sym (kept (now.value d.pc.index / 4) (λ storing. fits.apart storing))
+            ∙ sym (ap (λ p. next.word d.ram.index (p / 4)) (rw (straight) at step.fetched_pc))
+
 -- Everything the core has right of the words it is working with, still right after the edge.
 pub deep_kept_values : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
     → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
@@ -1279,6 +1392,9 @@ deep_kept_values now next d places holds fits step = record
   ; m_stores = plain.6
   ; w_rd = plain.7
   ; w_writes = plain.8
+  ; d_ir = words.0
+  ; x_ir = words.1
+  ; m_ir = words.2
   ; no_load_use = λ is_load live. (deep_kept_issued now next d places holds fits step live).1 is_load
   }
   where
@@ -1320,6 +1436,15 @@ deep_kept_values now next d places holds fits step = record
           ≡ store_strobe (funct3 (next.value d.accessing.ir.index))
             (next.value d.access.address.index)))
     middle = deep_kept_middle now next d places holds fits step
+
+    words : ((eqb (next.value d.fetched.valid.index) 1 ≡ true
+        → d_word next d ≡ next.word d.ram.index (next.value d.fetched.pc.index / 4))
+      × (eqb (next.value d.issued.valid.index) 1 ≡ true
+        → x_word next d ≡ next.word d.ram.index (next.value d.issued.pc.index / 4))
+      × (eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → next.value d.accessing.ir.index
+          ≡ next.word d.ram.index (next.value d.accessing.pc.index / 4)))
+    words = deep_kept_words now next d places holds.values fits step
 
 -- A flush and a stall never fall on the same clock: the instruction that sends the core elsewhere is a jump or
 -- a branch, and the one that holds the front back is a load.
@@ -1513,6 +1638,9 @@ deep_holds_start now d places starts regs = record
     ; w_writes =
         rw (starts.retiring, and_right_false (Risc.writes (now.value d.retiring.ir.index)))
           starts.retiring_writes
+    ; d_ir = λ ready. absurd (grind only (rw (starts.fetched) at ready))
+    ; x_ir = λ live. absurd (grind only (rw (starts.issued) at live))
+    ; m_ir = λ live. absurd (grind only (rw (starts.accessing) at live))
     ; no_load_use = λ is_load live.
         ( aims_not_live now d.accessing (rs1 (x_word now d)) (rw (starts.accessing) refl)
         , aims_not_live now d.accessing (rs2 (x_word now d)) (rw (starts.accessing) refl)
@@ -1614,6 +1742,34 @@ pub deep_run : (moments : ℕ → Moment) (d : pipeline-Deep) (places : ℕ)
 deep_run moments d places first fits steps t =
   deep_runs (moments t) (moments (t + 1)) d places
     (deep_always moments d places first fits steps t) (fits t) (steps t)
+
+-- What a clock does, said by the instruction set's own `step` rather than by a word the core happens to be holding.
+-- With the words in flight tied to the memory, the instruction the memory stage applies is the one the machine would
+-- fetch for itself, so the core is running the program that is in the memory and not merely the instructions it
+-- once fetched.
+pub deep_by_the_program : (now : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepValues now d places → eqb (now.value d.accessing.valid.index) 1 ≡ true
+    → after_m now d ≡ step (seen now d)
+deep_by_the_program now d places values live =
+  ap (λ on. cond on (step_on (seen now d) (now.value d.accessing.ir.index)) (seen now d)) live
+    ∙ ap (λ w. step_on (seen now d) w)
+      (values.m_ir live ∙ ap (λ p. now.word d.ram.index (p / 4)) (sym place_is))
+  where
+    place_is : deep_place now d ≡ now.value d.accessing.pc.index
+    place_is = rw (live) refl
+
+-- And so, on every clock of a run where the memory stage holds a real instruction, the machine the core stands for
+-- takes exactly one step of the instruction set. This is the whole claim in one line.
+pub deep_by_program_run : (moments : ℕ → Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds (moments 0) d places
+    → ((t : ℕ) → DeepFits (moments t) d places)
+    → ((t : ℕ) → DeepStep (moments t) (moments (t + 1)) d places)
+    → (t : ℕ) → eqb ((moments t).value d.accessing.valid.index) 1 ≡ true
+    → seen (moments (t + 1)) d ≡ step (seen (moments t) d)
+deep_by_program_run moments d places first fits steps t live =
+  (deep_run moments d places first fits steps t).ran
+    ∙ deep_by_the_program (moments t) d places
+      (deep_always moments d places first fits steps t).values live
 
 -- ---- That every instruction fetched is worked out, and soon ----------------------------------------------------
 
