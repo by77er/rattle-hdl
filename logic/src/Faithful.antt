@@ -7,7 +7,7 @@ from Circuits.Circuit use
 from Circuits.Declared use body_size, declared_size, port_size
 from Circuits.Growth use at_whole, fits_whole, register_whole, setter
 from Circuits.Expr use
-    Expr, Math, Moment, Shift, Test, choose, compute, flat, holds, invert, join, left, less, literal, math, meaning, moved, read,
+    Expr, Math, Moment, Shift, Test, choose, compute, holds, invert, join, left, less, literal, math, meaning, moved, read,
     right, shift, signal, slice, test, width
 from Circuits.Text use ascii
 from Circuits.Verilog use AllPortsSay, AllSay, Code, Module, Name, Nets, PortSays, Runs, Says, Statement, gives, own_size, size_in, stores
@@ -24,7 +24,7 @@ from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- The moment of a circuit that a module's variables show.
 abbrev pub shown : Circuit → Nets → Moment
-shown c nets = flat (λ i. nets.value (name_at c i)) (λ i. nets.word (name_at c i))
+shown c nets = record { value = λ i. nets.value (name_at c i); word = λ i. nets.word (name_at c i) }
 
 ap2 : {A B C : Type 0} (f : A → B → C) {a a' : A} {b b' : B} → a ≡ a' → b ≡ b' → f a b ≡ f a' b'
 ap2 f p q = rw (p, q) refl

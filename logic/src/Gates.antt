@@ -5,7 +5,7 @@ from Circuits.Bounds use at_or_not, signal_fits
 from Circuits.Circuit use
     Circuit, Follows, IsMemory, IsRegister, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
-    Expr, Math, Moment, Test, both, choose, differ, either, flat, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
+    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
 from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
@@ -86,7 +86,7 @@ nth (w ∷ _) zero = w
 nth (_ ∷ rest) (suc p) = nth rest p
 
 abbrev pub seen : Places → Moment → Moment
-seen places now = flat (λ i. number (levels now (nth (row places i) 0))) (λ i p. number (levels now (nth (row places i) p)))
+seen places now = record { value = λ i. number (levels now (nth (row places i) 0)); word = λ i p. number (levels now (nth (row places i) p)) }
 
 -- ---- What stays true as gates are added, and of parts of lists of bits
 
