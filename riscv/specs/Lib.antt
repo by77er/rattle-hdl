@@ -1464,6 +1464,55 @@ deep_runs now next d places holds fits step = record
     }
   }
 
+-- ---- That every instruction fetched is worked out, and soon ----------------------------------------------------
+
+-- A stall never lasts two clocks running. It holds the front back because execute carries a load; the edge puts a
+-- bubble in execute behind that load, and a bubble asks for nothing.
+pub waits_once : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep now next d places → deep_waits now d ≡ true → deep_waits next d ≡ false
+waits_once now next d places step waiting =
+  rw (bubble, and_right_false (Risc.writes (x_word next d)),
+      and_right_false (eqb (opcode (x_word next d)) op_load))
+    refl
+  where
+    bubble : eqb (next.value d.issued.valid.index) 1 ≡ false
+    bubble = rw (step.issued_valid, waiting) refl
+
+-- Nor can a stall be followed by a flush, and the front holds the same instruction across it. So after a stall the
+-- front moves on, with the instruction it was holding.
+pub waits_moves : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep now next d places → deep_waits now d ≡ true
+    → (eqb (next.value d.fetched.valid.index) 1 ≡ true)
+      × (d_word next d ≡ d_word now d)
+      × (deep_waits next d ≡ false)
+      × (deep_leaves next d ≡ false)
+waits_moves now next d places step waiting =
+  ( rw (step.fetched_valid, waiting, waits_ahead now d waiting) refl
+  , rw (waiting) at step.fetched_ir
+  , waits_once now next d places step waiting
+  , rw (bubble) refl
+  )
+  where
+    bubble : eqb (next.value d.issued.valid.index) 1 ≡ false
+    bubble = rw (step.issued_valid, waiting) refl
+
+-- What the core does with an instruction once the front lets it go: two clocks later the memory stage is holding it,
+-- which by the retirement theorem is the clock the machine moves by it. Nothing after the front can hold it up -- the
+-- three boundaries behind the front move every clock, whatever else is on -- so the only wait is the front's, and by
+-- `waits_once` that is one clock at most. Three clocks from being fetched to being worked out, and no more.
+pub deep_soon : (one two three : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepStep one two d places → DeepStep two three d places
+    → eqb (one.value d.fetched.valid.index) 1 ≡ true
+    → deep_waits one d ≡ false → deep_leaves one d ≡ false
+    → (eqb (three.value d.accessing.valid.index) 1 ≡ true)
+      × (three.value d.accessing.ir.index ≡ d_word one d)
+      × (three.value d.accessing.pc.index ≡ one.value d.fetched.pc.index)
+deep_soon one two three d places first second ready held gone =
+  ( rw (second.accessing_valid, first.issued_valid, held, gone) ready
+  , second.accessing_ir ∙ first.issued_ir
+  , second.accessing_pc ∙ first.issued_pc
+  )
+
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
   pub opcode : now.value f.opcode.index ≡ opcode w

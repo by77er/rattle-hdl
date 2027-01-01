@@ -1841,6 +1841,13 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         ((place : ℕ) → now.word result.ram.index place ≡ get_or program place 0)
         × ((place : ℕ) → now.word result.regs.index place ≡ 0)
     }
+    /// What the core is for: a clock of it moves the machine on by the instruction the memory stage was holding, and
+    /// leaves the core holding the next one, at the place the machine is at, with the words it would work from.
+    ensures runs {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepHolds now result places → specs.DeepFits now result places →
+        specs.DeepRuns now next result places
+    }
 {
     let (d, ends) = deep_state(circuit, places, program);
     deep_wiring(circuit, d, ends, places);
