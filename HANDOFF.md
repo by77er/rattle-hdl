@@ -241,8 +241,16 @@ items are there, so no new names are needed and the check that names differ is u
 |---|---|---|
 | Bazel | 9.3.1 | its GitHub releases; `.bazelversion` names it |
 | Rattle, AnTT | 3237c1496bb7566637d2bacf51c67d8c984d4e56 | `tools/setup.sh` |
-| Yosys, Verilator, Icarus Verilog | 0.33, 5.020, 12.0 | Ubuntu 24.04: `apt install yosys verilator iverilog` |
+| Yosys, Verilator, Icarus Verilog | 0.52, 5.032, 12.0 | Debian 13: `apt install yosys verilator iverilog` |
 | Python 3, for the scripts | 3.13 | any recent one |
+
+**The outside tools are installed on this machine.** Yosys 0.52, Verilator 5.032 and Icarus Verilog 12.0, all from Debian 13's
+packages, so `tests/outside.sh` and the Yosys equivalence check need nothing installed first. Two of them are newer than the
+versions this was written against, which matters twice: `tests/outside.sh` lints with `-Wall` under `set -euo pipefail`, so a
+warning that 5.032 adds over 5.020 fails the whole script, and its closing `grep` for `SB_LUT4` and `SB_RAM40` may not match the
+names Yosys 0.52 gives cells, which the cell counting for block RAM reads too. Alongside them: `riscv64-unknown-elf-gcc` 14.2.0
+with rv32 multilibs, `nextpnr-ice40`, `nextpnr-ecp5`, `fpga-icestorm`, `z3`, `boolector`, and SymbiYosys at `/usr/local/bin/sby`.
+Checkouts of `riscv-tests` (with its submodules), `riscv-formal` and `sby` are in `../ext/`, beside the one of Rattle.
 
 **Rattle's compiler.** `tools/setup.sh` downloads a build of exactly that commit from `rattle.bitcru.sh` and checks its hash. From source:
 `../ext/rattle/rattle/bootstrap.sh`, four to six hours on 12 cores with 32 GB. Put the result at `../ext/rattle/rattle/build/rattle`.
