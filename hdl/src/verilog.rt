@@ -133,12 +133,13 @@ fn push_code(out: &mut Vec<u8>, circuit: &Circuit, e: &Expr)
             push(out, b"}");
         }
         Tree::Slice(low, bits, a) => {
+            push(out, b"(");
             push_number(out, *bits as u64);
             push(out, b"'((");
             push_code(out, circuit, a);
             push(out, b" >> ");
             push_literal(out, 32, *low as u64);
-            push(out, b"))");
+            push(out, b")))");
         }
     }
 }
@@ -207,18 +208,32 @@ fn push_words(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize, place: usize,
     }
 }
 
-/// The `initial` block of a memory that starts with known words.
-fn push_first(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize, first: &Option<Vec<u64>>)
-    ensures { out.new ≡ out.old ++ verilog.first_text (written.numbered name.now i) bits first.now }
+/// The line that fills a memory with zeros, which is where a run of it starts.
+fn push_fill(out: &mut Vec<u8>, places: u32, name: &[u8], i: usize)
+    requires { places ≤ 32 }
+    ensures { out.new ≡ out.old ++ verilog.fill_text (written.numbered name.now i) places }
 {
+    push(out, b"    for (int place = 0; place < ");
+    push_number(out, 1u64 << places);
+    push(out, b"; place = place + 1) ");
+    push_numbered(out, name, i);
+    push(out, b"[place] = 0;\n");
+}
+
+/// The `initial` block of a memory: zeros, and then the words it starts with.
+fn push_first(out: &mut Vec<u8>, bits: u32, places: u32, name: &[u8], i: usize, first: &Option<Vec<u64>>)
+    requires { places ≤ 32 }
+    ensures { out.new ≡ out.old ++ verilog.first_text (written.numbered name.now i) bits places first.now }
+{
+    push(out, b"  initial begin\n");
+    push_fill(out, places, name, i);
     match first {
         None => {}
         Some(words) => {
-            push(out, b"  initial begin\n");
             push_words(out, bits, name, i, 0, words);
-            push(out, b"  end\n");
         }
     }
+    push(out, b"  end\n");
 }
 
 fn push_assign(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item, e: &Expr)
@@ -332,7 +347,7 @@ fn push_statements(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item)
         Item::Register(name, _, bits, _) => push_declare(out, *bits, name.as_bytes(), i),
         Item::Memory(name, _, bits, places, first) => {
             push_declare_memory(out, *bits, *places, name.as_bytes(), i);
-            push_first(out, *bits, name.as_bytes(), i, first);
+            push_first(out, *bits, *places, name.as_bytes(), i, first);
         }
         Item::Drive(r, which, e) => push_drive(out, circuit, *r, which, e),
         Item::Write(m, which, enable, address, value) => push_write(out, circuit, *m, which, enable, address, value),

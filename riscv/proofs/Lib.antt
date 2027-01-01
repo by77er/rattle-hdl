@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Cores
 pub mod Decoded
+pub mod Machines
 
 from Circuits.Bounds use one_fits, zero_fits
 from Circuits.Growth use
@@ -18,6 +19,8 @@ from std.Bool use Bool, cond, false, true
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
-pub ruleset default_tactic = (auto, bit_test, bit_untest, cond_bit, cond_not, cond_and, cond_or, arith_choice, extends_trans, still_clock, still_fits, still_follows, still_memory,
+from Rattle.parts.specs use flow_stays, lacks_stay, slots_stay, stage_stays
+
+pub ruleset default_tactic = (auto, flow_stays, lacks_stay, slots_stay, stage_stays, bit_test, bit_untest, cond_bit, cond_not, cond_and, cond_or, arith_choice, extends_trans, still_clock, still_fits, still_follows, still_memory,
     still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts, one_fits,
     zero_fits)

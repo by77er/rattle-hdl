@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus //examples/crossing
+bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus //examples/crossing //examples/machine
 bazel-bin/examples/counter/counter > "$out/decade.sv"
 verilator --lint-only -Wall "$out/decade.sv"
 iverilog -g2012 -o "$out/decade" "$out/decade.sv" tests/verilog/decade_tb.sv
@@ -49,3 +49,11 @@ done
 yosys -q -p "read_verilog -sv $out/uart.sv; synth -top uart; check -assert; tee -o $out/uart.stat stat"
 yosys -q -p "read_verilog -sv $out/uart.sv; synth_ice40 -top uart; check -assert; tee -a $out/uart.stat stat"
 grep -E "Number of cells|SB_LUT4|SB_RAM40" "$out/uart.stat"
+
+# The core: its program is in its memory and the UART is its output, so the line has to carry what the program prints.
+bazel-bin/examples/machine/machine > "$out/machine.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/machine.sv"
+iverilog -g2012 -o "$out/machine" "$out/machine.sv" tests/verilog/machine_tb.sv
+vvp "$out/machine" | tee "$out/machine.log"
+grep -q "Hello, Rattle!" "$out/machine.log"
+yosys -q -p "read_verilog -sv $out/machine.sv; synth -top machine; check -assert"

@@ -1,0 +1,14 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "machine",
+    logic = "//riscv:machine",
+    deps = [
+        "//hdl",
+        "//parts",
+        "//riscv",
+        "//sim",
+        "//uart",
+        "@rattle//library/std",
+    ],
+)

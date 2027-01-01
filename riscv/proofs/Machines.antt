@@ -1,0 +1,101 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Machines ⦃this_target : ThisTarget⦄ where
+
+use Rattle.riscv.crate.needs as needs
+
+use Circuits.Circuit as logic
+from Prim.Native.Nat use ℕ, ◌+◌
+from Circuits.Growth use Extends, extends_trans, still_signal
+from std.Path use subst, sym
+from Rattle.parts.specs use HasFlow, HasSlots, LacksSlots
+from Rattle.parts.specs use flow_stays, lacks_stay, slots_stay
+
+-- The bus's three places are made before the subordinate that answers them and the manager that fills them, so
+-- each of those is told about the places as they were, and what is between is only wires.
+
+pub machine-machine-subordinate-sub-requires-clause-aw {𝓁}
+    : needs.machine-machine-subordinate-sub-requires-clause-aw-goal {𝓁}
+machine-machine-subordinate-sub-requires-clause-aw known =
+  flow_stays _ _
+    (extends_trans known.wire-always.ensures.grows
+      (extends_trans known.wire-word.ensures.grows known.wire-strobe.ensures.grows))
+    known.slots-held.ensures.has.0
+
+pub machine-machine-subordinate-sub-requires-clause-ar {𝓁}
+    : needs.machine-machine-subordinate-sub-requires-clause-ar-goal {𝓁}
+machine-machine-subordinate-sub-requires-clause-ar known =
+  flow_stays _ _
+    (extends_trans known.wire-always.ensures.grows
+      (extends_trans known.wire-word.ensures.grows known.wire-strobe.ensures.grows))
+    known.slots-held.ensures.has.2
+
+-- The write data is the word the manager holds with its strobes cut off, so its stream is half the one the places
+-- keep and half a wire.
+pub machine-machine-subordinate-sub-requires-clause-w {𝓁}
+    : needs.machine-machine-subordinate-sub-requires-clause-w-goal {𝓁}
+machine-machine-subordinate-sub-requires-clause-w known =
+  ( still_signal
+      (extends_trans known.wire-always.ensures.grows
+        (extends_trans known.wire-word.ensures.grows known.wire-strobe.ensures.grows))
+      known.slots-held.ensures.has.1.0
+  , known.slots-held.ensures.has.1.1
+  , still_signal known.wire-strobe.ensures.grows
+      (rw (known.slice-3.ensures.value) at known.wire-word.ensures.fits)
+  , rw (known.slice-3.ensures.value) at known.wire-word.ensures.at.1
+  )
+
+pub machine-machine-drive-man-requires-clause-slots {𝓁}
+    : needs.machine-machine-drive-man-requires-clause-slots-goal {𝓁}
+machine-machine-drive-man-requires-clause-slots known =
+  let up = extends_trans known.wire-always.ensures.grows
+      (extends_trans known.wire-word.ensures.grows
+        (extends_trans known.wire-strobe.ensures.grows known.subordinate-sub.ensures.grows)) in
+  let same = known.slots-held.ensures.has.0.3 in
+  ( subst (λ n. HasSlots known.borrow-subordinate.new known.slots-held.result n) (sym same)
+      (slots_stay known.slots-held.result 1 up known.slots-held.ensures.has)
+  , subst (λ n. LacksSlots known.borrow-subordinate.new known.slots-held.result n) (sym same)
+      (lacks_stay known.slots-held.result 1 up known.slots-held.ensures.lacks)
+  )
+
+-- The request is two wires of the core's: whether a store lands on the door, and the word it puts there.
+pub machine-machine-drive-man-requires-clause-request {𝓁}
+    : needs.machine-machine-drive-man-requires-clause-request-goal {𝓁}
+machine-machine-drive-man-requires-clause-request known =
+  let rest = extends_trans known.slots-held.ensures.grows
+      (extends_trans known.wire-always.ensures.grows
+        (extends_trans known.wire-word.ensures.grows
+          (extends_trans known.wire-strobe.ensures.grows known.subordinate-sub.ensures.grows))) in
+
+  subst
+    (λ n. HasFlow known.borrow-subordinate.new
+        (record { valid = known.wire-asking.result; «data» = known.wire-request.result }) (37 + n)
+      × logic.IsWidth n)
+    (sym known.slots-held.ensures.has.0.3)
+  ( ( still_signal (extends_trans known.wire-request.ensures.grows rest)
+        (rw (known.mux-2.ensures.value, known.mux.ensures.value, known.get-4.ensures.value,
+          known.wire-last.ensures.at.1, known.equal.ensures.value)
+        at known.wire-asking.ensures.fits)
+    , rw (known.mux-2.ensures.value, known.mux.ensures.value, known.get-4.ensures.value,
+          known.wire-last.ensures.at.1, known.equal.ensures.value)
+        at known.wire-asking.ensures.at.1
+    , still_signal rest (rw (known.join-2.ensures.value, known.join.ensures.value, known.lit-4.ensures.value,
+          known.slice-2.ensures.value, known.lit-5.ensures.value) at known.wire-request.ensures.fits)
+    , rw (known.join-2.ensures.value, known.join.ensures.value, known.lit-4.ensures.value,
+        known.slice-2.ensures.value, known.lit-5.ensures.value) at known.wire-request.ensures.at.1
+    )
+  , (omega, omega)
+  )
+
+pub machine-machine-returns-clause-grows {𝓁} : needs.machine-machine-returns-clause-grows-goal {𝓁}
+machine-machine-returns-clause-grows known =
+  extends_trans known.core-base.ensures.grows
+    (extends_trans known.wire-last.ensures.grows
+      (extends_trans known.wire-asking.ensures.grows
+        (extends_trans known.wire-request.ensures.grows
+          (extends_trans known.slots-held.ensures.grows
+            (extends_trans known.wire-always.ensures.grows
+              (extends_trans known.wire-word.ensures.grows
+                (extends_trans known.wire-strobe.ensures.grows
+                  (extends_trans known.subordinate-sub.ensures.grows
+                    (extends_trans known.drive-man.ensures.grows
+                      known.sender-sent.ensures.grows)))))))))

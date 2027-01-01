@@ -163,6 +163,8 @@ pub record HasWorks (c : Circuit) (w : core-Works) : Type 0 where
   pub fetch : Has c w.fetch 1
   pub writes : Has c w.writes 1
   pub written : Has c w.written 32
+  pub stores : Has c w.stores 1
+  pub second : Has c w.second 32
 
 -- The instruction the core is running, and the words its two registers hold.
 abbrev pub instruction : Moment → core-Base → ℕ
@@ -201,6 +203,8 @@ pub record WorksShow (now : Moment) (b : core-Base) (w : core-Works) : Type 0 wh
   pub written : now.value w.written.index
       ≡ put (store_strobe (funct3 (instruction now b)) (now.value w.address.index))
         (store_value (funct3 (instruction now b)) (second_of now b)) (now.value b.held.index)
+  pub stores : now.value w.stores.index ≡ cond (eqb (opcode (instruction now b)) op_store) 1 0
+  pub second : now.value w.second.index ≡ second_of now b
 
 -- The machine the core stands for at that moment: where it is, what its register file holds and what its memory
 -- holds. What register 0 holds does not matter, since every reading of it gives 0.

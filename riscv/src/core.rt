@@ -661,6 +661,10 @@ pub struct Works {
     pub writes: Signal,
     /// The word a store puts back, the bytes it does not write left as they were.
     pub written: Signal,
+    /// 1 when the instruction is a store.
+    pub stores: Signal,
+    /// The word the second register holds, which is the word a store writes.
+    pub second: Signal,
 }
 
 
@@ -801,7 +805,7 @@ pub fn works(circuit: &mut Circuit, base: Base, f: Fields, k: Kinds, places: u32
     let (stall, go, fetch) = control(circuit, base, k, places);
     let writes = writing(circuit, base, f, k, places);
     let written = stored(circuit, base, f, address, second, places);
-    Works { address, result, place, stall, go, fetch, writes, written }
+    Works { address, result, place, stall, go, fetch, writes, written, stores: k.store, second }
 }
 
 /// The two flags: the core is running from the first clock on, and a load or a store that has asked the memory for

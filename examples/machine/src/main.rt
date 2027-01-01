@@ -1,0 +1,205 @@
+//! A RISC-V machine that prints: the core runs a program that stores bytes at the door of its memory, the bus
+//! carries each byte to the UART, and the UART sends it on the line.
+//!
+//! The SystemVerilog goes to stdout. `machine FILE` also writes a dump of the waves to FILE. The exit code says
+//! whether the line carried the text the program meant to print, read back as a reader of the line would.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use riscv::machine::machine;
+use sim::run::Run;
+use sim::vcd;
+use std::io::Write;
+
+ghost { from native.List use get_or };
+
+/// How many bits of word address the memory has, how many clocks each bit on the line takes, the byte address of
+/// the door onto the bus, which is the last word of the memory, how many letters the program prints, and how many
+/// clocks the run is.
+const PLACES: u32 = 9;
+const PERIOD: u64 = 2;
+const DOOR: u64 = 2044;
+const LETTERS: usize = 15;
+const CLOCKS: usize = 1800;
+
+/// An instruction with a register, a register and a small number.
+fn with_number(imm: u64, rs1: u64, funct3: u64, rd: u64, opcode: u64) -> u64
+    requires fields { imm < 4096 × rs1 < 32 × funct3 < 8 × rd < 32 × opcode < 128 }
+    ensures small { result < 2 ^ 32 }
+{
+    ((imm % 4096) * 1048576) + (rs1 * 32768) + (funct3 * 4096) + (rd * 128) + opcode
+}
+
+/// A store: the number is split around the registers.
+fn store(imm: u64, rs2: u64, rs1: u64, funct3: u64) -> u64
+    requires fields { imm < 4096 × rs2 < 32 × rs1 < 32 × funct3 < 8 }
+    ensures small { result < 2 ^ 32 }
+{
+    let low = imm % 32;
+    let high = (imm % 4096) / 32;
+    (high * 33554432) + (rs2 * 1048576) + (rs1 * 32768) + (funct3 * 4096) + (low * 128) + 35
+}
+
+/// A branch: the number counts bytes, and is split into four pieces.
+fn branch(imm: u64, rs2: u64, rs1: u64, funct3: u64) -> u64
+    requires fields { imm < 8192 × rs2 < 32 × rs1 < 32 × funct3 < 8 }
+    ensures small { result < 2 ^ 32 }
+{
+    let off = imm % 8192;
+    let top = off / 4096;
+    let eleven = (off / 2048) % 2;
+    let high = (off / 32) % 64;
+    let low = (off / 2) % 16;
+    (top * 2147483648) + (high * 33554432) + (rs2 * 1048576) + (rs1 * 32768) + (funct3 * 4096)
+        + (low * 256) + (eleven * 128) + 99
+}
+
+/// Puts one word at the end, where every word so far is one the memory can hold.
+fn note(words: &mut Vec<u64>, value: u64)
+    requires small { (place : ℕ) → get_or words.old place 0 < 2 ^ 32 }
+    requires value { value < 2 ^ 32 }
+    ensures small { (place : ℕ) → get_or words.new place 0 < 2 ^ 32 }
+{
+    words.push(value);
+}
+
+/// The program: puts the door in x1, then for each letter sets x2, stores it, and waits long enough for the line to
+/// carry it. It spins where the letters run out.
+///
+/// The first byte it sends is a throwaway. The simulator starts every flop at 0, as a part without a reset would,
+/// so the line begins low, and nothing can be read from it until a frame has left it idle, which is high.
+fn program(text: &[u64]) -> Vec<u64>
+    ensures small { (place : ℕ) → get_or result place 0 < 2 ^ 32 }
+{
+    let mut words = Vec::new();
+    note(&mut words, with_number(DOOR, 0, 0, 1, 19));
+    letter(255, &mut words);
+    letters(text, 0, &mut words);
+    note(&mut words, 111);
+    words
+}
+
+/// The five words that print the i-th letter, and then the rest of them: set x2 to the letter, store it at the
+/// door, and count down from 24 so that the line has time to carry it.
+fn letters(text: &[u64], i: usize, words: &mut Vec<u64>)
+    requires small { (place : ℕ) → get_or words.old place 0 < 2 ^ 32 }
+    ensures small { (place : ℕ) → get_or words.new place 0 < 2 ^ 32 }
+{
+    if i < text.len() && i < LETTERS {
+        letter(text[i] % 256, words);
+        letters(text, i + 1, words);
+    }
+}
+
+/// The five words that print one letter.
+fn letter(byte: u64, words: &mut Vec<u64>)
+    requires byte { byte < 256 }
+    requires small { (place : ℕ) → get_or words.old place 0 < 2 ^ 32 }
+    ensures small { (place : ℕ) → get_or words.new place 0 < 2 ^ 32 }
+{
+    note(words, with_number(byte, 0, 0, 2, 19));
+    note(words, store(0, 2, 1, 0));
+    note(words, with_number(24, 0, 0, 3, 19));
+    note(words, with_number(4095, 3, 0, 3, 19));
+    note(words, branch(8188, 0, 3, 1));
+}
+
+/// The bytes a reader of the line would make of what it carried: a low start bit, eight bits lowest first, then a
+/// high stop bit, each bit held for `PERIOD` clocks. Each bit is read at the middle of its time.
+///
+/// The simulator starts every flop at 0, as a part without a reset would, so the line begins low. A reader waits
+/// for it to be idle, which is high, before it looks for a start bit, and so does this.
+fn read_line(bits: &[u64]) -> Vec<u64> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut idle = false;
+    while i < CLOCKS && !idle {
+        if i < bits.len() && bits[i] == 1 {
+            idle = true;
+        } else {
+            i += 1;
+        }
+    }
+    while i < CLOCKS {
+        if i < bits.len() && bits[i] == 0 {
+            let mut byte = 0;
+            let mut k = 0;
+            let mut whole = true;
+            while k < 8 {
+                let at = i + (PERIOD / 2 + (8 - k) * PERIOD) as usize;
+                if at < bits.len() {
+                    byte = (byte % 128) * 2 + bits[at] % 2;
+                } else {
+                    whole = false;
+                }
+                k += 1;
+            }
+            if whole {
+                out.push(byte);
+            }
+            i += (10 * PERIOD) as usize;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Whether two runs of bytes are the same.
+fn same(said: &[u64], meant: &[u64]) -> bool {
+    let mut alike = said.len() == meant.len();
+    let mut i = 0;
+    while i < LETTERS {
+        if i < said.len() && i < meant.len() && said[i] != meant[i] {
+            alike = false;
+        }
+        i += 1;
+    }
+    alike
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let text: Vec<u64> = vec![72, 101, 108, 108, 111, 44, 32, 82, 97, 116, 116, 108, 101, 33, 10];
+    let mut circuit = Circuit::new();
+    let built = machine(&mut circuit, PLACES, PERIOD, program(&text));
+    circuit.output("line", built.line.get());
+    circuit.output("idle", built.idle.get());
+    circuit.output("room", built.room.get());
+    match verilog::write(&circuit, "machine") {
+        Err(_) => return 2,
+        Ok(written) => match std::io::stdout().write_all(&written) {
+            Err(_) => return 1,
+            Ok(()) => (),
+        },
+    }
+    let line = built.line.index;
+    let place = built.base.pc.index;
+    match Run::new(circuit) {
+        None => 3,
+        Some(mut run) => {
+            let mut dump = vcd::head(&run, "machine");
+            let mut bits = Vec::new();
+            let mut time = 0;
+            while time < CLOCKS {
+                vcd::sample(&run, time as u64, &mut dump);
+                bits.push(run.value(line));
+                run.cycle();
+                time += 1;
+            }
+            eprintln!("the core stopped at {}", run.value(place));
+            let said = read_line(&bits);
+            eprintln!("the line said {:?}", said);
+            match std::env::args().nth(1) {
+                None => (),
+                Some(path) => match std::fs::write(path, &dump) {
+                    Err(_) => return 4,
+                    Ok(()) => (),
+                },
+            }
+            if same(&said, &text) { 0 } else { 5 }
+        }
+    }
+}

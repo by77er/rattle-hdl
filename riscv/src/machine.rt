@@ -1,0 +1,84 @@
+//! The whole machine: the core, a bus, and a UART at the end of it.
+//!
+//! The last word of the core's memory is a door onto an AXI4-Lite bus. A store there is turned into a write that
+//! goes over the bus to a subordinate of two words, and the UART sends the low byte of each word that lands in it.
+//! So a program prints by storing bytes at that address, and the line carries them out of the circuit.
+
+use crate::core::{Base, Works, core};
+use hdl::circuit::{Circuit, Signal};
+use hdl::expr::{equal, join, lit, mux, not, slice};
+use parts::axi::{drive, slots, subordinate};
+use parts::flow::Flow;
+use uart::send::sender;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+ghost { from native.List use get_or };
+
+/// A core with a line of its own.
+#[derive(Clone, Copy)]
+pub struct Machine {
+    /// What the core keeps.
+    pub base: Base,
+    /// What a clock of the core works out.
+    pub works: Works,
+    /// The line the UART sends on.
+    pub line: Signal,
+    /// 1 when the UART has nothing to send.
+    pub idle: Signal,
+    /// 1 when the bus can take another byte.
+    pub room: Signal,
+}
+
+/// The machine: `places` bits of word address for the memory, `period` clocks for each bit on the line, and
+/// `program` the words the memory holds when the circuit is made.
+pub fn machine(circuit: &mut Circuit, places: u32, period: u64, program: Vec<u64>) -> Machine
+    requires places { 0 < places × places ≤ 30 }
+    requires period { 0 < period }
+    requires words { (place : ℕ) → get_or program place 0 < 2 ^ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.line.index ≡ Some 1 × result.line.bits ≡ 1
+        × logic.signal_bits circuit.new result.idle.index ≡ Some 1 × result.idle.bits ≡ 1
+        × logic.signal_bits circuit.new result.room.index ≡ Some 1 × result.room.bits ≡ 1
+    }
+{
+    let (base, works) = core(circuit, places, program);
+    let last = circuit.wire("door", equal(not(slice(works.address.get(), 2, places)), lit(places, 0)));
+    let asking = circuit.wire(
+        "asking",
+        mux(works.go.get(), mux(works.stores.get(), last.get(), lit(1, 0)), lit(1, 0)),
+    );
+    let request = circuit.wire(
+        "request",
+        join(lit(5, 31), join(slice(works.second.get(), 0, 32), lit(1, 0))),
+    );
+    let held = slots(circuit, "port", 1);
+    let always = circuit.wire("always", lit(1, 1));
+    let word = circuit.wire("wdata", slice(held.w.data.get(), 0, 32));
+    let strobe = circuit.wire("wstrb", slice(held.w.data.get(), 32, 4));
+    let sub = subordinate(
+        circuit,
+        "page",
+        1,
+        held.aw,
+        Flow { valid: held.w.valid, data: word },
+        strobe,
+        always,
+        held.ar,
+        always,
+    );
+    let man = drive(
+        circuit,
+        held,
+        Flow { valid: asking, data: request },
+        sub.awready,
+        sub.wready,
+        sub.arready,
+        sub.b,
+        sub.r,
+    );
+    let sent = sender(circuit, period, sub.writing.get(), slice(sub.value.get(), 0, 8));
+    Machine { base, works, line: sent.line, idle: sent.idle, room: man.ready }
+}

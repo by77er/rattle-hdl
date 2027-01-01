@@ -75,7 +75,7 @@ code_text (test op a b) = ascii "(" ++ code_text a ++ test_sign op ++ code_text 
 code_text (choose when then otherwise) =
   ascii "(" ++ code_text when ++ ascii " ? " ++ code_text then ++ ascii " : " ++ code_text otherwise ++ ascii ")"
 code_text (join high low) = ascii "{" ++ code_text high ++ ascii ", " ++ code_text low ++ ascii "}"
-code_text (cast bits a) = decimal bits ++ ascii "'(" ++ code_text a ++ ascii ")"
+code_text (cast bits a) = ascii "(" ++ decimal bits ++ ascii "'(" ++ code_text a ++ ascii "))"
 code_text (shift way a amount) = ascii "(" ++ code_text a ++ shift_sign way ++ code_text amount ++ ascii ")"
 
 -- `logic [7:0] `
@@ -95,9 +95,16 @@ words_text n bits i (w ∷ rest) =
 abbrev pub memory_text : Name → (bits places : ℕ) → List ℕ
 memory_text n bits places = ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" ++ decimal (2 ^ places - 1) ++ ascii "];\n"
 
-abbrev pub first_text : Name → (bits : ℕ) → Option (List ℕ) → List ℕ
-first_text _ _ none = []
-first_text n bits (some first) = ascii "  initial begin\n" ++ words_text n bits 0 first ++ ascii "  end\n"
+-- A memory starts at zeros, which is what a run of it starts from, and then takes the words it was given.
+abbrev pub fill_text : Name → (places : ℕ) → List ℕ
+fill_text n places =
+  ascii "    for (int place = 0; place < " ++ decimal (2 ^ places) ++ ascii "; place = place + 1) "
+  ++ n ++ ascii "[place] = 0;\n"
+
+abbrev pub first_text : Name → (bits places : ℕ) → Option (List ℕ) → List ℕ
+first_text n _ places none = ascii "  initial begin\n" ++ fill_text n places ++ ascii "  end\n"
+first_text n bits places (some first) =
+  ascii "  initial begin\n" ++ fill_text n places ++ words_text n bits 0 first ++ ascii "  end\n"
 
 -- What a write says, after its clock's edge.
 abbrev pub write_text : Name → (enable address value : Code) → List ℕ
@@ -107,7 +114,7 @@ write_text n enable address value =
 
 abbrev pub statement_text : Statement → List ℕ
 statement_text (declare bits n) = ascii "  " ++ logic_text bits ++ n ++ ascii ";\n"
-statement_text (declare_memory bits places n first) = memory_text n bits places ++ first_text n bits first
+statement_text (declare_memory bits places n first) = memory_text n bits places ++ first_text n bits places first
 statement_text (assign n a) = ascii "  assign " ++ n ++ ascii " = " ++ code_text a ++ ascii ";\n"
 statement_text (clocked k n none a) = edge_text k ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
 statement_text (clocked k n (some first) a) =

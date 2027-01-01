@@ -186,6 +186,14 @@ core-works-returns-clause-at known =
     fetch = has_stays known.control-stall.result.2 1 (extends_trans g8 (g9)) known.control-stall.ensures.at.2;
     writes = has_stays known.writing-writes.result 1 (g9) known.writing-writes.ensures.at;
     written = known.stored-written.ensures.at;
+    stores = has_stays known.args.k.store 1
+      (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9)))))))))
+      known.requires.fields.1.store;
+    second = has_stays known.reads-first.result.1 32
+      (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6
+        (extends_trans g7 (extends_trans g8 (g9))))))))
+      known.reads-first.ensures.at.1;
   }
 
 pub core-works-returns-clause-shows {𝓁} : needs.core-works-returns-clause-shows-goal {𝓁}
@@ -227,6 +235,8 @@ core-works-returns-clause-shows known = λ now settled fields kinds.
     fetch = control_show.2;
     writes = known.writing-writes.ensures.shows now s8 fields.rd kinds;
     written = rw (fields.funct3, second_is) at stored_show;
+    stores = kinds.store;
+    second = second_is;
   }
 
 -- Where the core goes next is worked out on a wire, and both the place and the instruction read out for the next
