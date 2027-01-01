@@ -27,6 +27,7 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
 | [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
+| [`riscv/`](riscv/src) | An RV32I core, proved against what the instructions mean, with a bus and the UART around it |
 | [`examples/`](examples) | A decade counter, the UART, a small memory, the counter as gates and a flag sampled between two clocks, written out as SystemVerilog, and the counter and a bus run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
@@ -87,7 +88,11 @@ There are no Bazel tests: building a library checks its proofs.
 | A signal of one clock read in another settles. | Assumed, as metastability is. The writer refuses such a circuit unless what is read is a bare register or memory, the sample into a synchroniser |
 | What was written out reads no signal of another clock, except such a sample. | Proved: `Writable` asks for it, and `verilog::write` works the marks out and checks them |
 | The first flop of a synchroniser settles within a clock. | Assumed. The circuit's meaning has no metastability in it |
-| Timing, power, and the synthesis tool itself. | Neither proved nor tested |
+| The core does to the pc, to every register and to every word of memory exactly what the instruction means, on each clock, or leaves all three as they were. | Proved in [`Cores.antt`](riscv/proofs/Cores.antt), for the instructions it has: RV32I without the fences, the counters and the system instructions |
+| It goes on: a load waits one clock, anything else takes one, and the clock after a store it is running again. | Proved, as the same theorem's `waited`, `running` and `soon` |
+| The pc and every address stay inside the memory, and a store does not write the word the next fetch reads. | Assumed of the moment, as [`Inside`](riscv/specs/Lib.antt) asks. A misaligned load or store is not trapped: the address is cut down to a word |
+| A program the core runs prints through the bus and the UART onto the line. | Tested by `examples/machine`, in the simulator and by Icarus Verilog on the SystemVerilog it writes out |
+| Timing, power, and the synthesis tool itself. | Neither proved nor tested. A closed circuit, with its program inside it and no input but the clock and the reset, is folded away by `synth`; see the handoff |
 
 Proofs are only as good as Rattle and AnTT, which check them. Both are research projects too.
 

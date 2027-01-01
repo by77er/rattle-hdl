@@ -50,7 +50,19 @@ Done:
 - Memories that start with known words, section 4's third point: `memory_with`, an `initial` block in the written text, and
   `Made`, what the circuit says of the moment it is made, proved of that text by `made` in `logic/src/Faithful.antt`.
 
-In progress: nothing. The last thing done was the rest of the library; the next is the core, section 8.
+- A RISC-V core, most of section 8 (`riscv/`, `examples/machine`): RV32I without the fences, the counters and the system
+  instructions, in one clock per instruction with a clock lost to each load. `logic/src/Risc.antt` is what the instructions
+  mean, as a `State` of pc, registers and memory and a `step` of it. `core.rt` builds it: `state` makes the registers and the
+  two memories, `fields` and `kinds` take the instruction apart, `works` computes the address, the result and where to go, and
+  `wiring` drives it all. `specs.Runs` is the theorem, proved in `riscv/proofs/Cores.antt`: on every clock the core either
+  steps the model exactly -- pc, every register and every word of memory -- or keeps everything, it is never stuck for more
+  than the one clock a load waits, and a clock after a store it is running again. `machine.rt` puts a bus and the UART around
+  it, and `examples/machine` prints "Hello, Rattle!" through the line.
+  **What is assumed, and said in `specs.Inside`:** the pc and every address stay inside the memory, and a store never writes
+  the word the next fetch reads. Misaligned loads and stores are defined, not trapped: the address is cut down to a word.
+  **What is left:** the official `riscv-tests`, `riscv-formal` on the SystemVerilog, and size and speed from an FPGA flow.
+
+In progress: section 8's core runs and is proved; what is left of it is the outside checks and the numbers.
 
 ## What to build, in order
 
@@ -177,14 +189,17 @@ covers what the core wants.
 
 ### 8. A RISC-V core
 
-- RV32I, in order, pipelined. It has to use the features for real: modules, clocked memories, bundles, the bus, and the UART as its
-  output, so that a program can print through it. Use a second clock where that makes sense.
-- Prove it against a meaning of RV32I instruction by instruction, including that it makes progress, and not only that it never does
-  something wrong. Look for a formal RISC-V model in AnTT or Rattle before writing one. Rattle's checkout has an x86 model in
-  `x86-model`, which shows the style.
-- Test it with the official `riscv-tests` if they are available, and with `riscv-formal` on the SystemVerilog as an independent check.
-- Synthesise it for a real FPGA family, and report size and speed from the tools as estimates. Running it on a board needs
-  hardware, and that is the owner's to do.
+Done: the core, its proof, and a program printing through the UART. What is left:
+
+- The official `riscv-tests`, and `riscv-formal` on the SystemVerilog as an independent check.
+- Size and speed from an FPGA flow. **Watch out:** the machine has no inputs at all -- its program is in its memory and the only
+  ports are the clock, the reset and the line -- so `synth` and `synth_ice40` fold the whole of it away (36 cells, and the line
+  never moves in Icarus on that netlist). `prep` and `memory_map` keep it (3572 cells), and the RTL itself is right: Icarus on
+  the written SystemVerilog prints the text. A number worth quoting wants a top with a real memory port, which waits on modules
+  and interfaces, or a flow that leaves `opt_dff` out.
+- Instances of modules, once section 3 is in, and a second clock, once the crossing parts are. Neither makes sense yet: every
+  memory and register is on the one clock, and the UART's own divider is what slows the line.
+- No formal RV32I model was found in AnTT or Rattle, so `logic/src/Risc.antt` is written here, in the style of `x86-model`.
 
 If parts are done side by side, keep sections 2 to 5 in one pair of hands until their interfaces are settled.
 
