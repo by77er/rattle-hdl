@@ -202,5 +202,9 @@ proper_item c sound i (memory _ _ _ _ _) at = let (w, _, within, _, _) = sound i
 proper_item c sound i (drive _ _ _) at = tt
 proper_item c sound i (write _ _ _ _ _) at = tt
 
+-- The same, for the top bit of a word of up to 64 bits.
+pub half_fits : (p : ℕ) → p < 64 → 1 * 2 ^ p % 2 ^ 64 ≡ 2 ^ p
+half_fits p h = grind only (two-pow-lt-two-pow p 64 omega)
+
 pub power_fits : (p : ℕ) → p ≤ 32 → 1 * 2 ^ p % 2 ^ 64 ≡ 2 ^ p
 power_fits p h = grind only (two-pow-lt-two-pow p 64 omega)

@@ -1,0 +1,38 @@
+//! Reading a word as a signed number, in two's complement.
+
+use crate::circuit::Signal;
+use crate::connect::{bit, ones, zeros};
+use crate::expr::{less, lit, mux, not, plus, right, Expr};
+
+ghost { use Circuits.Expr as logic };
+
+/// Is `a` less than `b`, with both read as two's complement? Half the range is added to each, which turns the signed
+/// order into the plain one; `Circuits.Signed.less_signed_means` says what it computes.
+pub fn less_signed(bits: u32, a: Expr, b: Expr) -> Expr
+    requires { 0 < bits × bits ≤ 64 }
+    ensures {
+        result ≡ logic.test logic.less (logic.math logic.add a (logic.literal bits (2 ^ (bits - 1))))
+            (logic.math logic.add b (logic.literal bits (2 ^ (bits - 1))))
+    }
+{
+    let half = 1u64 << (bits - 1);
+    less(plus(a, lit(bits, half)), plus(b, lit(bits, half)))
+}
+
+/// `a`, read as two's complement, shifted right by `amount`, with the sign carried into the top. The top bits are
+/// added, not joined, since the two parts of the word do not meet.
+pub fn right_signed(a: Signal, amount: Signal) -> Expr
+    requires { 0 < a.bits × a.bits ≤ 65536 }
+    ensures {
+        result ≡ logic.math logic.add
+            (logic.shift logic.right (logic.signal a.bits a.index) (logic.signal amount.bits amount.index))
+            (logic.choose (logic.slice (a.bits - 1) 1 (logic.signal a.bits a.index))
+                (logic.invert (logic.shift logic.right (logic.invert (logic.literal a.bits 0))
+                    (logic.signal amount.bits amount.index)))
+                (logic.literal a.bits 0))
+    }
+{
+    let sign = bit(a.get(), a.bits - 1);
+    let top = not(right(ones(a.bits), amount.get()));
+    plus(right(a.get(), amount.get()), mux(sign, top, zeros(a.bits)))
+}

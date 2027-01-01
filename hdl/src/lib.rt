@@ -6,5 +6,6 @@
 pub mod expr;
 pub mod circuit;
 pub mod connect;
+pub mod signed;
 pub mod ops;
 pub mod verilog;

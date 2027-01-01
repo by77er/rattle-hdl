@@ -1,0 +1,89 @@
+-- Reading a word as a signed number, in two s complement, and the comparison that goes with it.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use ltb, ltb-eq-false_iff, ltb-eq-true_iff
+from Circuits.Expr use Expr, Moment, add, less, literal, math, meaning, test, width
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from native.Int use diff, linear, ℤ, ◌<◌ as ◌<ℤ◌
+from native.Nat use mod-eq-sub-mod, mod-eq_of_lt, one-le-pow, pow-succ'
+from std.Logic use ◌↔◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What a word of that many bits stands for, read as a signed number: the top bit takes the whole range away.
+abbrev pub signed : (bits word : ℕ) → ℤ
+signed bits word = diff word (cond (ltb word (2 ^ (bits - 1))) 0 (2 ^ bits))
+
+-- Half the range, added to a word, wraps to its distance from the middle.
+pub wrapped : (half word : ℕ) → 0 < half → word < 2 * half
+    → (word + half) % (2 * half) ≡ cond (ltb word half) (word + half) (word - half)
+wrapped half word positive fits = by (ltb word half) refl
+  where
+    by : (t : Bool) → ltb word half ≡ t → (word + half) % (2 * half) ≡ cond t (word + half) (word - half)
+    by true is =
+      let below : word < half = (ltb-eq-true_iff word half).0 is in
+      mod-eq_of_lt omega
+    by false is =
+      let above : half ≤ word = (ltb-eq-false_iff word half).0 is in
+      let same : word + half - 2 * half ≡ word - half = omega in
+      mod-eq-sub-mod omega ∙ ap (λ x. x % (2 * half)) same ∙ mod-eq_of_lt omega
+
+-- Comparing two words with half the range added to each is comparing the signed numbers they stand for.
+pub half_less : (half a b : ℕ) → 0 < half → a < 2 * half → b < 2 * half
+    → ((a + half) % (2 * half) < (b + half) % (2 * half))
+      ↔ (diff a (cond (ltb a half) 0 (2 * half)) <ℤ diff b (cond (ltb b half) 0 (2 * half)))
+half_less half a b positive fits_a fits_b =
+  rw (wrapped half a positive fits_a) (rw (wrapped half b positive fits_b) (by (ltb a half) refl (ltb b half) refl))
+  where
+    by : (s : Bool) → ltb a half ≡ s → (t : Bool) → ltb b half ≡ t
+        → (cond s (a + half) (a - half) < cond t (b + half) (b - half))
+          ↔ (diff a (cond s 0 (2 * half)) <ℤ diff b (cond t 0 (2 * half)))
+    by true pa true pb = omega linear
+    by true pa false pb =
+      let below : a < half = (ltb-eq-true_iff a half).0 pa in
+      let above : half ≤ b = (ltb-eq-false_iff b half).0 pb in
+      omega linear
+    by false pa true pb =
+      let above : half ≤ a = (ltb-eq-false_iff a half).0 pa in
+      let below : b < half = (ltb-eq-true_iff b half).0 pb in
+      omega linear
+    by false pa false pb =
+      let above_a : half ≤ a = (ltb-eq-false_iff a half).0 pa in
+      let above_b : half ≤ b = (ltb-eq-false_iff b half).0 pb in
+      omega linear
+
+-- The same, said of a word of so many bits: adding half the range is what the circuit does.
+pub signed_less : (bits a b : ℕ) → 0 < bits → a < 2 ^ bits → b < 2 ^ bits
+    → ((a + 2 ^ (bits - 1)) % 2 ^ bits < (b + 2 ^ (bits - 1)) % 2 ^ bits)
+      ↔ (signed bits a <ℤ signed bits b)
+signed_less bits a b positive fits_a fits_b =
+  let same : 2 ^ bits ≡ 2 * 2 ^ (bits - 1) = halves bits positive in
+  let room : 1 ≤ 2 ^ (bits - 1) = one-le-pow (bits - 1) 2 omega in
+  rw (same) (half_less (2 ^ (bits - 1)) a b omega (rw (sym same) fits_a) (rw (sym same) fits_b))
+  where
+    step : (k : ℕ) → suc k - 1 ≡ k
+    step _ = omega
+
+    halves : (bits : ℕ) → 0 < bits → 2 ^ bits ≡ 2 * 2 ^ (bits - 1)
+    halves zero none = absurd omega
+    halves (suc k) _ = rw (step k) (pow-succ' 2 k)
+
+-- A one-bit test reads as true exactly when it holds.
+pub tested : (u v : ℕ) → (eqb (cond (ltb u v) 1 0) 1 ≡ true) ↔ (u < v)
+tested u v = grind
+
+-- What the circuit's signed comparison says: the words, each with half the range added, compared without sign.
+pub less_signed_means : (bits : ℕ) (a b : Expr) (now : Moment) → 0 < bits → width a ≡ bits → width b ≡ bits
+    → meaning now a < 2 ^ bits → meaning now b < 2 ^ bits
+    → (eqb (meaning now (test less (math add a (literal bits (2 ^ (bits - 1))))
+        (math add b (literal bits (2 ^ (bits - 1)))))) 1 ≡ true)
+      ↔ (signed bits (meaning now a) <ℤ signed bits (meaning now b))
+less_signed_means bits a b now positive wa wb fits_a fits_b =
+  rw (wa) (rw (wb) (both (meaning now a) (meaning now b) fits_a fits_b))
+  where
+    both : (x y : ℕ) → x < 2 ^ bits → y < 2 ^ bits
+        → (eqb (cond (ltb ((x + 2 ^ (bits - 1)) % 2 ^ bits) ((y + 2 ^ (bits - 1)) % 2 ^ bits)) 1 0) 1 ≡ true)
+          ↔ (signed bits x <ℤ signed bits y)
+    both x y fx fy =
+      let core = signed_less bits x y positive fx fy in
+      ((λ h. core.0 ((tested _ _).0 h)), (λ h. (tested _ _).1 (core.1 h)))

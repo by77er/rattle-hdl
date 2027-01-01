@@ -1,7 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bounds use power_fits, proper_item, width_fits, zero_fits
+from Circuits.Bounds use half_fits, power_fits, proper_item, width_fits, zero_fits
 from Circuits.Circuit use Circuit, Complete, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
 from Circuits.Declared use is_same
 from Circuits.Expr use Choice, choose, chosen, chosen_last, width
@@ -22,7 +22,7 @@ from std.Path use refl, subst, sym, ap, ◌∙◌, ◌≡◌
 from std.Logic use ◌⊎◌, inl, inr
 
 pub ruleset default_tactic = (auto, append-nil, append_assoc, sound_empty, sound_grows, at_end, grows, last_clock, last_follows, last_made, last_memory, last_memory_on, last_register, last_register_on, last_settled, last_starts, own_clock, still_clock,
-    get_elem?-eq-none, decimal_step, power_fits, zero_fits, proper_item, drop_next, at_bound, is_same, ports_text-append, body_text-append)
+    get_elem?-eq-none, decimal_step, half_fits, power_fits, zero_fits, proper_item, drop_next, at_bound, is_same, ports_text-append, body_text-append)
 
 pub verilog-taken-returns {𝓁} : needs.verilog-taken-returns-goal {𝓁}
 unfolding taken
