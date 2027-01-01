@@ -1,0 +1,27 @@
+from Circuits.Expr use Math, Shift, add, both, differ, either, left, mul, right, sub
+
+-- ---- The operators' meanings, for the impls in `src/ops.rt`. A macro's text can name only these.
+
+abbrev pub and_op : Math
+and_op = both
+
+abbrev pub or_op : Math
+or_op = either
+
+abbrev pub xor_op : Math
+xor_op = differ
+
+abbrev pub add_op : Math
+add_op = add
+
+abbrev pub sub_op : Math
+sub_op = sub
+
+abbrev pub mul_op : Math
+mul_op = mul
+
+abbrev pub left_op : Shift
+left_op = left
+
+abbrev pub right_op : Shift
+right_op = right

@@ -1,0 +1,180 @@
+//! The operators on signals and expressions, so that a circuit reads like arithmetic.
+//!
+//! Each takes an expression, a signal or a number on either side. A number becomes a literal as wide as the
+//! other operand, so `count + 1` is `count` plus a literal of `count`'s width. None of these demands that the
+//! widths agree: that is part of `Fits`, which every use of an expression asks for.
+
+use crate::circuit::Signal;
+use crate::expr::{lit, math, shift, Expr, Math, Shift};
+use std::ops::{Add, BitAnd, BitOr, BitXor, Mul, Not, Shl, Shr, Sub};
+
+ghost { use Circuits.Expr as logic };
+
+macro_rules! math_op {
+    ($Trait:ident $method:ident $Op:ident, $op:path) => {
+        impl $Trait for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.math $op a b };
+
+            fn $method(self, other: Expr) -> Expr {
+                math(Math::$Op, self, other)
+            }
+        }
+
+        impl $Trait<u64> for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.math $op a (logic.literal (logic.width a) b) };
+
+            fn $method(self, other: u64) -> Expr {
+                let bits = self.width();
+                math(Math::$Op, self, lit(bits, other))
+            }
+        }
+
+        impl $Trait<Signal> for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.math $op a (logic.signal b.bits b.index) };
+
+            fn $method(self, other: Signal) -> Expr {
+                math(Math::$Op, self, other.get())
+            }
+        }
+
+        impl $Trait<Expr> for Signal {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.math $op (logic.signal a.bits a.index) b };
+
+            fn $method(self, other: Expr) -> Expr {
+                math(Math::$Op, self.get(), other)
+            }
+        }
+
+        impl $Trait for Signal {
+            type Output = Expr;
+
+            ghost gives = {
+                λ a b result.
+                  result ≡ logic.math $op (logic.signal a.bits a.index) (logic.signal b.bits b.index)
+            };
+
+            fn $method(self, other: Signal) -> Expr {
+                math(Math::$Op, self.get(), other.get())
+            }
+        }
+
+        impl $Trait<u64> for Signal {
+            type Output = Expr;
+
+            ghost gives = {
+                λ a b result. result ≡ logic.math $op (logic.signal a.bits a.index) (logic.literal a.bits b)
+            };
+
+            fn $method(self, other: u64) -> Expr {
+                math(Math::$Op, self.get(), lit(self.bits, other))
+            }
+        }
+    };
+}
+
+macro_rules! shift_op {
+    ($Trait:ident $method:ident $Way:ident, $way:path) => {
+        impl $Trait for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.shift $way a b };
+
+            fn $method(self, other: Expr) -> Expr {
+                shift(Shift::$Way, self, other)
+            }
+        }
+
+        impl $Trait<u64> for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.shift $way a (logic.literal (logic.width a) b) };
+
+            fn $method(self, other: u64) -> Expr {
+                let bits = self.width();
+                shift(Shift::$Way, self, lit(bits, other))
+            }
+        }
+
+        impl $Trait<Signal> for Expr {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.shift $way a (logic.signal b.bits b.index) };
+
+            fn $method(self, other: Signal) -> Expr {
+                shift(Shift::$Way, self, other.get())
+            }
+        }
+
+        impl $Trait<Expr> for Signal {
+            type Output = Expr;
+
+            ghost gives = { λ a b result. result ≡ logic.shift $way (logic.signal a.bits a.index) b };
+
+            fn $method(self, other: Expr) -> Expr {
+                shift(Shift::$Way, self.get(), other)
+            }
+        }
+
+        impl $Trait for Signal {
+            type Output = Expr;
+
+            ghost gives = {
+                λ a b result.
+                  result ≡ logic.shift $way (logic.signal a.bits a.index) (logic.signal b.bits b.index)
+            };
+
+            fn $method(self, other: Signal) -> Expr {
+                shift(Shift::$Way, self.get(), other.get())
+            }
+        }
+
+        impl $Trait<u64> for Signal {
+            type Output = Expr;
+
+            ghost gives = {
+                λ a b result. result ≡ logic.shift $way (logic.signal a.bits a.index) (logic.literal a.bits b)
+            };
+
+            fn $method(self, other: u64) -> Expr {
+                shift(Shift::$Way, self.get(), lit(self.bits, other))
+            }
+        }
+    };
+}
+
+math_op!(BitAnd bitand Both, specs::and_op);
+math_op!(BitOr bitor Either, specs::or_op);
+math_op!(BitXor bitxor Differ, specs::xor_op);
+math_op!(Add add Add, specs::add_op);
+math_op!(Sub sub Sub, specs::sub_op);
+math_op!(Mul mul Mul, specs::mul_op);
+shift_op!(Shl shl Left, specs::left_op);
+shift_op!(Shr shr Right, specs::right_op);
+
+impl Not for Expr {
+    type Output = Expr;
+
+    ghost gives = { λ a result. result ≡ logic.invert a };
+
+    fn not(self) -> Expr {
+        crate::expr::not(self)
+    }
+}
+
+impl Not for Signal {
+    type Output = Expr;
+
+    ghost gives = { λ a result. result ≡ logic.invert (logic.signal a.bits a.index) };
+
+    fn not(self) -> Expr {
+        crate::expr::not(self.get())
+    }
+}
