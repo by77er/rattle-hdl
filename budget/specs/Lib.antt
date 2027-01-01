@@ -180,3 +180,4 @@ Bought old new (some m) offer taken a b wide products sums others bits wait =
   × Uses old new m.products m.sums m.others m.bits
   × (m.products ≤ products) × (m.sums ≤ sums) × (m.others ≤ others) × (m.bits ≤ bits)
   × (m.wait ≤ wait)
+  × OneBit new m.ready × OneBit new m.full × Wordy new m.product wide

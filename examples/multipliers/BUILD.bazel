@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "multipliers",
+    logic = "//hdl:circuits",
+    deps = [
+        "//budget",
+        "//hdl",
+        "//sim",
+        "@rattle//library/std",
+    ],
+)

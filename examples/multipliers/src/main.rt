@@ -1,0 +1,314 @@
+//! Picking a multiplier to fit a budget, and holding what was proved up against what the circuit does.
+//!
+//! One specification — an eight-by-eight unsigned multiply with a sixteen-bit result, offered and taken over a
+//! ready/valid handshake — and five budgets for it. A budget that allows a multiplication site buys the parallel
+//! multiplier, which answers in one clock. A budget that allows none buys the iterative one, which wants nine
+//! clocks and two and a half times the registers. A budget that allows neither buys nothing and changes nothing.
+//!
+//! Each multiplier that was bought is then run: a seeded sample of operand pairs, each offered, waited for exactly
+//! the proved number of clocks, read and taken. The four counts the proof carries are printed beside the same four
+//! counted off the circuit afterwards by the code below, which is `Circuits.Sites` written again in Rattle so that
+//! the table reports something measured rather than something read back off the proof.
+//!
+//! The counts here are operator *sites*: places in the design where an arithmetic or comparison operator is named.
+//! A site is not a cell, a sixteen-bit multiplication site is not sixteen of anything, and a synthesis tool asked
+//! to build either of these will report its own numbers about its own library, which nothing here proves anything
+//! about. What a site count is good for is exactly the question this selector asks: does the design name a
+//! multiplication, or does it name an addition and spend clocks instead?
+
+#![targets("x86_64-linux")]
+
+use budget::choose::{Multiplier, Shape, make_multiplier};
+use hdl::circuit::{Circuit, Item, Signal};
+use hdl::expr::{Expr, Math, Tree};
+use hdl::verilog;
+use sim::run::Run;
+
+use std::io::Write;
+
+ghost { use Circuits.Circuit as logic };
+ghost { from Circuits.Growth use Extends };
+
+/// The four ports a multiplier is driven through.
+#[derive(Clone, Copy)]
+struct Ports {
+    offer: Signal,
+    taken: Signal,
+    a: Signal,
+    b: Signal,
+}
+
+/// The worse of two exit codes.
+fn worse(a: u8, b: u8) -> u8 {
+    if a < b { b } else { a }
+}
+
+/// One more than a count.
+fn one_more(count: usize) -> usize {
+    count % 4294967296 + 1
+}
+
+/// Two counts added. Both are brought inside a word first, so that it is plain to the checker that nothing here
+/// runs past one; the circuits counted below hold a few dozen items, not four billion.
+fn plus(a: usize, b: usize) -> usize {
+    a % 4294967296 + b % 4294967296
+}
+
+/// How many operator sites an expression names, under each of the three kinds, counted the way
+/// `Circuits.Sites.expr_sites` counts them.
+#[unconfined]
+fn expr_sites(value: &Expr) -> (usize, usize, usize) {
+    match value.tree() {
+        Tree::Signal(_, _) => (0, 0, 0),
+        Tree::Literal(_, _) => (0, 0, 0),
+        Tree::Read(_, _, address) => expr_sites(address),
+        Tree::Invert(a) => expr_sites(a),
+        Tree::Math(op, a, b) => {
+            let (pa, sa, oa) = expr_sites(a);
+            let (pb, sb, ob) = expr_sites(b);
+            match op {
+                Math::Mul => (one_more(plus(pa, pb)), plus(sa, sb), plus(oa, ob)),
+                Math::Add => (plus(pa, pb), one_more(plus(sa, sb)), plus(oa, ob)),
+                Math::Sub => (plus(pa, pb), one_more(plus(sa, sb)), plus(oa, ob)),
+                _ => (plus(pa, pb), plus(sa, sb), one_more(plus(oa, ob))),
+            }
+        }
+        Tree::Test(_, a, b) => {
+            let (pa, sa, oa) = expr_sites(a);
+            let (pb, sb, ob) = expr_sites(b);
+            (plus(pa, pb), plus(sa, sb), one_more(plus(oa, ob)))
+        }
+        Tree::Choose(when, then, otherwise) => {
+            let (pw, sw, ow) = expr_sites(when);
+            let (pt, st, ot) = expr_sites(then);
+            let (po, so, oo) = expr_sites(otherwise);
+            (plus(pw, plus(pt, po)), plus(sw, plus(st, so)), plus(ow, plus(ot, oo)))
+        }
+        Tree::Join(high, low) => {
+            let (ph, sh, oh) = expr_sites(high);
+            let (pl, sl, ol) = expr_sites(low);
+            (plus(ph, pl), plus(sh, sl), plus(oh, ol))
+        }
+        Tree::Slice(_, _, a) => expr_sites(a),
+        Tree::Shift(_, a, b) => {
+            let (pa, sa, oa) = expr_sites(a);
+            let (pb, sb, ob) = expr_sites(b);
+            (plus(pa, pb), plus(sa, sb), one_more(plus(oa, ob)))
+        }
+    }
+}
+
+/// The three counts over a whole circuit, and the bits it holds from one clock to the next.
+#[unconfined]
+fn sites_of(circuit: &Circuit) -> (usize, usize, usize, usize) {
+    let mut products = 0;
+    let mut sums = 0;
+    let mut others = 0;
+    let mut bits = 0;
+    let mut i = 0;
+    while i < circuit.items().len() {
+        let (p, s, o) = match &circuit.items()[i] {
+            Item::Output(_, value) => expr_sites(value),
+            Item::Wire(_, value) => expr_sites(value),
+            Item::Drive(_, _, value) => expr_sites(value),
+            Item::Register(_, _, width, _) => {
+                bits = plus(bits, *width as usize) % 4294967296;
+                (0, 0, 0)
+            }
+            _ => (0, 0, 0),
+        };
+        products = plus(products, p) % 4294967296;
+        sums = plus(sums, s) % 4294967296;
+        others = plus(others, o) % 4294967296;
+        i += 1;
+    }
+    (products, sums, others, bits)
+}
+
+/// A plain linear congruential generator, enough to spread test cases about.
+fn next(seed: u64) -> u64
+    ensures { result < 2147483648 }
+{
+    (seed % 2147483648 * 1103515245 + 12345) % 2147483648
+}
+
+/// Offers one pair of operands, waits exactly the proved number of clocks, and reads the product off.
+///
+/// The handshake is the one the specification fixes: the request is accepted in the moment where `ready` and
+/// `offer` are both 1, and the product is there `wait` clocks later. Nothing here looks at `full` to decide when to
+/// read — it reads where the proof says to, and then checks that `full` agrees.
+#[unconfined]
+fn product_of(run: &mut Run, made: &Multiplier, ports: Ports, a: u64, b: u64) -> Option<u64> {
+    if !run.put(ports.offer.index, 0) {
+        return None;
+    }
+    if !run.put(ports.taken.index, 0) {
+        return None;
+    }
+    let mut idle = 0;
+    while run.value(made.ready.index) != 1 {
+        if idle > 64 {
+            return None;
+        }
+        run.cycle();
+        idle += 1;
+    }
+    if !run.put(ports.a.index, a) {
+        return None;
+    }
+    if !run.put(ports.b.index, b) {
+        return None;
+    }
+    if !run.put(ports.offer.index, 1) {
+        return None;
+    }
+    let mut left = made.wait;
+    while left > 0 {
+        run.cycle();
+        if !run.put(ports.offer.index, 0) {
+            return None;
+        }
+        left -= 1;
+    }
+    if run.value(made.full.index) != 1 {
+        return None;
+    }
+    let got = run.value(made.product.index);
+    if !run.put(ports.taken.index, 1) {
+        return None;
+    }
+    run.cycle();
+    if !run.put(ports.taken.index, 0) {
+        return None;
+    }
+    Some(got)
+}
+
+/// Runs one multiplier over a seeded sample of operand pairs. Gives how many disagreed with plain multiplication,
+/// or nothing if the circuit would not run or the product was not there when the proof said it would be.
+#[unconfined]
+fn checked(circuit: Circuit, made: &Multiplier, ports: Ports, cases: usize) -> Option<usize>
+    requires sound { logic.Sound circuit }
+{
+    match Run::new(circuit) {
+        None => None,
+        Some(mut run) => {
+            let mut wrong = 0;
+            let mut seed = 20260101;
+            let mut left = cases;
+            while left > 0 {
+                seed = next(seed);
+                let a = seed % 256;
+                seed = next(seed);
+                let b = seed % 256;
+                match product_of(&mut run, made, ports, a, b) {
+                    None => return None,
+                    Some(got) => if got != a * b { wrong = one_more(wrong); },
+                }
+                left -= 1;
+            }
+            Some(wrong)
+        }
+    }
+}
+
+/// One budget, tried. Prints its two lines of the table, runs what it bought, and gives an exit code.
+#[unconfined]
+fn trial(title: &str, products_allowed: u64, sums_allowed: u64, others_allowed: u64, bits_allowed: u64,
+         wait_allowed: u64, cases: usize) -> u8
+{
+    let mut circuit = Circuit::new();
+    let offer = circuit.input("offer", 1);
+    let taken = circuit.input("taken", 1);
+    let a = circuit.input("a", 16);
+    let b = circuit.input("b", 8);
+    let ports = Ports { offer, taken, a, b };
+    let made = make_multiplier(&mut circuit, 16, 8, 4, 8, products_allowed, sums_allowed, others_allowed,
+        bits_allowed, wait_allowed, offer, taken, a, b);
+    eprintln!("{}  budget {:>1}x {:>1}+ {:>2}? {:>3} bits {:>2} clocks", title, products_allowed,
+        sums_allowed, others_allowed, bits_allowed, wait_allowed);
+    match made {
+        None => {
+            eprintln!("    refused, {} items left standing", circuit.items().len());
+            0
+        }
+        Some(bus) => {
+            let shape = match bus.shape {
+                Shape::Fast => "parallel ",
+                Shape::Slow => "iterative",
+            };
+            let (products, sums, others, bits) = sites_of(&circuit);
+            eprintln!("    {}  proved {}x {}+ {}? {} bits {} clocks  |  measured {}x {}+ {}? {} bits",
+                shape, bus.products, bus.sums, bus.others, bus.bits, bus.wait, products, sums, others, bits);
+            if products as u64 != bus.products || sums as u64 != bus.sums || others as u64 != bus.others
+                || bits as u64 != bus.bits
+            {
+                eprintln!("    MEASURED DOES NOT MATCH PROVED");
+                return 5;
+            }
+            match checked(circuit, &bus, ports, cases) {
+                None => {
+                    eprintln!("    the simulator would not take it, or the product was late");
+                    6
+                }
+                Some(0) => {
+                    eprintln!("    every case agreed with plain multiplication");
+                    0
+                }
+                Some(count) => {
+                    eprintln!("    {} cases disagreed with plain multiplication", count);
+                    7
+                }
+            }
+        }
+    }
+}
+
+/// The multiplier a budget buys, written out as SystemVerilog on standard output.
+#[unconfined]
+fn written(products_allowed: u64) -> u8 {
+    let mut circuit = Circuit::new();
+    let offer = circuit.input("offer", 1);
+    let taken = circuit.input("taken", 1);
+    let a = circuit.input("a", 16);
+    let b = circuit.input("b", 8);
+    match make_multiplier(&mut circuit, 16, 8, 4, 8, products_allowed, 2, 9, 64, 16, offer, taken, a, b) {
+        None => 3,
+        Some(bus) => {
+            circuit.output("ready", bus.ready.get());
+            circuit.output("full", bus.full.get());
+            circuit.output("product", bus.product.get());
+            match verilog::write(&circuit, "multiplier") {
+                Err(_) => 2,
+                Ok(text) => match std::io::stdout().write_all(&text) {
+                    Err(_) => 1,
+                    Ok(()) => 0,
+                },
+            }
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    // Asked for one multiplier by name, it writes that one out and says nothing else, so that a tool can be handed
+    // both and told to prove them the same.
+    match std::env::args().nth(1) {
+        Some(text) => if text.as_str() == "parallel" { written(1) } else { written(0) },
+        None => {
+            let mut code = 0;
+            // A budget with a multiplication site in it: the parallel one, and a product every other clock.
+            code = worse(code, trial("loose     ", 1, 2, 9, 64, 16, 200));
+            // The same, with no multiplication site: the iterative one, nine clocks and more registers.
+            code = worse(code, trial("no product", 0, 2, 9, 64, 16, 200));
+            // Exactly what the iterative one costs, and no more.
+            code = worse(code, trial("exact     ", 0, 2, 9, 45, 9, 200));
+            // No multiplication site, and no patience either: neither candidate fits.
+            code = worse(code, trial("impatient ", 0, 2, 9, 64, 4, 0));
+            // Room for a multiplication site but nowhere to hold the product: neither fits.
+            code = worse(code, trial("no room   ", 1, 2, 9, 8, 16, 0));
+            if code != 0 { return code; }
+            written(1)
+        }
+    }
+}

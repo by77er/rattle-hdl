@@ -284,6 +284,7 @@ pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, ste
     }
     ensures uses { spend.Uses circuit.old circuit.new 0 2 9 (count + 1 + wide + wide + narrow) }
     ensures times { specs.Times circuit.new result.0 offer taken a b wide steps }
+    ensures at_ready { specs.OneBit circuit.new result.1 }
     ensures ready {
         (now : expr.Moment) → logic.Settled circuit.new now →
         now.value result.1.index

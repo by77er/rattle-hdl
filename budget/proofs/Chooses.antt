@@ -23,7 +23,10 @@ choose-make_multiplier-returns-then-wait_allowed-clause-chosen known =
    omega,
    omega,
    known.if-fast_bits-bits_allowed.is,
-   known.if-wait_allowed.is)
+   known.if-wait_allowed.is,
+   got.at_ready,
+   (rw (got.shape.0) at got.has.0, got.shape.0),
+   (rw (got.shape.1) at got.has.1, got.shape.1))
 
 pub choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen {𝓁}
     : needs.choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen-goal {𝓁}
@@ -36,7 +39,10 @@ choose-make_multiplier-returns-then-steps-wait_allowed-clause-chosen known =
    known.if-sums_allowed.is,
    known.if-others_allowed.is,
    known.if-slow_bits-bits_allowed.is,
-   known.if-steps-wait_allowed.is)
+   known.if-steps-wait_allowed.is,
+   got.at_ready,
+   (rw (got.shape.1) at got.has.1, got.shape.1),
+   (rw (got.shape.2) at got.has.2, got.shape.2))
 
 -- Nothing was built, so nothing was changed, and what the budget refused is these two candidates and no others.
 pub choose-make_multiplier-returns-clause-grows {𝓁}

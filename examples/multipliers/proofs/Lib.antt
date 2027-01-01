@@ -1,0 +1,39 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Growth use sound_empty,
+    extends_refl, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register,
+    still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.budget.specs use Bought
+use Rattle.multipliers.crate.needs as needs
+
+pub ruleset default_tactic = (auto, sound_empty, extends_trans, still_clock, still_fits, still_follows, still_memory_on,
+    still_register, still_register_on, still_settled, still_signal, still_starts)
+
+-- ---- The three outputs
+--
+-- The writer is handed the three signals the selector gives back, and each of them wants its width. The selector
+-- said them: `Bought`, read at `Some`, ends with what `ready`, `full` and `product` are, and there is nothing else
+-- to find out. The second and third go over items the first added, which is what `still_signal` is for.
+
+pub written-output-requires {𝓁} : needs.written-output-requires-goal {𝓁}
+unfolding Bought
+written-output-requires known =
+  let chosen = rw (known.in-Some.is) at known.make_multiplier.ensures.chosen in
+  rw (known.get.ensures.value) (rw (← chosen.7.1) at chosen.7.0)
+
+pub written-output-in-Some-requires {𝓁} : needs.written-output-in-Some-requires-goal {𝓁}
+unfolding Bought
+written-output-in-Some-requires known =
+  let chosen = rw (known.in-Some.is) at known.make_multiplier.ensures.chosen in
+  rw (known.get-in-Some.ensures.value)
+    (still_signal known.output.ensures.grows (rw (← chosen.8.1) at chosen.8.0))
+
+pub written-output-in-Some-2-requires {𝓁} : needs.written-output-in-Some-2-requires-goal {𝓁}
+unfolding Bought
+written-output-in-Some-2-requires known =
+  let chosen = rw (known.in-Some.is) at known.make_multiplier.ensures.chosen in
+  rw (known.get-in-Some-2.ensures.value)
+    (still_signal known.output-in-Some.ensures.grows
+      (still_signal known.output.ensures.grows (rw (← chosen.9.1) at chosen.9.0)))

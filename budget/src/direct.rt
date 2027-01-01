@@ -127,6 +127,7 @@ pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32,
     }
     ensures uses { spend.Uses circuit.old circuit.new 1 0 0 (1 + wide) }
     ensures times { specs.Fast circuit.new result.0 offer taken a b wide }
+    ensures at_ready { specs.OneBit circuit.new result.1 }
     ensures ready {
         (now : expr.Moment) → logic.Settled circuit.new now →
         now.value result.1.index ≡ cond (not (eqb (now.value result.0.full.index) 1)) 1 0
