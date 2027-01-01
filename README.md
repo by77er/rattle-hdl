@@ -1,0 +1,86 @@
+# rattle-hdl
+
+Hardware as a library for [Rattle](https://github.com/anthropics/rattle), in the way that [Chisel](https://www.chisel-lang.org)
+is one for Scala. An ordinary function builds a circuit as a value, and its contract says what the circuit does, clock by clock.
+The proofs are checked when the library is built. Circuits are written out as SystemVerilog.
+
+This is a research project at an early stage. Nothing it makes has run on a chip or a board yet, and every interface may change.
+
+```rust
+let mut circuit = Circuit::new();
+let enable = circuit.input("enable", 1);
+let count = counter(&mut circuit, "count", 4, 9, enable.get());
+circuit.output("value", count.get());
+verilog::write(&circuit, "decade")
+```
+
+`counter`'s contract says that on each clock the count goes up by one, or from 9 back to 0, if `enable` is 1, and else stays.
+Whoever calls it reasons from that and not from the registers inside.
+
+## What is here
+
+| Folder | |
+|---|---|
+| [`logic/`](logic/src) | What a circuit is and means, in AnTT: [expressions](logic/src/Expr.antt), [circuits](logic/src/Circuit.antt), the [SystemVerilog subset](logic/src/Verilog.antt) |
+| [`hdl/`](hdl/src) | Circuits and expressions as Rattle values, and the writer of SystemVerilog |
+| [`parts/`](parts/src) | Counters, queues, delays, synchronisers and edge detectors |
+| [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
+| [`gates/`](gates/src) | Words built from single gates. Turning whole circuits into gates isn't finished |
+| [`examples/`](examples) | A decade counter and the UART, written out as SystemVerilog |
+| [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
+
+A circuit is a list of items that only grows: ports, wires, registers, memories, and what drives them. There is one clock and
+one synchronous reset. A memory is read in the same clock and has one write port. An expression can read only what is there
+already, so a loop that no register breaks can't be built. A mismatch of widths is refused when the program is compiled.
+
+## Building
+
+It needs x86-64 Linux with AVX2, 16 GB of memory, and [Bazel](https://bazel.build) 9.3.1.
+
+```
+tools/setup.sh         # Rattle at commit 3237c1496 in ../ext/rattle, with a ready compiler
+bazel build //...      # everything, with every proof
+tests/outside.sh       # lint, simulation and synthesis: needs verilator, iverilog and yosys
+bazel-bin/examples/serial/serial 434 > uart.sv
+```
+
+`tools/setup.sh` downloads an unofficial build of the compiler and checks its hash. To build it from source instead, run
+Rattle's own `bootstrap.sh`, which takes hours. Rattle at another place can be given with
+`--override_module=rattle=/path/to/rattle/rattle`.
+
+There are no Bazel tests: building a library checks its proofs.
+
+## What is proved, tested and assumed
+
+| Claim | |
+|---|---|
+| Each part does on every clock what its contract says, for every width and depth that it allows. | Proved |
+| The queue gives its words in the order in which they came and loses none. It holds as many as it has room for. | Proved |
+| The UART's line carries exactly the words that it was given, in order, each by a stated time. | Proved against the [protocol](uart/logic/src/Line.antt), for any word size, bit length and queue size that [`Possible`](uart/specs/Lib.antt) allows |
+| It has room again within the time that one word takes. | Proved |
+| It hears every word that the line in carries and no others, from a sender whose clock may be a bit off. | Proved. [`Near`](uart/logic/src/Receive.antt) says how far off |
+| With its two lines joined, it receives exactly what it was given. | Proved, as long as no word is lost for want of room, which it shows |
+| A circuit whose registers are all driven always has a next clock, for any inputs. So no theorem holds only because nothing can happen. | Proved, in [`Runs.antt`](logic/src/Runs.antt) |
+| The writer gives exactly the text of one module, and refuses names that clash or are reserved, and registers that nothing drives. | Proved |
+| That module does on each clock what the circuit does. | Proved in [`Faithful.antt`](logic/src/Faithful.antt), for the meaning of SystemVerilog in [`Verilog.antt`](logic/src/Verilog.antt) |
+| That meaning is the standard's, and a tool reads the text as that module. | Assumed. It was written from IEEE 1800-2017 and has two values for a bit, without x and z. Nothing proves that the text can be read only one way |
+| Tools agree on the SystemVerilog. | Tested with Verilator's lint, Icarus Verilog and Yosys, by `tests/outside.sh` |
+| A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
+| The first flop of a synchroniser settles within a clock. | Assumed. The circuit's meaning has no metastability in it |
+| Timing, power, and the synthesis tool itself. | Neither proved nor tested |
+
+Proofs are only as good as Rattle and AnTT, which check them. Both are research projects too.
+
+## Credits
+
+The idea of a circuit as a value that a program builds comes from [Chisel](https://www.chisel-lang.org) and its
+[FIRRTL](https://github.com/chipsalliance/firrtl-spec), and the idea of giving hardware a small exact meaning to prove things
+about from [Kôika](https://github.com/mit-plv/koika) and its relatives. No code is copied from them.
+
+## Versioning
+
+Versions will follow [semantic versioning](https://semver.org) once there is a release. Until then anything may change.
+
+## Licence
+
+[Apache 2.0](LICENSE).
