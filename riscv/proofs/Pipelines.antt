@@ -120,21 +120,24 @@ pub pipeline-wiring_controls-wiring_edges-requires-clause-deep {𝓁} : needs.pi
 pipeline-wiring_controls-wiring_edges-requires-clause-deep known =
   let whole = extends_trans known.away_and_to-away.ensures.grows
     (extends_trans known.writes_one-any.ensures.grows
-      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+      (extends_trans known.both-writes.ensures.grows
+        (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows))) in
   deep_stays known.args.d known.args.places whole known.requires.deep
 
 pub pipeline-wiring_controls-wiring_edges-requires-clause-fields {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-fields-goal {𝓁}
 pipeline-wiring_controls-wiring_edges-requires-clause-fields known =
   let whole = extends_trans known.away_and_to-away.ensures.grows
     (extends_trans known.writes_one-any.ensures.grows
-      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+      (extends_trans known.both-writes.ensures.grows
+        (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows))) in
   fields_stay known.args.mf whole known.requires.fields.3
 
 pub pipeline-wiring_controls-wiring_edges-requires-clause-drives {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-drives-goal {𝓁}
 pipeline-wiring_controls-wiring_edges-requires-clause-drives known =
   let whole = extends_trans known.away_and_to-away.ensures.grows
     (extends_trans known.writes_one-any.ensures.grows
-      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+      (extends_trans known.both-writes.ensures.grows
+        (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows))) in
   ( drives_front_stays known.args.pc_end known.args.fetched_ends known.args.issued_ends whole
       known.requires.drives.0
   , drives_carried_stays known.args.accessing_ends whole known.requires.drives.1
@@ -146,11 +149,14 @@ pub pipeline-wiring_controls-wiring_edges-requires-clause-words {𝓁} : needs.p
 pipeline-wiring_controls-wiring_edges-requires-clause-words known =
   let whole = extends_trans known.away_and_to-away.ensures.grows
     (extends_trans known.writes_one-any.ensures.grows
-      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+      (extends_trans known.both-writes.ensures.grows
+        (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows))) in
   ( (still_signal whole known.requires.words.0.0, known.requires.words.0.1)
   , (still_signal whole known.requires.words.1.0, known.requires.words.1.1)
   , (still_signal whole known.requires.words.4.0, known.requires.words.4.1)
-  , has_stays known.both-writes.result 1 known.stall_of-stall.ensures.grows known.both-writes.ensures.at
+  , has_stays known.both-writes.result 1
+      (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows)
+      known.both-writes.ensures.at
   , (still_signal whole known.requires.words.5.0, known.requires.words.5.1)
   , (still_signal whole known.requires.words.6.0, known.requires.words.6.1)
   , (still_signal whole known.requires.words.7.0, known.requires.words.7.1)
@@ -335,10 +341,11 @@ pub pipeline-wiring_controls-wiring_edges-requires-clause-flags {𝓁} :
     needs.pipeline-wiring_controls-wiring_edges-requires-clause-flags-goal {𝓁}
 pipeline-wiring_controls-wiring_edges-requires-clause-flags known =
   let after = extends_trans known.writes_one-any.ensures.grows
-    (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows) in
+    (extends_trans known.both-writes.ensures.grows
+      (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows)) in
   let whole = extends_trans known.away_and_to-away.ensures.grows after in
   let kinds = kinds_stay known.args.xk whole known.requires.fields.2 in
-  ( known.stall_of-stall.ensures.at
+  ( has_stays known.stall_of-stall.result 1 known.show_execute.ensures.grows known.stall_of-stall.ensures.at
   , (still_signal after known.away_and_to-away.ensures.at.0.0, known.away_and_to-away.ensures.at.0.1)
   , (still_signal after known.away_and_to-away.ensures.at.1.0, known.away_and_to-away.ensures.at.1.1)
   , kinds.load
@@ -353,4 +360,18 @@ pipeline-wiring_reads-forwarded-b-requires-clause-stages known =
     (extends_trans known.read_now-second.ensures.grows known.forwarded-a.ensures.grows) in
   ( carried_stays known.args.d.accessing whole known.requires.deep.accessing
   , carried_stays known.args.d.retiring whole known.requires.deep.retiring
+  )
+
+-- What execute puts on its ports is this clock's own work, and the pc of the instruction it is working on.
+pub pipeline-wiring_controls-show_execute-requires-clause-words {𝓁} :
+    needs.pipeline-wiring_controls-show_execute-requires-clause-words-goal {𝓁}
+pipeline-wiring_controls-show_execute-requires-clause-words known =
+  let after = extends_trans known.writes_one-any.ensures.grows
+    (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows) in
+  let whole = extends_trans known.away_and_to-away.ensures.grows after in
+  ( (still_signal whole known.requires.deep.issued.pc.0, known.requires.deep.issued.pc.1)
+  , (still_signal whole known.requires.words.2.0, known.requires.words.2.1)
+  , (still_signal whole known.requires.words.3.0, known.requires.words.3.1)
+  , has_stays known.away_and_to-away.result.0 1 after known.away_and_to-away.ensures.at.0
+  , has_stays known.away_and_to-away.result.1 32 after known.away_and_to-away.ensures.at.1
   )

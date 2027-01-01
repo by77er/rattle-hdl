@@ -1,0 +1,18 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.deep_formal.crate.needs as needs
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register,
+    still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.riscv.specs use deep_stays
+
+pub ruleset default_tactic = (auto, extends_trans, still_clock, still_fits, still_follows, still_memory_on,
+    still_register, still_register_on, still_settled, still_signal, still_starts, one_fits, zero_fits)
+
+-- The state is still the circuit's once the writeback stage's own ports are on it.
+pub main-show_access-requires-clause-at {𝓁} : needs.main-show_access-requires-clause-at-goal {𝓁}
+main-show_access-requires-clause-at known =
+  deep_stays _ _ known.show_retiring.ensures.grows known.deep-d.ensures.at

@@ -379,6 +379,10 @@ fn fields_of(circuit: &mut Circuit, ir: Signal) -> Fields
 }
 
 /// Whether a stage that has not written yet holds a newer word for a register than the file does.
+///
+/// A stage that writes never names x0, since `writes_one` says so of the instruction, but that is a fact about the
+/// registers the core reaches from its own start, not about any state at all. A checker may begin anywhere, so the
+/// bit is taken again here, and again at the write itself: x0 then holds 0 whatever the core is started with.
 fn hits(circuit: &mut Circuit, which: Signal, stage: Carried) -> Signal
     requires which { specs.Has circuit.old which 5 }
     requires stage { specs.HasCarried circuit.old stage }
@@ -387,8 +391,10 @@ fn hits(circuit: &mut Circuit, which: Signal, stage: Carried) -> Signal
     ensures at { specs.Has circuit.new result 1 }
 {
     let writing = circuit.wire("writing", and(stage.writes.get(), stage.valid.get()));
+    let zero = circuit.wire("rd_is_zero", equal(stage.rd.get(), lit(5, 0)));
+    let real = circuit.wire("writes_a_register", mux(zero.get(), lit(1, 0), writing.get()));
     let same = circuit.wire("same_rd", equal(stage.rd.get(), which.get()));
-    circuit.wire("hits", and(writing.get(), same.get()))
+    circuit.wire("hits", and(real.get(), same.get()))
 }
 
 /// The word a register holds as far as this clock knows: what the file gives, unless the writeback stage is putting
@@ -906,6 +912,22 @@ fn step_retiring_value(
     circuit.drive(writes_end, accessing.writes.get());
 }
 
+/// What execute knows about the instruction in it, on ports of its own, for a checker outside. `rattle_next` is
+/// where this instruction sends the core, which is not the pc the fetch stage is working from.
+fn show_execute(circuit: &mut Circuit, pc: Signal, a: Signal, b: Signal, away: Signal, to: Signal) -> ()
+    requires words {
+        specs.Has circuit.old pc 32 × specs.Has circuit.old a 32 × specs.Has circuit.old b 32
+        × specs.Has circuit.old away 1 × specs.Has circuit.old to 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let ahead = circuit.wire("x_ahead", plus(pc.get(), lit(32, 4)));
+    let next = circuit.wire("x_next", mux(away.get(), to.get(), ahead.get()));
+    circuit.output("rattle_first", a.get());
+    circuit.output("rattle_second", b.get());
+    circuit.output("rattle_next", next.get());
+}
+
 /// What a store puts back into the memory, on the edge of the memory stage.
 fn step_ram(
     circuit: &mut Circuit,
@@ -934,7 +956,9 @@ fn step_regs(circuit: &mut Circuit, port: Port, retiring: Carried) -> ()
     ensures grows { Extends circuit.old circuit.new }
 {
     let on = circuit.wire("reg_writing", and(retiring.writes.get(), retiring.valid.get()));
-    circuit.write(port, on.get(), retiring.rd.get(), retiring.value.get());
+    let zero = circuit.wire("w_rd_is_zero", equal(retiring.rd.get(), lit(5, 0)));
+    let real = circuit.wire("reg_written", mux(zero.get(), lit(1, 0), on.get()));
+    circuit.write(port, real.get(), retiring.rd.get(), retiring.value.get());
 }
 
 /// The address a load or a store lands at: the first register and the instruction's own immediate.
@@ -1007,6 +1031,7 @@ fn memory_words(circuit: &mut Circuit, d: Deep, mf: Fields, places: u32) -> (Sig
     let held = circuit.wire("m_word", read(32, d.ram.index, slice(d.access.address.get(), 2, places)));
     let landed = loaded_word(circuit, mf, d.access.address, held);
     let merged = store_merged(circuit, d.access.strobe, d.access.written, held);
+    circuit.output("rattle_held", held.get());
     (landed, merged)
 }
 
@@ -1234,6 +1259,7 @@ fn wiring_controls(
     let any = writes_one(circuit, xf, xk);
     let writes = both(circuit, "x_writes", any, d.issued.valid);
     let stall = stall_of(circuit, xk, xf.rd, writes, d.fetched.valid, df.rs1, df.rs2);
+    show_execute(circuit, d.issued.pc, a, b, away, to);
     wiring_edges(
         circuit, d, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends, retiring_ends,
         regs_port, ram_port, first, second, value, writes, address, written, strobe, stall, away, to, xf.rd,
@@ -1369,15 +1395,15 @@ pub fn deep_wiring(circuit: &mut Circuit, d: Deep, ends: DeepEnds, places: u32) 
     let mf = fields_of(circuit, d.accessing.ir);
     wiring_reads(
         circuit, d, df, xf, xk, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends,
-        retiring_ends, regs_port, ram_port,
-        places,
+        retiring_ends, regs_port, ram_port, places,
     );
 }
 
 /// The whole of the deeper core: the state it keeps and everything the clock does to it.
 ///
 /// `places` is how many bits of word address the memory has, and `program` the words it holds when the circuit is
-/// made. The core starts at 0 with an empty register file and four bubbles in it.
+/// made. The core starts at 0 with an empty register file and four bubbles in it. What each stage is doing is
+/// on ports named `rattle_*` as well, which is what a checker outside needs and a bench may leave unconnected.
 pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
     requires places { 0 < places × places ≤ 30 }
     requires words { (place : ℕ) → get_or program place 0 < 2 ^ 32 }

@@ -1,0 +1,69 @@
+//! The deeper core written out with everything a trace of it needs on its ports, so that riscv-formal can check it
+//! against the instruction set. `deep_formal FILE` writes the SystemVerilog to FILE, or to stdout without one.
+//!
+//! The core already puts what execute and the memory stage are doing on ports named `rattle_*`. What is left is
+//! the writeback stage: which instruction is retiring, what it writes, and what the memory stage settled for it.
+//!
+//! The memory starts empty here. `tests/deep_formal.sh` takes the `initial` block out of the text, which leaves
+//! the memory free, so that the solver may put any program in it.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use riscv::pipeline::{Deep, deep};
+use std::io::Write;
+
+ghost { from Circuits.Growth use Extends };
+ghost { use Rattle.riscv.specs as core_specs };
+ghost { from native.List use get_or };
+
+/// How many bits of word address the memory has. A small one is quicker to solve, and the contents are free
+/// anyway, so its size says nothing about what the core may be asked to run.
+const PLACES: u32 = 6;
+
+/// The instruction that is retiring this clock, and what it puts in its register.
+fn show_retiring(circuit: &mut Circuit, d: Deep, places: u32) -> ()
+    requires at { core_specs.HasDeep circuit.old d places }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.output("rattle_valid", d.retiring.valid.get());
+    circuit.output("rattle_insn", d.retiring.ir.get());
+    circuit.output("rattle_pc", d.retiring.pc.get());
+    circuit.output("rattle_rd", d.retiring.rd.get());
+    circuit.output("rattle_writes", d.retiring.writes.get());
+    circuit.output("rattle_value", d.retiring.value.get());
+}
+
+/// What the memory stage settled for the instruction behind it, which is a clock ahead of the one retiring.
+fn show_access(circuit: &mut Circuit, d: Deep, places: u32) -> ()
+    requires at { core_specs.HasDeep circuit.old d places }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.output("rattle_address", d.access.address.get());
+    circuit.output("rattle_written", d.access.written.get());
+    circuit.output("rattle_strobe", d.access.strobe.get());
+    circuit.output("rattle_loads", d.access.loads.get());
+    circuit.output("rattle_stores", d.access.stores.get());
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut circuit = Circuit::new();
+    let d = deep(&mut circuit, PLACES, Vec::new());
+    show_retiring(&mut circuit, d, PLACES);
+    show_access(&mut circuit, d, PLACES);
+    match verilog::write(&circuit, "deep") {
+        Err(_) => 2,
+        Ok(written) => match std::env::args().nth(1) {
+            None => match std::io::stdout().write_all(&written) {
+                Err(_) => 1,
+                Ok(()) => 0,
+            },
+            Some(path) => match std::fs::write(path, &written) {
+                Err(_) => 4,
+                Ok(()) => 0,
+            },
+        },
+    }
+}
