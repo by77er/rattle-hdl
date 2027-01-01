@@ -7,6 +7,7 @@ pub mod Bounds
 pub mod Runs
 pub mod Signed
 pub mod Values
+pub mod Edges
 pub mod Time
 pub mod Fifo
 pub mod Ring

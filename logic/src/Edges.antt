@@ -1,0 +1,320 @@
+-- The clock's edge, worked out into tables of numbers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Circuits.Circuit use
+    Circuit, Clock, Complete, Fits, Holds, Item, Moves, Name, Settled, Sound, Steps, Follows, IsMemoryOn, IsRegisterOn,
+    drive, clock, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
+from Circuits.Expr use Expr, Moment, meaning, width
+from Circuits.Growth use at_bound, at_end, at_whole, old_or_last, still_fits, take_extends
+from Circuits.Gates use take_more
+from Circuits.Runs use at_least_once
+from Circuits.Values use Small, Within, moment, within_fits
+from native.Bool use eqb
+from native.List use
+    drop, take-length,
+    get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set-get_or, length-take, length-take_of_le, set, take,
+    take-append-drop
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- Every memory has room in the table for all of its words, and the tables are as long as the circuit.
+abbrev pub Roomy : Circuit → List ℕ → List (List ℕ) → Type 0
+Roomy c next later =
+  (length next ≡ length c) × (length later ≡ length c)
+  × ((i bits places : ℕ) (name : Name) (which : Clock) (first : Option (List ℕ))
+      → get_elem? c i ≡ some (memory name which bits places first) → 2 ^ places ≤ length (get_or later i []))
+
+-- What the tables say after the edge of one item.
+abbrev pub Edged : Moment → Item → (next next' : List ℕ) → (later later' : List (List ℕ)) → Type 0
+Edged now (drive r _ e) next next' later later' = (next' ≡ set next r (meaning now e)) × (later' ≡ later)
+Edged now (write m _ enable address value) next next' later later' =
+  (next' ≡ next)
+  × (later' ≡ set later m (cond (eqb (meaning now enable) 1)
+      (set (get_or later m []) (meaning now address) (meaning now value)) (get_or later m [])))
+Edged _ _ next next' later later' = (next' ≡ next) × (later' ≡ later)
+
+-- What the tables have to say for the edge to have been taken, as far as the items done so far.
+abbrev pub Edges : Circuit → ℕ → Moment → List ℕ → List (List ℕ) → Type 0
+Edges c i now next later =
+  ((j : ℕ) (item : Item) → get_elem? (take i c) j ≡ some item → Moves item (λ _. true) now (moment next later))
+  × ((m p : ℕ) → times_set (take i c) m ≡ 0 → get_or (get_or later m []) p 0 ≡ now.word m p)
+
+-- Nothing of the edge is taken before the first item.
+pub edges_nothing : (c : Circuit) (now : Moment) (next : List ℕ) (later : List (List ℕ))
+    → ((m p : ℕ) → get_or (get_or later m []) p 0 ≡ now.word m p)
+    → Edges c 0 now next later
+edges_nothing c now next later same = (λ j item at. absurd (cc at), λ m p _. same m p)
+
+-- Taken over every item, the tables give the next cycle.
+pub edges_whole : (c : Circuit) (now : Moment) (next : List ℕ) (later : List (List ℕ))
+    → Settled c now → Edges c (length c) now next later → Follows c now (moment next later)
+unfolding Settled Steps Follows
+edges_whole c now next later settled edges i item at =
+  (settled i item at, edges.0 i item (rw (sym (take-length c)) at at))
+
+-- How many times a place is set, counted over two parts.
+pub times_append : (a b : Circuit) (i : ℕ) → times_set (a ++ b) i ≡ times_set a i + times_set b i
+times_append [] b i = omega
+times_append (head ∷ rest) b i = ap (λ n. cond (sets head i) 1 0 + n) (times_append rest b i) ∙ omega
+
+-- A part sets a place no more often than the whole does.
+pub times_whole : (c : Circuit) (n i : ℕ) → times_set (take n c) i ≤ times_set c i
+times_whole c n i =
+  omega (times_append (take n c) (drop n c) i,
+    ap (λ list. times_set list i) (take-append-drop n c))
+
+-- Two numbers are the same or they are not.
+pub same_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≢ b)
+same_or_not zero zero = inl refl
+same_or_not zero (suc b) = inr (λ same. absurd (cc same))
+same_or_not (suc a) zero = inr (λ same. absurd (cc same))
+same_or_not (suc a) (suc b) = elim (same_or_not a b) [
+  | inl same ↦ inl (ap suc same)
+  | inr apart ↦ inr (λ same. apart (omega same))
+  ]
+
+-- Putting a row in its place keeps every row's length.
+pub rows_same : (later : List (List ℕ)) (m k : ℕ) (row : List ℕ) → m < length later
+    → length row ≡ length (get_or later m [])
+    → length (get_or (set later m row) k []) ≡ length (get_or later k [])
+rows_same later m k row room same = elim (same_or_not m k) [
+  | inl agree ↦ rw (sym agree) (ap length (get_or-set_same later m row [] room) ∙ same)
+  | inr apart ↦ ap length (get_or-set-ne later m k row [] apart)
+  ]
+
+-- A value that fits where the circuit lets it go keeps the table within its widths.
+pub within_set : (c : Circuit) (values : List ℕ) (words : List (List ℕ)) (r v : ℕ)
+    → Within c values words → r < length values
+    → ((bits : ℕ) → signal_bits c r ≡ some bits → v < 2 ^ bits)
+    → Within c (set values r v) words
+within_set c values words r v w room fits =
+  (λ i bits about. elim (same_or_not r i) [
+    | inl agree ↦ rw (sym agree) (rw (get_or-set_same values r v 0 room) (fits bits (rw (agree) about)))
+    | inr apart ↦ rw (get_or-set-ne values r i v 0 apart) (w.0 i bits about)
+    ],
+   w.1)
+
+-- The same for a word put in a memory's row.
+pub within_word : (c : Circuit) (values : List ℕ) (words : List (List ℕ)) (m p v : ℕ)
+    → Within c values words → m < length words → p < length (get_or words m [])
+    → ((bits places : ℕ) (name : Name) (which : Clock) (first : Option (List ℕ))
+        → get_elem? c m ≡ some (memory name which bits places first) → v < 2 ^ bits)
+    → Within c values (set words m (set (get_or words m []) p v))
+within_word c values words m p v w room fits_row fits =
+  (w.0,
+   λ i bits places name which first about q. elim (same_or_not m i) [
+    | inl agree ↦ rw (sym agree) (rw (get_or-set_same words m _ [] room) (elim (same_or_not p q) [
+        | inl here ↦ rw (sym here) (rw (get_or-set_same (get_or words m []) p v 0 fits_row)
+            (fits bits places name which first (rw (agree) about)))
+        | inr there ↦ rw (get_or-set-ne (get_or words m []) p q v 0 there)
+            (w.1 m bits places name which first (rw (agree) about) q)
+        ]))
+    | inr apart ↦ rw (get_or-set-ne words m i _ [] apart) (w.1 i bits places name which first about q)
+    ])
+
+-- One more item's edge keeps what the edge has taken so far, and takes that item's edge as well.
+pub one_edge : (c : Circuit) (i : ℕ) (now : Moment) (next next' : List ℕ) (later later' : List (List ℕ))
+    (item : Item)
+    → Sound c → Complete c → Roomy c next later → Within c next later
+    → ((e : Expr) → Fits c e → meaning now e < 2 ^ width e)
+    → get_elem? c i ≡ some item
+    → Edges c i now next later → Edged now item next next' later later'
+    → Edges c (suc i) now next' later' × Roomy c next' later' × Within c next' later'
+unfolding Sound Complete IsRegisterOn IsMemoryOn
+one_edge c i now next next' later later' item sound complete roomy within bounds at edges edged =
+  by item at edged
+  where
+    -- How often the part before this item sets a place, once this item is counted too.
+    counted : (r : ℕ) → times_set (take (suc i) c) r ≡ times_set (take i c) r + cond (sets item r) 1 0
+    counted r = ap (λ list. times_set list r) (take_more c i at) ∙ times_append (take i c) [ item ] r ∙ omega
+
+    -- The same, where this item does set that place.
+    counted_set : (r : ℕ) → sets item r ≡ true
+        → times_set (take (suc i) c) r ≡ times_set (take i c) r + 1
+    counted_set r is = counted r ∙ ap (λ b. times_set (take i c) r + cond b 1 0) is
+
+    -- The part before this item sets nothing where this item sets something.
+    clear : (r : ℕ) → sets item r ≡ true → times_set c r ≡ 1 → times_set (take i c) r ≡ 0
+    clear r is once = omega (times_whole c (suc i) r, counted_set r is, once)
+
+    -- What the part before this item sets, the part with it sets too.
+    fewer : (m : ℕ) → times_set (take (suc i) c) m ≡ 0 → times_set (take i c) m ≡ 0
+    fewer m none_set = omega (counted m, none_set)
+
+    quiet : (thing : Item) → get_elem? c i ≡ some thing → next' ≡ next → later' ≡ later
+        → Moves thing (λ _. true) now (moment next' later')
+        → Edges c (suc i) now next' later' × Roomy c next' later' × Within c next' later'
+    quiet thing there to_next to_later moves_new =
+      ((λ j thing' at'. elim (old_or_last (take i c) thing j (rw (take_more c i there) at at')) [
+        | inl was ↦ rw (to_next, to_later) (edges.0 j thing' was)
+        | inr (where_ , which') ↦ subst (λ x. Moves x (λ _. true) now (moment next' later')) (sym which') moves_new
+        ],
+       λ m p none. rw (to_later) (edges.1 m p (fewer m none))),
+       rw (to_next, to_later) roomy, rw (to_next, to_later) within)
+
+    by : (thing : Item) → get_elem? c i ≡ some thing → Edged now thing next next' later later'
+        → Edges c (suc i) now next' later' × Roomy c next' later' × Within c next' later'
+    by (drive r which e) there (to_next, to_later) =
+      let register_there = (sound i _ there).1 in
+      let once : times_set c r ≡ 1 = complete r _ (at_whole c i r register_there.2) refl in
+      let none_set : times_set (take i c) r ≡ 0 = clear r (grind) once in
+      let room : r < length next = omega (at_bound c r (at_whole c i r register_there.2), roomy.0) in
+      ((λ j thing' at'. moves none_set room j thing' at', λ m p none. rw (to_later) (edges.1 m p (fewer m none))),
+       (ap length to_next ∙ length-set next r (meaning now e) ∙ roomy.0,
+        ap length to_later ∙ roomy.1,
+        λ k bits places name which first about. rw (to_later) (roomy.2 k bits places name which first about)),
+       rw (to_next, to_later)
+         (within_set c next later r (meaning now e) within room
+           (λ bits about.
+             let wide : width e ≡ bits
+               = some-injective _ _ (sym (ap item_bits (at_whole c i r register_there.2)) ∙ about) in
+             rw (sym wide) (bounds e (still_fits e (take_extends c i) (sound i _ there).0)))))
+      where
+        old : times_set (take i c) r ≡ 0 → (j : ℕ) (thing' : Item) → get_elem? (take i c) j ≡ some thing'
+            → Moves thing' (λ _. true) now (moment next' later')
+        old none_set j thing' was = go thing' was
+          where
+            go : (thing' : Item) → get_elem? (take i c) j ≡ some thing'
+                → Moves thing' (λ _. true) now (moment next' later')
+            go (drive r' which' e') was' =
+              let apart : r ≢ r' = λ same.
+                omega (at_least_once (take i c) j r (drive r' which' e') was' (grind only (same)), none_set) in
+              rw (to_next, get_or-set-ne next r r' (meaning now e) 0 apart) (edges.0 j _ was')
+            go (write m' which' en' ad' va') was' = rw (to_later) (edges.0 j _ was')
+            go (input _ _) _ = tt
+            go (clock _) _ = tt
+            go (output _ _) _ = tt
+            go (wire _ _) _ = tt
+            go (register _ _ _ _) _ = tt
+            go (memory _ _ _ _ _) _ = tt
+
+        moves : times_set (take i c) r ≡ 0 → r < length next → (j : ℕ) (thing' : Item)
+            → get_elem? (take (suc i) c) j ≡ some thing'
+            → Moves thing' (λ _. true) now (moment next' later')
+        moves none_set room j thing' at' = elim (old_or_last (take i c) (drive r which e) j
+            (rw (take_more c i there) at at')) [
+          | inl was ↦ old none_set j thing' was
+          | inr (where_ , which') ↦
+            subst (λ x. Moves x (λ _. true) now (moment next' later')) (sym which')
+              (rw (to_next, get_or-set_same next r (meaning now e) 0 room) refl)
+          ]
+
+    by (write m which enable address value) there (to_next, to_later) =
+      let says = sound i _ there in
+      let memory_there = says.4.2 in
+      let whole : get_elem? c m ≡ some (memory says.4.0 which (width value) (width address) says.4.1)
+        = at_whole c i m memory_there in
+      let once : times_set c m ≡ 1 = complete m _ whole refl in
+      let none_set : times_set (take i c) m ≡ 0 = clear m (grind) once in
+      let room : m < length later = omega (at_bound c m whole, roomy.1) in
+      let wide : meaning now address < 2 ^ width address = bounds address (still_fits address (take_extends c i) says.1) in
+      let fits_row : meaning now address < length (get_or later m [])
+        = omega (wide, roomy.2 m (width value) (width address) says.4.0 which says.4.1 whole) in
+      ((λ j thing' at'. moves none_set room fits_row j thing' at',
+        λ k p none.
+          let apart : m ≢ k = λ same.
+            absurd (omega (counted_set k (grind), none)) in
+          rw (to_later, get_or-set-ne later m k _ [] apart) (edges.1 k p (fewer k none))),
+       roomy_new room, within_new room fits_row (eqb (meaning now enable) 1) refl)
+      where
+        rows : (b : Bool)
+            → length (cond b (set (get_or later m []) (meaning now address) (meaning now value))
+                (get_or later m []))
+              ≡ length (get_or later m [])
+        rows true = length-set (get_or later m []) (meaning now address) (meaning now value)
+        rows false = refl
+
+        roomy_new : m < length later → Roomy c next' later'
+        roomy_new room =
+          (ap length to_next ∙ roomy.0,
+           ap length to_later ∙ length-set later m _ ∙ roomy.1,
+           λ k bits places name clk first about.
+             rw (to_later,
+                 rows_same later m k
+                   (cond (eqb (meaning now enable) 1)
+                     (set (get_or later m []) (meaning now address) (meaning now value))
+                     (get_or later m []))
+                   room (rows (eqb (meaning now enable) 1)))
+               (roomy.2 k bits places name clk first about))
+
+        within_new : m < length later → meaning now address < length (get_or later m [])
+            → (b : Bool) → eqb (meaning now enable) 1 ≡ b → Within c next' later'
+        within_new room fits_row true same =
+          rw (to_next, to_later, same)
+            (within_word c next later m (meaning now address) (meaning now value) within room fits_row
+              (λ bits places name clk first about.
+                let says = sound i _ there in
+                let wide : width value ≡ bits
+                  = grind only (some-injective _ _ (sym (at_whole c i m says.4.2) ∙ about)) in
+                rw (sym wide) (bounds value (still_fits value (take_extends c i) says.2))))
+        within_new room fits_row false same =
+          rw (to_next, to_later, same, set-get_or later m []) within
+
+        row : List ℕ
+        row = get_or later m []
+
+        old : times_set (take i c) m ≡ 0 → (j : ℕ) (thing' : Item) → get_elem? (take i c) j ≡ some thing'
+            → Moves thing' (λ _. true) now (moment next' later')
+        old none_set j thing' was = go thing' was
+          where
+            go : (thing' : Item) → get_elem? (take i c) j ≡ some thing'
+                → Moves thing' (λ _. true) now (moment next' later')
+            go (drive r' which' e') was' = rw (to_next) (edges.0 j _ was')
+            go (write m' which' en' ad' va') was' =
+              let apart : m ≢ m' = λ same.
+                omega (at_least_once (take i c) j m (write m' which' en' ad' va') was' (grind only (same)), none_set) in
+              λ p. rw (to_later, get_or-set-ne later m m' _ [] apart) (edges.0 j _ was' p)
+            go (input _ _) _ = tt
+            go (clock _) _ = tt
+            go (output _ _) _ = tt
+            go (wire _ _) _ = tt
+            go (register _ _ _ _) _ = tt
+            go (memory _ _ _ _ _) _ = tt
+
+        fresh : times_set (take i c) m ≡ 0 → m < length later → meaning now address < length row
+            → Moves (write m which enable address value) (λ _. true) now (moment next' later')
+        fresh none_set room fits_row p = pick (eqb (meaning now enable) 1) refl
+          where
+            decide : (b : Bool) → eqb p (meaning now address) ≡ b
+                → get_or (set row (meaning now address) (meaning now value)) p 0
+                  ≡ cond (true && b) (meaning now value) (now.word m p)
+            decide true is =
+              let same : p ≡ meaning now address = grind only (is) in
+              rw (same) (get_or-set_same row (meaning now address) (meaning now value) 0 fits_row)
+            decide false is =
+              let apart : meaning now address ≢ p = λ same.
+                let no : eqb p (meaning now address) ≡ true = rw (same) (grind) in
+                absurd (cc (sym no ∙ is)) in
+              get_or-set-ne row (meaning now address) p (meaning now value) 0 apart
+                ∙ edges.1 m p none_set
+
+            pick : (b : Bool) → eqb (meaning now enable) 1 ≡ b
+                → get_or (get_or later' m []) p 0
+                  ≡ cond (true && eqb (meaning now enable) 1 && eqb p (meaning now address))
+                      (meaning now value) (now.word m p)
+            pick true same =
+              rw (to_later, get_or-set_same later m _ [] room, same)
+                (decide (eqb p (meaning now address)) refl)
+            pick false same =
+              rw (to_later, get_or-set_same later m _ [] room, same) (edges.1 m p none_set)
+
+        moves : times_set (take i c) m ≡ 0 → m < length later → meaning now address < length row
+            → (j : ℕ) (thing' : Item) → get_elem? (take (suc i) c) j ≡ some thing'
+            → Moves thing' (λ _. true) now (moment next' later')
+        moves none_set room fits_row j thing' at' =
+          elim (old_or_last (take i c) (write m which enable address value) j
+            (rw (take_more c i there) at at')) [
+          | inl was ↦ old none_set j thing' was
+          | inr (where_ , which') ↦
+            subst (λ x. Moves x (λ _. true) now (moment next' later')) (sym which') (fresh none_set room fits_row)
+          ]
+
+    by (input a b) there (to_next, to_later) = quiet (input a b) there to_next to_later tt
+    by (clock a) there (to_next, to_later) = quiet (clock a) there to_next to_later tt
+    by (output a b) there (to_next, to_later) = quiet (output a b) there to_next to_later tt
+    by (wire a b) there (to_next, to_later) = quiet (wire a b) there to_next to_later tt
+    by (register a b d f) there (to_next, to_later) = quiet (register a b d f) there to_next to_later tt
+    by (memory a b d f g) there (to_next, to_later) = quiet (memory a b d f g) there to_next to_later tt

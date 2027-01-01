@@ -1,13 +1,14 @@
 //! Working out what a circuit holds in one cycle.
 
-use crate::state::{eval, value};
+use crate::state::{eval, put, put_word, value};
 use hdl::circuit::{Circuit, Item};
 use std::vec::Vec;
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Values as tables };
-ghost { from native.List use get_elem?, length, take };
+ghost { use Circuits.Edges as edges };
+ghost { from native.List use get_elem?, get_or, length, set, take };
 
 /// What a circuit's signals hold in the cycle, from what its inputs, registers and memories hold.
 pub fn settle(circuit: &Circuit, old: &[u64], words: &[Vec<u64>]) -> Vec<u64>
@@ -51,5 +52,91 @@ fn fill(circuit: &Circuit, old: &[u64], words: &[Vec<u64>], values: &mut Vec<u64
         };
         values.push(one);
         fill(circuit, old, words, values, i + 1)
+    }
+}
+
+/// A copy of the memories, so the next cycle can change them while this one still reads them.
+pub fn copy_words(words: &[Vec<u64>]) -> Vec<Vec<u64>>
+    ensures copied { result ≡ words.now }
+{
+    let mut out = Vec::new();
+    copy_rows(words, &mut out, 0);
+    out
+}
+
+/// Copies the rows from the i-th on.
+fn copy_rows(words: &[Vec<u64>], out: &mut Vec<Vec<u64>>, i: usize)
+    requires so_far { out.old ≡ take i words.now }
+    requires within_bound { i ≤ length words.now }
+    ensures copied { out.new ≡ words.now }
+{
+    if i == words.len() {
+    } else {
+        let mut row = Vec::new();
+        row.extend_from_copies(words[i].as_slice());
+        out.push(row);
+        copy_rows(words, out, i + 1)
+    }
+}
+
+/// Takes the circuit over a clock edge: each register takes what drives it, each write lands in its memory.
+pub fn step(circuit: &Circuit, values: &[u64], words: &[Vec<u64>], later: &mut Vec<Vec<u64>>) -> Vec<u64>
+    requires sound { logic.Sound circuit.now }
+    requires complete { logic.Complete circuit.now }
+    requires small { tables.AllSmall circuit.now }
+    requires settled { logic.Settled circuit.now (tables.moment values.now words.now) }
+    requires within { tables.Within circuit.now values.now words.now }
+    requires roomy { edges.Roomy circuit.now values.now words.now }
+    requires copied { later.old ≡ words.now }
+    ensures follows {
+        logic.Follows circuit.now (tables.moment values.now words.now) (tables.moment result later.new) }
+    ensures roomy { edges.Roomy circuit.now result later.new }
+    ensures within { tables.Within circuit.now result later.new }
+{
+    let mut next = Vec::new();
+    next.extend_from_copies(values);
+    edge(circuit, values, words, &mut next, later, 0);
+    next
+}
+
+/// Goes through the items from the i-th on, taking each register and memory over the edge.
+fn edge(circuit: &Circuit, values: &[u64], words: &[Vec<u64>], next: &mut Vec<u64>,
+    later: &mut Vec<Vec<u64>>, i: usize)
+    requires sound { logic.Sound circuit.now }
+    requires complete { logic.Complete circuit.now }
+    requires small { tables.AllSmall circuit.now }
+    requires settled { logic.Settled circuit.now (tables.moment values.now words.now) }
+    requires bounds { tables.Within circuit.now values.now words.now }
+    requires edges { edges.Edges circuit.now i (tables.moment values.now words.now) next.old later.old }
+    requires roomy { edges.Roomy circuit.now next.old later.old }
+    requires within { tables.Within circuit.now next.old later.old }
+    requires within_bound { i ≤ length circuit.now }
+    ensures edges {
+        edges.Edges circuit.now (length circuit.now) (tables.moment values.now words.now) next.new later.new }
+    ensures roomy { edges.Roomy circuit.now next.new later.new }
+    ensures within { tables.Within circuit.now next.new later.new }
+{
+    if i == circuit.items().len() {
+    } else {
+        match &circuit.items()[i] {
+            Item::Drive(index, _, e) => {
+                let one = eval(values, words, circuit, e);
+                put(next, *index, one);
+            }
+            Item::Write(index, _, enable, address, value) => {
+                if eval(values, words, circuit, enable) == 1 {
+                    let place = eval(values, words, circuit, address);
+                    let one = eval(values, words, circuit, value);
+                    put_word(later, *index, place as usize, one);
+                }
+            }
+            Item::Input(_, _) => {}
+            Item::Register(_, _, _, _) => {}
+            Item::Wire(_, _) => {}
+            Item::Clock(_) => {}
+            Item::Output(_, _) => {}
+            Item::Memory(_, _, _, _, _) => {}
+        }
+        edge(circuit, values, words, next, later, i + 1)
     }
 }

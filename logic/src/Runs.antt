@@ -220,7 +220,7 @@ untouched (item ∷ rest) i ticks now outside e =
   let (v', w') = edge_other item i ticks now (after rest ticks now outside) head in
   (v' ∙ v, w' ∙ w)
 
-at_least_once : (c : Circuit) (j i : ℕ) (item : Item) → get_elem? c j ≡ some item → sets item i ≡ true → 0 < times_set c i
+pub at_least_once : (c : Circuit) (j i : ℕ) (item : Item) → get_elem? c j ≡ some item → sets item i ≡ true → 0 < times_set c i
 at_least_once [] _ _ _ at _ = absurd cc
 at_least_once (head ∷ rest) zero i item at is = grind only (at, is)
 at_least_once (head ∷ rest) (suc j) i item at is = omega (at_least_once rest j i item at is)

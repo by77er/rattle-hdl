@@ -2,12 +2,30 @@
 
 use hdl::circuit::Circuit;
 use hdl::expr::{Expr, Math, Shift, Test, Tree};
-use std::vec::Vec;
+use std::vec::{self, Vec};
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Values as tables };
-ghost { from native.List use get_or };
+ghost { from native.List use get_or, length, set };
+
+/// Puts a value at a place in a table.
+pub fn put(table: &mut Vec<u64>, index: usize, value: u64)
+    requires { index < length table.old }
+    ensures { table.new ≡ set table.old index value }
+{
+    *vec::at_mut(table, index) = value;
+}
+
+/// Puts a word in a memory's row.
+pub fn put_word(words: &mut Vec<Vec<u64>>, index: usize, place: usize, value: u64)
+    requires there { index < length words.old }
+    requires room { place < length (get_or words.old index []) }
+    ensures { words.new ≡ set words.old index (set (get_or words.old index []) place value) }
+{
+    let row = vec::at_mut(words, index);
+    *vec::at_mut(row, place) = value;
+}
 
 /// A word of so many bits, all ones.
 pub fn mask(bits: u32) -> u64

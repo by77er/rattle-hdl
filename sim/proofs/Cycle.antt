@@ -3,15 +3,19 @@ mod Cycle ⦃this_target : ThisTarget⦄ where
 
 use Rattle.sim.crate.needs as needs
 
-from Circuits.Circuit use Settled, Sound
-from Circuits.Growth use still_fits, take_extends
+from Circuits.Circuit use IsMemoryOn, IsRegisterOn, Settled, Sound, drive, write
+from Circuits.Growth use at_bound, at_whole, still_fits, take_extends
 from std.Option use some
-from Circuits.Values use Works, one_cycle
-from Prim.Native.Nat use ℕ, ◌+◌
-from native.List use get_elem?, length, take, take-length
+from Circuits.Values use Works, got, moment, one_cycle, within_fits
+from Circuits.Expr use meaning
+from native.Bool use eqb
+from Circuits.Edges use Edged, edges_whole, one_edge, same_or_not
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from native.List use get_elem?, get_or, length, set, set-get_or, take, take-length, take-suc
 from native.Numerals use add-one
-from std.List use []
-from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from std.List use [], ◌∷◌, ◌++◌
+from std.Bool use false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Working out one cycle
 
@@ -121,3 +125,245 @@ cycle-fill-returns-clause-kept known = elim known.if-i-len.branch [
     rw (way.end-values) (rw (whole) at known.requires.kept)
   | inr way ↦ way.fill.ensures.kept
   ]
+
+-- ---- Copying the memories
+
+-- One more row copied is one more row of the whole.
+pub cycle-copy_rows-copy_rows-requires-clause-so_far {ᵍ} : needs.cycle-copy_rows-copy_rows-requires-clause-so_far-goal {ᵍ}
+cycle-copy_rows-copy_rows-requires-clause-so_far known =
+  let less : known.args.i < length known.args.words.now
+    = omega (known.requires.within_bound, known.len.ensures.value, known.if-i-len.is) in
+  rw (known.push.ensures.value, known.extend_from_copies.ensures.value, known.new-row.ensures.value,
+      known.as_slice.ensures.value, known.requires.so_far, add-one known.args.i)
+    (sym (take-suc known.args.words.now known.args.i [] less
+      ∙ ap (λ x. take known.args.i known.args.words.now ++ [ x ])
+          (got known.args.words.now known.args.i [] _ known.element-words.is)))
+
+-- At the end of the rows, the copy is the whole.
+pub cycle-copy_rows-returns-clause-copied {ᵍ} : needs.cycle-copy_rows-returns-clause-copied-goal {ᵍ}
+cycle-copy_rows-returns-clause-copied known = elim known.if-i-len.branch [
+  | inl way ↦
+    way.end-out ∙ known.requires.so_far
+      ∙ ap (λ n. take n known.args.words.now) (way.if-i-len.is ∙ known.len.ensures.value)
+      ∙ take-length known.args.words.now
+  | inr way ↦ way.copy_rows.ensures.copied
+  ]
+
+-- ---- The clock's edge
+
+-- Over every item, the tables give the next cycle.
+pub cycle-step-returns-clause-follows {ᵍ} : needs.cycle-step-returns-clause-follows-goal {ᵍ}
+cycle-step-returns-clause-follows known =
+  edges_whole known.args.circuit.now (moment known.args.values.now known.args.words.now)
+    known.borrow-edge.new known.args.later.new known.requires.settled known.edge.ensures.edges
+
+-- What a drive says fits the circuit it was built in.
+pub cycle-edge-eval-one-requires-clause-fits {ᵍ} : needs.cycle-edge-eval-one-requires-clause-fits-goal {ᵍ}
+unfolding Sound
+cycle-edge-eval-one-requires-clause-fits known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  still_fits known.in-Drive.field-2 (take_extends known.args.circuit.now known.args.i)
+    (rw (known.in-Drive.is) at (known.requires.sound known.args.i _ at)).0
+
+-- A register is in the circuit, so the table has a place for it.
+pub cycle-edge-put-requires {ᵍ} : needs.cycle-edge-put-requires-goal {ᵍ}
+unfolding Sound IsRegisterOn
+cycle-edge-put-requires known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let there = (rw (known.in-Drive.is) at (known.requires.sound known.args.i _ at)).1.2 in
+  omega (at_bound known.args.circuit.now known.in-Drive.field-0
+      (at_whole known.args.circuit.now known.args.i known.in-Drive.field-0 there),
+    known.requires.roomy.0)
+
+-- What a write says fits the circuit it was built in.
+pub cycle-edge-eval-requires-clause-fits {ᵍ} : needs.cycle-edge-eval-requires-clause-fits-goal {ᵍ}
+unfolding Sound
+cycle-edge-eval-requires-clause-fits known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  still_fits known.in-Write.field-2 (take_extends known.args.circuit.now known.args.i)
+    (rw (known.in-Write.is) at (known.requires.sound known.args.i _ at)).0
+
+pub cycle-edge-eval-place-requires-clause-fits {ᵍ} : needs.cycle-edge-eval-place-requires-clause-fits-goal {ᵍ}
+unfolding Sound
+cycle-edge-eval-place-requires-clause-fits known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  still_fits known.in-Write.field-3 (take_extends known.args.circuit.now known.args.i)
+    (rw (known.in-Write.is) at (known.requires.sound known.args.i _ at)).1
+
+pub cycle-edge-eval-one-then-eval-eq1-requires-clause-fits {ᵍ} : needs.cycle-edge-eval-one-then-eval-eq1-requires-clause-fits-goal {ᵍ}
+unfolding Sound
+cycle-edge-eval-one-then-eval-eq1-requires-clause-fits known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  still_fits known.in-Write.field-4 (take_extends known.args.circuit.now known.args.i)
+    (rw (known.in-Write.is) at (known.requires.sound known.args.i _ at)).2
+
+-- A memory is in the circuit, so the tables have a row for it.
+pub cycle-edge-put_word-requires-clause-there {ᵍ} : needs.cycle-edge-put_word-requires-clause-there-goal {ᵍ}
+unfolding Sound IsMemoryOn
+cycle-edge-put_word-requires-clause-there known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let there = (rw (known.in-Write.is) at (known.requires.sound known.args.i _ at)).4.2 in
+  omega (at_bound known.args.circuit.now known.in-Write.field-0
+      (at_whole known.args.circuit.now known.args.i known.in-Write.field-0 there),
+    known.requires.roomy.1)
+
+-- That row has room for every address the circuit can name.
+pub cycle-edge-put_word-requires-clause-room {ᵍ} : needs.cycle-edge-put_word-requires-clause-room-goal {ᵍ}
+unfolding Sound IsMemoryOn
+cycle-edge-put_word-requires-clause-room known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let says = rw (known.in-Write.is) at (known.requires.sound known.args.i _ at) in
+  let whole = at_whole known.args.circuit.now known.args.i known.in-Write.field-0 says.4.2 in
+  omega (known.eval-place.ensures.value,
+    within_fits known.args.circuit.now known.args.values.now known.args.words.now known.requires.bounds
+      known.in-Write.field-3
+      (still_fits known.in-Write.field-3 (take_extends known.args.circuit.now known.args.i) says.1),
+    known.requires.roomy.2 known.in-Write.field-0 _ _ says.4.0 _ says.4.1 whole)
+
+-- One more item: what the edge has taken so far still stands, and this item's edge is taken.
+pub cycle-edge-edge-requires-clause-edges {ᵍ} : needs.cycle-edge-edge-requires-clause-edges-goal {ᵍ}
+cycle-edge-edge-requires-clause-edges known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let edged : Edged (moment known.args.values.now known.args.words.now) known.element-value.value
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+    = elim known.match-items.branch [
+      | inl way ↦
+        rw (way.in-Drive.is, way.next-is, way.put.ensures.value, way.eval-one.ensures.value, way.later-is)
+          (refl, refl)
+      | inr (inl way) ↦ elim way.if-eval-eq1.branch [
+        | inl one ↦
+          let is_one : meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1
+            = sym way.eval.ensures.value ∙ one.if-eval-eq1.is in
+          rw (way.in-Write.is, way.next-is, way.later-is, one.later-is, one.put_word.ensures.value,
+              one.eval-place.ensures.value, one.eval-one-then-eval-eq1.ensures.value, is_one)
+            (refl, refl)
+        | inr none ↦
+          let not_one : ¬ (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1)
+            = λ same. none.if-eval-eq1.is (way.eval.ensures.value ∙ same) in
+          let guard : eqb (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1
+              ≡ false
+            = elim (same_or_not
+                (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1) [
+              | inl same ↦ absurd (not_one same)
+              | inr apart ↦ grind only (apart)
+              ] in
+          rw (way.in-Write.is, way.next-is, way.later-is, none.later-is, guard)
+            (refl, sym (set-get_or known.args.later.old way.in-Write.field-0 []))
+        ]
+      | inr (inr (inl way)) ↦ rw (way.in-Input.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Register.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      ] in
+  let all = one_edge known.args.circuit.now known.args.i
+      (moment known.args.values.now known.args.words.now)
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+      known.element-value.value
+      known.requires.sound known.requires.complete known.requires.roomy known.requires.within
+      (within_fits known.args.circuit.now known.args.values.now known.args.words.now known.requires.bounds)
+      at known.requires.edges edged in
+  rw (add-one known.args.i) all.0
+
+-- One more item: every memory still has room for its words.
+pub cycle-edge-edge-requires-clause-roomy {ᵍ} : needs.cycle-edge-edge-requires-clause-roomy-goal {ᵍ}
+cycle-edge-edge-requires-clause-roomy known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let edged : Edged (moment known.args.values.now known.args.words.now) known.element-value.value
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+    = elim known.match-items.branch [
+      | inl way ↦
+        rw (way.in-Drive.is, way.next-is, way.put.ensures.value, way.eval-one.ensures.value, way.later-is)
+          (refl, refl)
+      | inr (inl way) ↦ elim way.if-eval-eq1.branch [
+        | inl one ↦
+          let is_one : meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1
+            = sym way.eval.ensures.value ∙ one.if-eval-eq1.is in
+          rw (way.in-Write.is, way.next-is, way.later-is, one.later-is, one.put_word.ensures.value,
+              one.eval-place.ensures.value, one.eval-one-then-eval-eq1.ensures.value, is_one)
+            (refl, refl)
+        | inr none ↦
+          let not_one : ¬ (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1)
+            = λ same. none.if-eval-eq1.is (way.eval.ensures.value ∙ same) in
+          let guard : eqb (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1
+              ≡ false
+            = elim (same_or_not
+                (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1) [
+              | inl same ↦ absurd (not_one same)
+              | inr apart ↦ grind only (apart)
+              ] in
+          rw (way.in-Write.is, way.next-is, way.later-is, none.later-is, guard)
+            (refl, sym (set-get_or known.args.later.old way.in-Write.field-0 []))
+        ]
+      | inr (inr (inl way)) ↦ rw (way.in-Input.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Register.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      ] in
+  let all = one_edge known.args.circuit.now known.args.i
+      (moment known.args.values.now known.args.words.now)
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+      known.element-value.value
+      known.requires.sound known.requires.complete known.requires.roomy known.requires.within
+      (within_fits known.args.circuit.now known.args.values.now known.args.words.now known.requires.bounds)
+      at known.requires.edges edged in
+  all.1
+
+-- One more item: the numbers stay within their widths.
+pub cycle-edge-edge-requires-clause-within {ᵍ} : needs.cycle-edge-edge-requires-clause-within-goal {ᵍ}
+cycle-edge-edge-requires-clause-within known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let edged : Edged (moment known.args.values.now known.args.words.now) known.element-value.value
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+    = elim known.match-items.branch [
+      | inl way ↦
+        rw (way.in-Drive.is, way.next-is, way.put.ensures.value, way.eval-one.ensures.value, way.later-is)
+          (refl, refl)
+      | inr (inl way) ↦ elim way.if-eval-eq1.branch [
+        | inl one ↦
+          let is_one : meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1
+            = sym way.eval.ensures.value ∙ one.if-eval-eq1.is in
+          rw (way.in-Write.is, way.next-is, way.later-is, one.later-is, one.put_word.ensures.value,
+              one.eval-place.ensures.value, one.eval-one-then-eval-eq1.ensures.value, is_one)
+            (refl, refl)
+        | inr none ↦
+          let not_one : ¬ (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2 ≡ 1)
+            = λ same. none.if-eval-eq1.is (way.eval.ensures.value ∙ same) in
+          let guard : eqb (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1
+              ≡ false
+            = elim (same_or_not
+                (meaning (moment known.args.values.now known.args.words.now) way.in-Write.field-2) 1) [
+              | inl same ↦ absurd (not_one same)
+              | inr apart ↦ grind only (apart)
+              ] in
+          rw (way.in-Write.is, way.next-is, way.later-is, none.later-is, guard)
+            (refl, sym (set-get_or known.args.later.old way.in-Write.field-0 []))
+        ]
+      | inr (inr (inl way)) ↦ rw (way.in-Input.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inl way))) ↦ rw (way.in-Register.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      ] in
+  let all = one_edge known.args.circuit.now known.args.i
+      (moment known.args.values.now known.args.words.now)
+      known.args.next.old known.match-items.next known.args.later.old known.match-items.later
+      known.element-value.value
+      known.requires.sound known.requires.complete known.requires.roomy known.requires.within
+      (within_fits known.args.circuit.now known.args.values.now known.args.words.now known.requires.bounds)
+      at known.requires.edges edged in
+  all.2

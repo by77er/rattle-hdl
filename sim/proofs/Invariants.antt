@@ -29,3 +29,12 @@ state-eval-size _ _ _ e = size e.now
 abbrev pub cycle-fill-size : RefValue Circuit → RefValue (List ℕ) → RefValue (List (List ℕ))
     → MutValue (List ℕ) → ℕ → ℕ
 cycle-fill-size circuit _ _ _ i = length circuit.now - i
+
+-- Copying the memories, one row at a time.
+abbrev pub cycle-copy_rows-size : RefValue (List (List ℕ)) → MutValue (List (List ℕ)) → ℕ → ℕ
+cycle-copy_rows-size words _ i = length words.now - i
+
+-- Taking the items over a clock edge, one at a time.
+abbrev pub cycle-edge-size : RefValue Circuit → RefValue (List ℕ) → RefValue (List (List ℕ))
+    → MutValue (List ℕ) → MutValue (List (List ℕ)) → ℕ → ℕ
+cycle-edge-size circuit _ _ _ _ i = length circuit.now - i

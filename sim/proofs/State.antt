@@ -8,7 +8,7 @@ from Circuits.Bits use moved-far
 from native.Bool use eqb, ltb
 from std.Bool use cond, false, true
 from Prim.Native.Nat use suc, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
-from native.List use get_or, length
+from native.List use get_or, length, set
 from native.Nat use mod-eq_of_lt, one-mul, pow-le-pow_right, pow-suc
 from Circuits.Bounds use join_fits
 from native.Bits use two-pow-pos
@@ -307,3 +307,19 @@ state-eval-returns known = elim known.match-tree.branch [
       ]
     ]
   ]
+
+-- ---- Putting a word in a memory's row
+
+pub state-put_word-at_mut-requires {ᵍ} : needs.state-put_word-at_mut-requires-goal {ᵍ}
+state-put_word-at_mut-requires known =
+  let row = got known.args.words.old known.args.index [] _ known.at_mut-row.ensures.value in
+  rw (sym row) known.requires.room
+
+pub state-put_word-returns {ᵍ} : needs.state-put_word-returns-goal {ᵍ}
+state-put_word-returns known =
+  let row = got known.args.words.old known.args.index [] _ known.at_mut-row.ensures.value in
+  known.at_mut-row.ensures.writes_back
+    ∙ ap (λ r. set known.args.words.old known.args.index r)
+        (known.at_mut.ensures.writes_back
+          ∙ ap (λ v. set known.at_mut-row.result.old known.args.place v) known.end-value
+          ∙ ap (λ l. set l known.args.place known.args.value) (sym row))
