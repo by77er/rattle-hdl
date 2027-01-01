@@ -21,6 +21,7 @@ from native.Nat use mul-le-mul
 from native.List use length
 from std.Bool use cond
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 mod _ {𝓁} (known : needs.uart-uart-known-13 {𝓁}) where
@@ -238,3 +239,21 @@ uart-uart-returns-clause-joined known moments run same t =
         (quiet known moments run) (λ i. late known moments run i ∙ same i) t in
   (done, after, omega (soon, within known moments run t),
     got ∙ sym (before_same _ _ (given_is known moments run) t))
+
+pub uart-uart-returns-clause-at {𝓁} : needs.uart-uart-returns-clause-at-goal {𝓁}
+uart-uart-returns-clause-at known =
+  let (line, line_bits, _, _) = known.sender-sending.ensures.at in
+  let out = known.queue-outgoing.ensures.has in
+  let in_ = known.queue-incoming.ensures.has in
+  let (valid, valid_bits, word, word_bits, broken, broken_bits) = known.receiver-hearing.ensures.at in
+  let to_out = extends_trans known.sender-sending.ensures.grows (to_sender known) in
+  let lost_bits = rw (known.and.ensures.value, known.get-7.ensures.value) at known.wire-lost.ensures.at.1 in
+  let lost = rw (known.and.ensures.value, known.get-7.ensures.value) at known.wire-lost.ensures.fits in
+  ((still_signal (to_sender known) line, line_bits),
+   (still_signal to_out out.0, out.1),
+   (still_signal (to_incoming known) in_.2, in_.3),
+   (still_signal (to_incoming known) in_.4, in_.5),
+   (still_signal (to_receiver known) broken, broken_bits),
+   (lost ∙ ap some valid_bits, lost_bits ∙ valid_bits),
+   (still_signal (to_receiver known) valid, valid_bits),
+   (still_signal (to_receiver known) word, word_bits))

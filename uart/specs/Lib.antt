@@ -1,3 +1,4 @@
+from Circuits.Circuit use Circuit, signal_bits
 from Circuits.Expr use Expr, Moment, meaning
 from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.uart.types use receive-Receiver, send-Sender, uart-Settings, uart-Uart
@@ -6,6 +7,7 @@ from native.Bool use eqb
 from std.Bool use Bool, cond, ◌&&◌
 from std.List use List, [], ◌∷◌
 from Rattle.hdl.types use circuit-Signal
+from std.Option use some
 from std.Path use ◌≡◌
 
 -- The levels of the line that are still to come of the word being sent.
@@ -62,3 +64,13 @@ heard u now = cond (eqb (now.value u.hears.index) 1) [ now.value u.heard.index ]
 -- The word that is taken out in a clock, if one waits and it is asked for.
 abbrev pub taken : uart-Uart → (takes : Expr) → Moment → List ℕ
 taken u takes now = cond (eqb (meaning now takes) 1 && eqb (now.value u.ready.index) 1) [ now.value u.word.index ] []
+
+-- A signal of so many bits.
+abbrev pub Has : Circuit → circuit-Signal → (bits : ℕ) → Type 0
+Has c signal bits = (signal_bits c signal.index ≡ some bits) × (signal.bits ≡ bits)
+
+-- Its signals are in the circuit.
+abbrev pub HasUart : Circuit → uart-Uart → (bits : ℕ) → Type 0
+HasUart c u bits =
+  Has c u.line 1 × Has c u.room 1 × Has c u.ready 1 × Has c u.word bits
+  × Has c u.broken 1 × Has c u.lost 1 × Has c u.hears 1 × Has c u.heard bits

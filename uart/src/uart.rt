@@ -62,6 +62,7 @@ pub fn uart(circuit: &mut Circuit, settings: Settings, line: Expr, gives: Expr, 
     requires word { logic.Fits circuit.old word × expr.width word ≡ settings.bits }
     requires takes { logic.Fits circuit.old takes × expr.width takes ≡ 1 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.HasUart circuit.new result settings.bits }
     /// By some clock, the line has carried the words given before clock t, each one whole and in order, and nothing else.
     ensures sends {
         (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →

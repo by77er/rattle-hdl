@@ -1,0 +1,44 @@
+//! Writes a UART with queues of 16 bytes as SystemVerilog.
+//!
+//! `serial PERIOD` has each bit on the line for PERIOD clocks: 434 for 115200 baud at 50 MHz, which is the default.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use std::io::Write;
+use uart::uart::{Settings, uart};
+
+#[unconfined]
+fn main() -> u8 {
+    let period = match std::env::args().nth(1) {
+        None => 434,
+        Some(text) => match text.parse::<u64>() {
+            Ok(period) => period,
+            Err(_) => return 2,
+        },
+    };
+    if period < 2 {
+        return 2;
+    }
+    let settings = Settings { bits: 8, period, half: period / 2, places: 4, depth: 16 };
+    let mut circuit = Circuit::new();
+    let line = circuit.input("line_in", 1);
+    let gives = circuit.input("gives", 1);
+    let word = circuit.input("word", 8);
+    let takes = circuit.input("takes", 1);
+    let uart = uart(&mut circuit, settings, line.get(), gives.get(), word.get(), takes.get());
+    circuit.output("line_out", uart.line.get());
+    circuit.output("room", uart.room.get());
+    circuit.output("ready", uart.ready.get());
+    circuit.output("received", uart.word.get());
+    circuit.output("broken", uart.broken.get());
+    circuit.output("lost", uart.lost.get());
+    match verilog::write(&circuit, "uart") {
+        Ok(text) => match std::io::stdout().write_all(&text) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        },
+        Err(_) => 3,
+    }
+}

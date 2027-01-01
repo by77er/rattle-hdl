@@ -1,0 +1,21 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, still_fits, still_follows, still_register, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.serial.crate.needs as needs
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (auto, extends_trans, still_fits, still_follows, still_register, still_settled, still_signal,
+    still_starts, one_fits, zero_fits)
+
+-- Five outputs later, `lost` is still where the UART put it.
+pub main-output-6-requires {𝓁} : needs.main-output-6-requires-goal {𝓁}
+main-output-6-requires known =
+  let to_end = extends_trans known.output.ensures.grows (extends_trans known.output-2.ensures.grows
+        (extends_trans known.output-3.ensures.grows (extends_trans known.output-4.ensures.grows known.output-5.ensures.grows))) in
+  let (at, bits) = known.uart-uart.ensures.at.5 in
+  rw (known.get-10.ensures.value) (still_signal to_end (at ∙ sym (ap some bits)))
