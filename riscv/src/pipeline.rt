@@ -400,6 +400,10 @@ fn both(circuit: &mut Circuit, name: &str, a: Signal, b: Signal) -> Signal
     requires bits { specs.Has circuit.old a 1 × specs.Has circuit.old b 1 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ cond (eqb (now.value a.index) 1 && eqb (now.value b.index) 1) 1 0
+    }
 {
     circuit.wire(name, and(a.get(), b.get()))
 }
@@ -410,6 +414,10 @@ fn fields_of(circuit: &mut Circuit, ir: Signal) -> Fields
     requires ir { specs.Has circuit.old ir 32 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.HasFields circuit.new result }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        specs.FieldsShow now result (now.value ir.index)
+    }
 {
     fields(circuit, ir)
 }
@@ -1268,10 +1276,24 @@ fn away_and_to(
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result.0 1 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        specs.FieldsShow now f w → specs.KindsShow now k (risc.opcode w) →
+        now.value address.index ≡ risc.address_from w (now.value a.index) →
+        (now.value result.0.index
+          ≡ cond (eqb (now.value valid.index) 1
+              && (eqb (risc.opcode w) risc.op_jal || eqb (risc.opcode w) risc.op_jalr
+                || (eqb (risc.opcode w) risc.op_branch
+                  && risc.taken (risc.funct3 w) (now.value a.index) (now.value b.index))))
+            1 0)
+        × (eqb (now.value result.0.index) 1 ≡ true →
+          now.value result.1.index
+            ≡ risc.next_from w (now.value pc.index) (now.value a.index) (now.value b.index))
+    }
 {
     let any = goes_away(circuit, f, k, a, b);
     let to = goes_to(circuit, pc, f, k, address);
-    let away = circuit.wire("away_now", and(any.get(), valid.get()));
+    let away = both(circuit, "away_now", any, valid);
     (away, to)
 }
 
@@ -1292,8 +1314,17 @@ fn stall_of(
     }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+          ≡ cond ((eqb (now.value k.load.index) 1 && eqb (now.value writes.index) 1)
+              && eqb (now.value d_valid.index) 1
+              && (eqb (now.value x_rd.index) (now.value rs1.index)
+                || eqb (now.value x_rd.index) (now.value rs2.index)))
+            1 0
+    }
 {
-    let loading = circuit.wire("x_loading", and(k.load.get(), writes.get()));
+    let loading = both(circuit, "x_loading", k.load, writes);
     holds_back(circuit, loading, x_rd, d_valid, rs1, rs2)
 }
 
@@ -1304,6 +1335,16 @@ fn memory_words(circuit: &mut Circuit, d: Deep, mf: Fields, places: u32) -> (Sig
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
     ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → (w : ℕ) →
+        now.value mf.funct3.index ≡ risc.funct3 w →
+        (now.value result.0.index
+          ≡ risc.loaded (risc.funct3 w) (now.value d.access.address.index)
+            (now.word d.ram.index (now.value d.access.address.index / 4 % 2 ^ places)))
+        × (now.value result.1.index
+          ≡ risc.put (now.value d.access.strobe.index) (now.value d.access.written.index)
+            (now.word d.ram.index (now.value d.access.address.index / 4 % 2 ^ places)))
+    }
 {
     let held = circuit.wire("m_word", read(32, d.ram.index, slice(d.access.address.get(), 2, places)));
     let landed = loaded_word(circuit, mf, d.access.address, held);

@@ -678,3 +678,31 @@ pipeline-holds_back-returns-clause-shows known = λ now settled.
           || eqb (now.value known.args.x_rd.index) (now.value known.args.rs2.index)))
     at (known.wire.ensures.holds now settled)
 
+-- A gate between two one-bit flags says the `&&` of the two.
+pub pipeline-both-returns-clause-shows {𝓁} : needs.pipeline-both-returns-clause-shows-goal {𝓁}
+pipeline-both-returns-clause-shows known = λ now settled.
+  rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      and_bit (now.value known.args.a.index) (now.value known.args.b.index)
+        (signal_fits _ known.wire.ensures.sound settled known.args.a.index 1
+          (still_signal known.wire.ensures.grows known.requires.bits.0.0))
+        (signal_fits _ known.wire.ensures.sound settled known.args.b.index 1
+          (still_signal known.wire.ensures.grows known.requires.bits.1.0)))
+    at (known.wire.ensures.holds now settled)
+
+-- The two words the memory stage works out, of the word the memory gives back at the address this stage holds:
+-- what a load takes out of it, and what a store puts back into it.
+pub pipeline-memory_words-returns-clause-shows {𝓁} : needs.pipeline-memory_words-returns-clause-shows-goal {𝓁}
+pipeline-memory_words-returns-clause-shows known = λ now settled w says.
+  let after_held = extends_trans known.loaded_word-landed.ensures.grows
+    (extends_trans known.store_merged-merged.ensures.grows known.output.ensures.grows) in
+  let held_is = rw (known.read.ensures.value, known.slice.ensures.value, known.get.ensures.value)
+    at (known.wire-held.ensures.holds now (still_settled after_held settled)) in
+  ( rw (held_is)
+      at (known.loaded_word-landed.ensures.shows now
+        (still_settled (extends_trans known.store_merged-merged.ensures.grows known.output.ensures.grows)
+          settled) w says)
+  , rw (held_is)
+      at (known.store_merged-merged.ensures.shows now
+        (still_settled known.output.ensures.grows settled))
+  )
+
