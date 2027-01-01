@@ -4,8 +4,9 @@ mod Words ⦃this_target : ThisTarget⦄ where
 from Circuits.Bits use any, any-differs, at_least, binary, half_more, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
 from Circuits.Edges use same_or_not
-from Circuits.Gates use get_or_far, nth, nth-append, nth_is, AreBits, AreFlopWords, AreFlops, AreWords, still_bit, reads_bits, reads_say, flop_words-nth, words-nth, words_both, flop_words_both, still_words, still_flop_words, word_bits, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
+from Circuits.Gates use IsBit, part_bits, get_or_far, nth, nth-append, nth_is, AreBits, AreFlopWords, AreFlops, AreWords, still_bit, reads_bits, reads_say, flop_words-nth, words-nth, words_both, flop_words_both, still_words, still_flop_words, word_bits, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
 from Circuits.Growth use at_end, at_last, extends_refl, extends_trans, follows_settled, last_settled, still_at, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
+from Circuits.Cost use arrival, costs_refl, costs_same, costs_trans, deep-append, deep-at, deep_more, deep_one, deeper_within, still_deep_bits, still_within
 use Rattle.gates.crate.needs as needs
 from native.List use drop, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from native.Bool use eqb, ltb
@@ -84,11 +85,15 @@ words-constant-returns-clause-reads known =
 -- ---- add
 
 pub words-add-loop-i-init {𝓁} : needs.words-add-loop-i-init-goal {𝓁}
-words-add-loop-i-init known = (omega, rw (known.new-out.ensures.value) refl, extends_refl _, known.requires.3, rw (known.new-out.ensures.value) (part_first _ _), λ m _. refl)
+words-add-loop-i-init known =
+  (omega, rw (known.new-out.ensures.value) refl, extends_refl _, known.requires.3,
+   rw (known.new-out.ensures.value) (part_first _ _), λ m _. refl,
+   costs_same (costs_refl _) omega omega omega omega omega,
+   λ d da db dc. (rw (known.new-out.ensures.value) tt, omega dc))
 
 pub words-add-loop-i-preserved {𝓁} : needs.words-add-loop-i-preserved-goal {𝓁}
 words-add-loop-i-preserved known =
-  let (_, size, grown, _, part, last) = known.loop-i.invariant in
+  let (_, size, grown, _, part, last, costs, deeps) = known.loop-i.invariant in
   let made = known.full_adder-sum.ensures in
   let first = drop_next known.args.a.now known.loop-i.i known.element-a.value known.element-a.is in
   let second = drop_next known.args.b.now known.loop-i.i known.element-b.value known.element-b.is in
@@ -96,7 +101,37 @@ words-add-loop-i-preserved known =
    rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.full_adder-sum.result.0 ] ∙ omega (size)), extends_trans grown made.grows, made.bits.1,
    rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bits.0
      (λ now settled. rw (first, second, (made.levels now settled).0, (made.levels now settled).1) refl)),
-   rw (known.i.is) (λ now settled. rw ((made.levels now settled).1) (rw (first, second) at (last now (still_settled made.grows settled)))))
+   rw (known.i.is) (λ now settled. rw ((made.levels now settled).1) (rw (first, second) at (last now (still_settled made.grows settled)))),
+   rw (known.i.is) (costs_same (costs_trans costs made.cost) omega omega omega omega omega),
+   λ d da db dc.
+     let (deep_out, deep_carried) = deeps d da db dc in
+     let bit_a : IsBit known.args.g.old known.element-a.value
+       = bits-at known.args.a.now known.loop-i.i known.element-a.value known.requires.0 known.element-a.is in
+     let bit_b : IsBit known.args.g.old known.element-b.value
+       = bits-at known.args.b.now known.loop-i.i known.element-b.value known.requires.1 known.element-b.is in
+     let deep_a : arrival known.loop-i.g known.element-a.value ≤ d
+       = still_within grown bit_a (deep-at _ _ _ _ _ da known.element-a.is) in
+     let deep_b : arrival known.loop-i.g known.element-b.value ≤ d
+       = still_within grown bit_b (deep-at _ _ _ _ _ db known.element-b.is) in
+     let (deep_sum, deep_next) = made.depth d (d + 1 + 2 * known.loop-i.i) omega deep_a deep_b deep_carried in
+     (rw (known.push.ensures.value, known.i.is)
+        (deep-append _ _ _ _
+          (deep_more _ _ _ _ omega (still_deep_bits _ _ _ _ made.grows (part_bits part) deep_out))
+          (deep_one _ _ _ (omega deep_sum))),
+      rw (known.i.is) (omega deep_next)))
+
+pub words-add-returns-clause-cost {𝓁} : needs.words-add-returns-clause-cost-goal {𝓁}
+words-add-returns-clause-cost known =
+  let ended : known.loop-i.i ≡ length known.args.a.now
+    = omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+  rw (known.end-g) (costs_same known.loop-i.invariant.6 (omega ended) (omega ended) (omega ended) omega omega)
+
+pub words-add-returns-clause-depth {𝓁} : needs.words-add-returns-clause-depth-goal {𝓁}
+words-add-returns-clause-depth known d da db dc =
+  let ended : known.loop-i.i ≡ length known.args.a.now
+    = omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+  let (deep_out, deep_carried) = known.loop-i.invariant.7 d da db dc in
+  rw (known.end-g) (deep_more _ _ _ _ (omega ended) deep_out, omega (deep_carried, ended))
 
 pub words-add-returns-clause-reads {𝓁} : needs.words-add-returns-clause-reads-goal {𝓁}
 words-add-returns-clause-reads known =
@@ -773,3 +808,52 @@ words-hold_words-returns-clause-starts known = λ ws is fits now starts q less.
     before_or_last : (a b : ℕ) → a < b → (a < b - 1) ⊎ (a ≡ b - 1)
     before_or_last a b h = omega
 
+-- ---- What the full adder cost, and how deep it left its two bits
+--
+-- The five gates go on in a row, so the cost is the five calls' costs added up.  For the depth, each call says that
+-- its wire is one level over the deeper of what it read, and `still_within` carries a bound on a bit that was there
+-- already over the calls that came after it.  With the inputs no deeper than `d` and the carry no deeper than `c`,
+-- and `d + 1 ≤ c`, every `max` in the chain settles on `c`: the sum comes out at `c + 1` and the carry at `c + 2`.
+
+pub words-full_adder-returns-clause-cost {𝓁} : needs.words-full_adder-returns-clause-cost-goal {𝓁}
+words-full_adder-returns-clause-cost known =
+  costs_same
+    (costs_trans (costs_trans (costs_trans (costs_trans
+      known.xor-differ.ensures.cost known.xor-sum.ensures.cost)
+      known.and-both.ensures.cost) known.and-passed.ensures.cost) known.or.ensures.cost)
+    omega omega omega omega omega
+
+pub words-full_adder-returns-clause-depth {𝓁} : needs.words-full_adder-returns-clause-depth-goal {𝓁}
+words-full_adder-returns-clause-depth known d c up da db dc =
+  let differ = known.xor-differ.ensures in
+  let sum = known.xor-sum.ensures in
+  let both = known.and-both.ensures in
+  let passed = known.and-passed.ensures in
+  let out = known.or.ensures in
+  let differ_one : arrival known.borrow-xor.new known.xor-differ.result ≤ c
+    = omega (differ.depth, deeper_within da db, up) in
+  let carry_one : arrival known.borrow-xor.new known.args.carry ≤ c
+    = still_within differ.grows known.requires.2 dc in
+  let sum_two : arrival known.borrow-xor-2.new known.xor-sum.result ≤ c + 1
+    = omega (sum.depth, deeper_within differ_one carry_one) in
+  let a_two : arrival known.borrow-xor-2.new known.args.a ≤ d
+    = still_within (extends_trans differ.grows sum.grows) known.requires.0 da in
+  let b_two : arrival known.borrow-xor-2.new known.args.b ≤ d
+    = still_within (extends_trans differ.grows sum.grows) known.requires.1 db in
+  let both_three : arrival known.borrow-and.new known.and-both.result ≤ c
+    = omega (both.depth, deeper_within a_two b_two, up) in
+  let carry_two : arrival known.borrow-xor-2.new known.args.carry ≤ c
+    = still_within sum.grows (still_bit differ.grows known.requires.2) carry_one in
+  let carry_three : arrival known.borrow-and.new known.args.carry ≤ c
+    = still_within both.grows (still_bit (extends_trans differ.grows sum.grows) known.requires.2) carry_two in
+  let differ_three : arrival known.borrow-and.new known.xor-differ.result ≤ c
+    = still_within (extends_trans sum.grows both.grows) differ.bit differ_one in
+  let passed_four : arrival known.borrow-and-2.new known.and-passed.result ≤ c + 1
+    = omega (passed.depth, deeper_within carry_three differ_three) in
+  let both_four : arrival known.borrow-and-2.new known.and-both.result ≤ c + 1
+    = omega (still_within passed.grows both.bit both_three) in
+  let out_five : arrival known.args.g.new known.or.result ≤ c + 2
+    = omega (out.depth, deeper_within both_four passed_four) in
+  let sum_five : arrival known.args.g.new known.xor-sum.result ≤ c + 1
+    = still_within (extends_trans (extends_trans both.grows passed.grows) out.grows) sum.bit sum_two in
+  (sum_five, out_five)

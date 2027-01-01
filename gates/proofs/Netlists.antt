@@ -3,6 +3,7 @@ mod Netlists ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Circuit use Settled, Sound
 from Circuits.Gates use IsBit, IsGates, and_level, gates-append, gates_empty, level, level_is, not_level, or_level, still_bit, xor_level
+from Circuits.Cost use arrival_gate, arrival_input, arrival_invert, arrival_literal, arrival_part, arrival_register, costs_added
 from Circuits.Growth use Extends, still_settled
 use Rattle.gates.crate.needs as needs
 from std.Bool use false, true
@@ -123,3 +124,108 @@ netlist-impl-Netlist-new-invariant_of-result known =
       λ now settled. level_is (now.value known.wire-zero.result.index) false (rw known.lit.ensures.value at (known.wire-zero.ensures.holds now (still_settled grows settled))));
     one_is = (rw known.lit-2.ensures.value at known.wire-one.ensures.fits,
       λ now settled. level_is (now.value known.wire-one.result.index) true (rw known.lit-2.ensures.value at (known.wire-one.ensures.holds now settled))) }
+
+-- ---- What each gate cost, and how deep it left its wire
+pub netlist-impl-Netlist-and-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-and-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-and-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 1 0 0 0 0 (rw (known.and.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at known.wire.ensures.value) omega omega omega omega omega)
+
+pub netlist-impl-Netlist-and-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-and-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-and-returns-clause-depth known =
+  rw (known.end-self, known.fields_of-self.is, known.wire.ensures.at.0, known.wire.ensures.value, known.and.ensures.value, known.at.ensures.value, known.at-2.ensures.value)
+    (arrival_gate _ _ _ _ _)
+pub netlist-impl-Netlist-or-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-or-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-or-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 1 0 0 0 (rw (known.or.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at known.wire.ensures.value) omega omega omega omega omega)
+
+pub netlist-impl-Netlist-or-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-or-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-or-returns-clause-depth known =
+  rw (known.end-self, known.fields_of-self.is, known.wire.ensures.at.0, known.wire.ensures.value, known.or.ensures.value, known.at.ensures.value, known.at-2.ensures.value)
+    (arrival_gate _ _ _ _ _)
+pub netlist-impl-Netlist-xor-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-xor-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-xor-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 1 0 0 (rw (known.xor.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at known.wire.ensures.value) omega omega omega omega omega)
+
+pub netlist-impl-Netlist-xor-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-xor-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-xor-returns-clause-depth known =
+  rw (known.end-self, known.fields_of-self.is, known.wire.ensures.at.0, known.wire.ensures.value, known.xor.ensures.value, known.at.ensures.value, known.at-2.ensures.value)
+    (arrival_gate _ _ _ _ _)
+pub netlist-impl-Netlist-not-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-not-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-not-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 1 0 (rw (known.not.ensures.value, known.at.ensures.value) at known.wire.ensures.value) omega omega omega omega omega)
+
+pub netlist-impl-Netlist-not-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-not-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-not-returns-clause-depth known =
+  rw (known.end-self, known.fields_of-self.is, known.wire.ensures.at.0, known.wire.ensures.value, known.not.ensures.value, known.at.ensures.value)
+    (arrival_invert _ _ _)
+pub netlist-impl-Netlist-root-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-root-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-root-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 0 (rw (known.lit.ensures.value) at known.wire.ensures.value) omega omega omega omega omega)
+
+pub netlist-impl-Netlist-root-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-root-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-root-returns-clause-depth known =
+  rw (known.end-self, known.wire.ensures.at.0, known.wire.ensures.value, known.lit.ensures.value)
+    (arrival_literal _ _ _ _)
+
+pub netlist-impl-Netlist-root-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-root-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-root-returns-clause-bit known =
+  rw (known.end-self) (rw (known.lit.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-root-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-root-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-root-invariant_of-self known =
+  let (_, gates) = known.invariant_of-self.holds in
+  let (zero, zero_is) = known.invariant_of-self.zero_is in
+  let (one, one_is) = known.invariant_of-self.one_is in
+  let grows = known.wire.ensures.grows in
+  record {
+    holds = (known.wire.ensures.sound, rw (known.wire.ensures.value, known.lit.ensures.value) (gates-append _ gates refl));
+    zero_is = (still_bit grows zero, λ now settled. zero_is now (still_settled grows settled));
+    one_is = (still_bit grows one, λ now settled. one_is now (still_settled grows settled)) }
+
+pub netlist-impl-Netlist-port-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-port-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-port-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 0 known.input.ensures.value omega omega omega omega omega)
+
+pub netlist-impl-Netlist-port-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-port-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-port-returns-clause-depth known =
+  rw (known.end-self, known.input.ensures.at.0, known.input.ensures.value)
+    (arrival_input _ _ _)
+
+pub netlist-impl-Netlist-part-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-part-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-part-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 0 (rw (known.slice.ensures.value, known.get.ensures.value) at known.wire.ensures.value)
+      omega omega omega omega omega)
+
+pub netlist-impl-Netlist-part-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-part-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-part-returns-clause-depth known =
+  rw (known.end-self, known.fields_of-self.is, known.wire.ensures.at.0, known.wire.ensures.value,
+      known.slice.ensures.value, known.get.ensures.value)
+    (arrival_part _ _ _ _ _ _)
+
+pub netlist-impl-Netlist-output-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-output-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-output-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 0 known.output.ensures.value omega omega omega omega omega)
+
+pub netlist-impl-Netlist-flop-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-flop-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-flop-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 1 known.register-signal.ensures.value omega omega omega omega omega)
+
+pub netlist-impl-Netlist-flop-returns-clause-depth {𝓁} : needs.netlist-impl-Netlist-flop-returns-clause-depth-goal {𝓁}
+netlist-impl-Netlist-flop-returns-clause-depth known =
+  rw (known.end-self, known.register-signal.ensures.at.0, known.register-signal.ensures.value)
+    (arrival_register _ _ _ _ _)
+
+pub netlist-impl-Netlist-drive-returns-clause-cost {𝓁} : needs.netlist-impl-Netlist-drive-returns-clause-cost-goal {𝓁}
+netlist-impl-Netlist-drive-returns-clause-cost known =
+  rw (known.end-self, known.fields_of-self.is)
+    (costs_added _ 0 0 0 0 0 known.drive.ensures.value omega omega omega omega omega)

@@ -7,6 +7,7 @@ use std::marker::Model;
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
+ghost { use Circuits.Cost as cost };
 ghost { use Circuits.Bits as bits };
 ghost { from Circuits.Growth use Extends };
 
@@ -71,6 +72,19 @@ impl Netlist {
         if value { self.one() } else { self.zero() }
     }
 
+    /// A constant of its own, which costs nothing and stands at depth zero. `zero` and `one` are two such, made
+    /// once when the netlist is; this makes another, for a builder that wants to say how deep its word runs
+    /// without saying where those two sit.
+    pub fn root(&mut self, value: bool) -> usize
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level { (now : expr.Moment) → logic.Settled self.new now → gates.level now result ≡ value }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 0 }
+        ensures depth { cost.arrival self.new result ≡ 0 }
+    {
+        self.circuit.wire("const", lit(1, if value { 1 } else { 0 })).index
+    }
+
     pub fn not(&mut self, a: usize) -> usize
         requires { gates.IsBit self.old a }
         ensures grows { Extends self.old self.new }
@@ -78,6 +92,8 @@ impl Netlist {
         ensures level {
             (now : expr.Moment) → logic.Settled self.new now → gates.level now result ≡ not (gates.level now a)
         }
+        ensures cost { cost.Costs self.old self.new 0 0 0 1 0 }
+        ensures depth { cost.arrival self.new result ≡ cost.arrival self.old a + 1 }
     {
         self.circuit.wire("not", not(at(a))).index
     }
@@ -90,6 +106,8 @@ impl Netlist {
             (now : expr.Moment) → logic.Settled self.new now →
             gates.level now result ≡ (gates.level now a && gates.level now b)
         }
+        ensures cost { cost.Costs self.old self.new 1 0 0 0 0 }
+        ensures depth { cost.arrival self.new result ≡ cost.deeper_of self.old a b + 1 }
     {
         self.circuit.wire("and", and(at(a), at(b))).index
     }
@@ -102,6 +120,8 @@ impl Netlist {
             (now : expr.Moment) → logic.Settled self.new now →
             gates.level now result ≡ (gates.level now a || gates.level now b)
         }
+        ensures cost { cost.Costs self.old self.new 0 1 0 0 0 }
+        ensures depth { cost.arrival self.new result ≡ cost.deeper_of self.old a b + 1 }
     {
         self.circuit.wire("or", or(at(a), at(b))).index
     }
@@ -114,6 +134,8 @@ impl Netlist {
             (now : expr.Moment) → logic.Settled self.new now →
             gates.level now result ≡ bits.xor (gates.level now a) (gates.level now b)
         }
+        ensures cost { cost.Costs self.old self.new 0 0 1 0 0 }
+        ensures depth { cost.arrival self.new result ≡ cost.deeper_of self.old a b + 1 }
     {
         self.circuit.wire("xor", xor(at(a), at(b))).index
     }
@@ -125,6 +147,8 @@ impl Netlist {
         ensures grows { Extends self.old self.new }
         ensures at { result ≡ length self.old }
         ensures fits { logic.signal_bits self.new result ≡ Some size }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 0 }
+        ensures depth { cost.arrival self.new result ≡ 0 }
     {
         self.circuit.input(name, size).index
     }
@@ -138,6 +162,8 @@ impl Netlist {
             (now : expr.Moment) → logic.Settled self.new now →
             gates.level now result ≡ eqb (now.value port / 2 ^ place % 2) 1
         }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 0 }
+        ensures depth { cost.arrival self.new result ≡ cost.arrival self.old port }
     {
         let whole = Signal { bits: size, index: port };
         self.circuit.wire("bit", slice(whole.get(), place, 1)).index
@@ -167,6 +193,7 @@ impl Netlist {
         requires { logic.Fits self.old value × gates.IsBundle value }
         ensures { self.new ≡ self.old ++ [ logic.output name.now value ] }
         ensures grows { Extends self.old self.new }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 0 }
     {
         self.circuit.output(name, value);
     }
@@ -179,6 +206,8 @@ impl Netlist {
         ensures starts {
             (b : Bool) → first ≡ Some b → (now : expr.Moment) → logic.Starts self.new now → gates.level now result ≡ b
         }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 1 }
+        ensures depth { cost.arrival self.new result ≡ 0 }
     {
         let first = match first {
             Some(true) => Some(1),
@@ -197,6 +226,7 @@ impl Netlist {
         ensures moves {
             (now next : expr.Moment) → logic.Follows self.new now next → gates.level next flop ≡ gates.level now value
         }
+        ensures cost { cost.Costs self.old self.new 0 0 0 0 0 }
     {
         self.circuit.drive(Next { bits: 1, index: flop }, at(value));
     }

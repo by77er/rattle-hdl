@@ -10,6 +10,7 @@ ghost { from Circuits.Bits use number };
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
+ghost { use Circuits.Cost as cost };
 ghost { from Circuits.Growth use Extends };
 ghost { from native.List use get_elem?, get_or };
 
@@ -110,6 +111,14 @@ pub fn add(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize) -> (Vec<usiz
         gates.level now result.1 ≡ bits.last_carry (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now)
     }
     ensures width { length result.0 ≡ length a.now }
+    ensures cost {
+        cost.Costs g.old g.new (2 * length a.now) (length a.now) (2 * length a.now) 0 0
+    }
+    ensures depth {
+        (d : ℕ) → cost.Deep g.old a.now d → cost.Deep g.old b.now d → cost.arrival g.old carry ≤ d + 1
+        → cost.Deep g.new result.0 (d + 2 * length a.now)
+          × (cost.arrival g.new result.1 ≤ d + 2 * length a.now + 1)
+    }
 {
     let mut out = Vec::new();
     let mut carried = carry;
@@ -132,6 +141,11 @@ fn full_adder(g: &mut Netlist, a: usize, b: usize, carry: usize) -> (usize, usiz
         (now : expr.Moment) → logic.Settled g.new now →
         (gates.level now result.0 ≡ bits.xor (bits.xor (gates.level now a) (gates.level now b)) (gates.level now carry))
         × (gates.level now result.1 ≡ bits.carry (gates.level now a) (gates.level now b) (gates.level now carry))
+    }
+    ensures cost { cost.Costs g.old g.new 2 1 2 0 0 }
+    ensures depth {
+        (d c : ℕ) → d + 1 ≤ c → cost.arrival g.old a ≤ d → cost.arrival g.old b ≤ d → cost.arrival g.old carry ≤ c
+        → (cost.arrival g.new result.0 ≤ c + 1) × (cost.arrival g.new result.1 ≤ c + 2)
     }
 {
     let differ = g.xor(a, b);

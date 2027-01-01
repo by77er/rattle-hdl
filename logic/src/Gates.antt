@@ -229,6 +229,10 @@ part_more {ids = ids} {rest' = rest'} {r = r} more (bits, says) bit next =
    λ now settled. rw (levels-append now ids [ r ]) (append_assoc (levels now ids) [ level now r ] (rest' now))
      ∙ ap (λ l. levels now ids ++ l) (sym (next now settled)) ∙ says now (still_settled more settled))
 
+pub part_bits : {c : Circuit} {ids : List ℕ} {whole rest : Moment → List Bool} → Part c ids whole rest → AreBits c ids
+unfolding Part
+part_bits (bits, _) = bits
+
 pub part_last : {c : Circuit} {ids : List ℕ} {whole rest : Moment → List Bool} → Part c ids whole rest → ((now : Moment) → rest now ≡ []) → Reads c ids whole
 unfolding Part Reads
 part_last {ids = ids} (bits, says) ended = (bits, λ now settled. sym (append-nil _) ∙ ap (λ l. levels now ids ++ l) (sym (ended now)) ∙ says now settled)

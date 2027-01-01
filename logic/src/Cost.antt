@@ -31,17 +31,17 @@
 -- what it reads, so a component's bound is stated as an increment over the depth its inputs arrived at.
 
 from Circuits.Circuit use
-    Circuit, Item, clock, drive, input, instance, item_bits, memory, output, register, wire, write
+    Circuit, Clock, Item, Name, clock, drive, input, instance, item_bits, memory, output, register, wire, write
 from Circuits.Expr use
-    Expr, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
+    Expr, Math, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
 from Circuits.Gates use AreBits, IsBit
 from Circuits.Growth use Extends, at_bound
-from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
 from native.List use get_elem?, get_or, get_or-append, length, length-append
 from native.Nat use le-max_left, le-max_right, max-le
 from std.Bool use Bool, cond, false, true
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
-from std.Option use Option, none, some
+from std.Option use Option, none, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- What is counted
@@ -124,8 +124,10 @@ ranked_from ranked (item ∷ rest) = ranked_from (ranked ++ [ item_rank ranked i
 abbrev pub ranked : Circuit → List ℕ
 ranked c = ranked_from [] c
 
--- How deep the signal at that place is. A place that is not there is 0.
-abbrev pub arrival : Circuit → ℕ → ℕ
+-- How deep the signal at that place is. A place that is not there is 0. It is kept closed, so that a contract about
+-- it says what it says and no proof has to look through one pass of `ranked` to read it; the lemmas below are how
+-- it is opened.
+unfoldable pub arrival : Circuit → ℕ → ℕ
 arrival c index = get_or (ranked c) index 0
 
 -- ---- What the pass says
@@ -158,7 +160,7 @@ ranked_keeps r c i h =
 
 -- What a place of the shorter circuit arrived at, it still arrives at in the longer one.
 pub still_arrival : {old new : Circuit} (i : ℕ) → Extends old new → i < length old → arrival new i ≡ arrival old i
-unfolding Extends
+unfolding Extends arrival
 still_arrival {old} {new} i (more, is) h =
   let pass : ranked new ≡ ranked_from (ranked old) more
     = ap (λ c. ranked_from [] c) is ∙ ranked_from-append [] old more in
@@ -175,11 +177,61 @@ get_or-at s n x d e = subst (λ k. get_or (s ++ [ x ]) k d ≡ x) e (get_or-end 
 
 -- The depth of the item just added, worked out from the depths the circuit had reached.
 pub arrival_last : (c : Circuit) (item : Item) → arrival (c ++ [ item ]) (length c) ≡ item_rank (ranked c) item
+unfolding arrival
 arrival_last c item =
   let pass : ranked (c ++ [ item ]) ≡ ranked c ++ [ item_rank (ranked c) item ]
     = ranked_from-append [] c [ item ] in
   ap (λ l. get_or l (length c) 0) pass
     ∙ get_or-at (ranked c) (length c) (item_rank (ranked c) item) 0 (length-ranked c)
+
+-- ---- The deeper of two places, which a gate of two operands adds a level to
+
+abbrev pub deeper_of : Circuit → (a b : ℕ) → ℕ
+deeper_of c a b = max (arrival c a) (arrival c b)
+
+pub deeper_within : {c : Circuit} {a b d : ℕ} → arrival c a ≤ d → arrival c b ≤ d → deeper_of c a b ≤ d
+deeper_within ha hb = max-le ha hb
+
+pub deeper_left : (c : Circuit) (a b : ℕ) → arrival c a ≤ deeper_of c a b
+deeper_left c a b = le-max_left (arrival c a) (arrival c b)
+
+pub deeper_right : (c : Circuit) (a b : ℕ) → arrival c b ≤ deeper_of c a b
+deeper_right c a b = le-max_right (arrival c a) (arrival c b)
+
+-- ---- What each shape of item arrives at
+--
+-- One of these for each shape that the gate subset allows, so that a builder's contract can be read off its last
+-- call without opening `arrival` again.
+
+pub arrival_gate : (c : Circuit) (name : Name) (op : Math) (a b : ℕ)
+    → arrival (c ++ [ wire name (math op (signal 1 a) (signal 1 b)) ]) (length c) ≡ deeper_of c a b + 1
+unfolding arrival
+arrival_gate c name op a b = arrival_last c (wire name (math op (signal 1 a) (signal 1 b)))
+
+pub arrival_invert : (c : Circuit) (name : Name) (a : ℕ)
+    → arrival (c ++ [ wire name (invert (signal 1 a)) ]) (length c) ≡ arrival c a + 1
+unfolding arrival
+arrival_invert c name a = arrival_last c (wire name (invert (signal 1 a)))
+
+pub arrival_literal : (c : Circuit) (name : Name) (bits value : ℕ)
+    → arrival (c ++ [ wire name (literal bits value) ]) (length c) ≡ 0
+unfolding arrival
+arrival_literal c name bits value = arrival_last c (wire name (literal bits value))
+
+pub arrival_part : (c : Circuit) (name : Name) (low bits size port : ℕ)
+    → arrival (c ++ [ wire name (slice low bits (signal size port)) ]) (length c) ≡ arrival c port
+unfolding arrival
+arrival_part c name low bits size port = arrival_last c (wire name (slice low bits (signal size port)))
+
+pub arrival_input : (c : Circuit) (name : Name) (bits : ℕ)
+    → arrival (c ++ [ input name bits ]) (length c) ≡ 0
+unfolding arrival
+arrival_input c name bits = arrival_last c (input name bits)
+
+pub arrival_register : (c : Circuit) (name : Name) (which : Clock) (bits : ℕ) (first : Option ℕ)
+    → arrival (c ++ [ register name which bits first ]) (length c) ≡ 0
+unfolding arrival
+arrival_register c name which bits first = arrival_last c (register name which bits first)
 
 -- ---- Where the places of a word are, and how deep they run
 
@@ -210,6 +262,11 @@ still_inside _ _ [] _ _ = tt
 still_inside old new (i ∷ rest) (more, is) (first, others) =
   (omega (length-append old more, ap length is, first), still_inside old new rest (more, is) others)
 
+-- A bound on one place travels with `Extends`, the way `still_fits` and `still_register` travel.
+pub still_within : {old new : Circuit} {i d : ℕ} → Extends old new → IsBit old i → arrival old i ≤ d
+    → arrival new i ≤ d
+still_within {i = i} more is h = omega (still_arrival i more (bit_inside is), h)
+
 -- No place of the word is deeper than `d`.
 abbrev pub Deep : Circuit → List ℕ → ℕ → Type 0
 Deep _ [] _ = Unit {0}
@@ -219,6 +276,15 @@ pub deep_more : (c : Circuit) (ids : List ℕ) (d e : ℕ) → d ≤ e → Deep 
 deep_more _ [] _ _ _ _ = tt
 deep_more c (_ ∷ rest) d e further (first, others) =
   (omega (first, further), deep_more c rest d e further others)
+
+-- The bound holds of each place of the word.
+pub deep-at : (c : Circuit) (ids : List ℕ) (d k i : ℕ) → Deep c ids d → get_elem? ids k ≡ some i → arrival c i ≤ d
+deep-at _ [] _ _ _ _ e = absurd cc
+deep-at c (_ ∷ _) d zero i (first, _) e = subst (λ x. arrival c x ≤ d) (some-injective _ _ e) first
+deep-at c (_ ∷ rest) d (suc k) i (_, others) e = deep-at c rest d k i others e
+
+pub deep_one : (c : Circuit) (i d : ℕ) → arrival c i ≤ d → Deep c [ i ] d
+deep_one _ _ _ h = (h, tt)
 
 pub deep-append : (c : Circuit) (a b : List ℕ) (d : ℕ) → Deep c a d → Deep c b d → Deep c (a ++ b) d
 deep-append _ [] _ _ _ h = h
@@ -264,6 +330,20 @@ costs_trans {a} (m, is, ma, mo, mx, mn, mf) (n, was, na, nr, nx, nn, nf) =
    omega (count-append a_not m n, mn, nn),
    omega (count-append a_flop m n, mf, nf))
 
+-- What one item added cost. The five numbers are read off the item, which is why the caller states them.
+pub costs_added : {old new : Circuit} (item : Item) (ands ors xors nots flops : ℕ) → new ≡ old ++ [ item ]
+    → count an_and [ item ] ≡ ands → count an_or [ item ] ≡ ors → count an_xor [ item ] ≡ xors
+    → count a_not [ item ] ≡ nots → count a_flop [ item ] ≡ flops → Costs old new ands ors xors nots flops
+unfolding Costs
+costs_added item _ _ _ _ _ is ea eo ex en ef = ([ item ], is, ea, eo, ex, en, ef)
+
+-- The same cost, counted another way. A chain of calls gives the sums as they were added up, which this turns into
+-- whatever the contract says.
+pub costs_same : {old new : Circuit} {p q r s t p' q' r' s' t' : ℕ} → Costs old new p q r s t
+    → p ≡ p' → q ≡ q' → r ≡ r' → s ≡ s' → t ≡ t' → Costs old new p' q' r' s' t'
+unfolding Costs
+costs_same (m, is, a, o, x, n, f) ep eq er es et = (m, is, a ∙ ep, o ∙ eq, x ∙ er, n ∙ es, f ∙ et)
+
 pub costs_extends : {old new : Circuit} {p q r s t : ℕ} → Costs old new p q r s t → Extends old new
 unfolding Costs Extends
 costs_extends (more, is, _, _, _, _, _) = (more, is)
@@ -283,13 +363,7 @@ unfolding Costs
 costs_within (more, is, ma, mo, mx, mn, mf) within =
   (more, is, omega (ma, mo, mx, mn, within), mf)
 
--- ---- Facts about `max` that the gate contracts are read through
-
-pub rank_both : {d : ℕ} (a b : ℕ) → a ≤ d → b ≤ d → max a b + 1 ≤ d + 1
-rank_both a b ha hb = omega (max-le ha hb)
-
-pub rank_left : (a b : ℕ) → a ≤ max a b
-rank_left = le-max_left
-
-pub rank_right : (a b : ℕ) → b ≤ max a b
-rank_right = le-max_right
+-- A bound on the depths of a whole word travels the same way.
+pub still_deep_bits : (old new : Circuit) (ids : List ℕ) (d : ℕ) → Extends old new → AreBits old ids
+    → Deep old ids d → Deep new ids d
+still_deep_bits old new ids d more are = still_deep old new ids d more (bits_inside ids are)
