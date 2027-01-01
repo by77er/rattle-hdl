@@ -35,6 +35,10 @@ The order may change where the work says so, and here it does: **settle the new 
 Items and moments are about to change, and the proof about gates goes through every kind of item, so it would be written twice.
 Turning expressions into gates hardly depends on that and can be done at any time.
 
+Modules turned out not to change the items at all (section 3 says why), so what is left of the new core is memories and clocks.
+The order from here: what is left of section 2, then 4 and 5 together, since both change the items and the migration is then made
+once, then the gates, then 6, 7 and 8. Modules can be slotted in wherever: nothing waits on them.
+
 ### 1. Gates
 
 1. ~~Expressions.~~ Done: `gates/src/lower.rt`. `value(g, source, places, e)` recurs over `Expr`, and `Covers g places source`
@@ -77,10 +81,24 @@ Settle this early, since everything after it is written in it.
 
 ### 3. Modules
 
-- Instances in the SystemVerilog: one definition and several uses, not a flat copy.
-- A module's contract carries over to each use, without its items showing in the proof of the circuit around it.
-- Outside modules, like an FPGA's clock generator, by title, parameters and ports. What they do is a stated assumption.
-- The gates have to follow: turn each module into gates once, and keep the instances.
+A module is a run of items, and not a thing in the model. One item, `instance name title count`, says that the `count`
+items before it are one use of the module `title`, built by a function whose names all begin with `name_`. It holds
+nothing and moves nothing, so the model, the moments and every proof stay as they are. See the note below for why the
+nesting that was planned here was dropped.
+
+- Instances in the SystemVerilog: one definition and several uses, not a flat copy. The writer groups the items by
+  their spans, writes each title once with the prefix stripped from its names and with every signal that it reads
+  from outside as an input port, connects those at each use, and refuses two uses of one title whose text differs.
+- Prove it by showing that the text with the instances, inlined again, is the flat text that `Faithful.antt` already
+  proves right. The meaning of an instance is that inlining, as IEEE 1800-2017 has it, which is worth saying plainly
+  in the README.
+- A module's contract carries over to each use because a use is an ordinary call of a Rattle function, as `counter`
+  and `sender` are today. Its items show in the circuit's length, and in nothing that a contract says.
+- Outside modules, like an FPGA's clock generator: a run of `input` items for what it gives, whose values nothing
+  constrains, and an `instance` item with its title. What it does is then a stated assumption, as for any input.
+- The gates have to follow: turn each title into gates once, and keep the instances.
+- `begin(name)` and `end_module(title)` on `Circuit` are all the builder needs: any function at all becomes a module
+  between them.
 
 ### 4. Memories
 
@@ -126,14 +144,20 @@ it is proved.
 
 Thought through but not written. None of it is tried, so check the doubtful points first, marked with a question mark.
 
-**Nested modules.** An item `instance name module` holds the module's own circuit. Its moment is part of the outer one. A moment
-can't be a recursive record, since it would have no smallest case, but it can hold values by path: beside `value : ℕ → ℕ` and
-`word : ℕ → ℕ → ℕ` a `deep_value : ℕ → List ℕ → ℕ → ℕ` and a `deep_word`, with `inside i now` taking one step down. Then
-`inside (inside …)` computes, and everything said of flat circuits stays as it is. An instance says that the module's own
-`Settled` and `Follows` hold `inside` it. So a theorem about a module, which holds of all moments, applies to each use as it is. That is
-how contracts carry over. In Rattle the item can hold an `Rc` of the module, whose contract sees just the value.
+**Nested modules, tried and dropped.** The plan was an item `instance name module` holding the module's own circuit, with
+a moment that reaches into it by path (`deep_value`, `deep_word`, `inside i now`), so that a module's `Settled` and
+`Follows` hold one step down and its theorems apply to each use unchanged. The paths were written and checked, and they
+work. What stopped it is the price: `Holds`, `Moves`, `Starts`, `Allows` and `Complete` all become mutual with a partner
+over the nesting, `Settled` and `Follows` hold only up to a lemma, and every recursion over a circuit in `Runs.antt`,
+`Bounds.antt`, `Declared.antt`, `Faithful.antt` and `Gates.antt` has to be rewritten to go into the nesting as well,
+since `listed inner` is no smaller than the list it came from. That is most of the 6700 lines of proof here.
 
-- **Answered, and it works.** AnTT does not take a datatype nested through a list: `Item` with a `List Item` in it is refused,
+Against that, the flat design above gives the same SystemVerilog and the same carrying over of contracts, at the cost of
+one item that says nothing. The items of a module do show in the circuit's length, which the nesting would have hidden,
+and nothing else was found that the nesting buys. Should that turn out to matter, the note below says how the nesting
+is written in AnTT.
+
+- **Answered, and it works, but it is not being used.** AnTT does not take a datatype nested through a list: `Item` with a `List Item` in it is refused,
   "nested recursion is not supported". What it does take is better than the alternative below: declare `Item` and a copy of the
   list of items, say `Inner` with `none_more` and `one_more`, together in one `mutual` block, and add `listed : Inner → List Item`
   so that `Circuit = List Item` stays at the top and every list lemma keeps working. Tried in a scratch project, 14 declarations
@@ -149,12 +173,9 @@ how contracts carry over. In Rattle the item can hold an `Rc` of the module, who
   An output is read through an item `tap instance output`, which is a signal like any other, so expressions don't change. An output
   item gets a value, that of its expression.
 
-**Loops through modules.** A tap may stand before some inputs are connected, or else two modules with handshakes can't be joined. The
-rule: a tap may be read once every input that its output depends on without a register in between is connected. Work out these
-dependencies for each output. Don't settle for "all inputs", since a pipeline stage has `valid` going one way and `ready` the other.
-Check it when the circuit is written out, as completeness is checked now, not in contracts. Then prove that such a circuit always
-has a next moment, as `Runs.antt` does for flat ones: settle the module again each time an input is connected, and show that outputs
-that don't depend on that input stay the same.
+**Loops through modules** need no rule now. The circuit is flat, so `Sound` already forbids a loop that no register
+breaks, and two modules with handshakes are joined the way two parts of one circuit are: whichever wire is needed first
+is made first. This was the hardest part of the nesting, and the flat design is free of it.
 
 **Outside modules** can be circuits too, made only of inputs and of outputs whose value is unknown, with a title and parameters. So
 instances need only one meaning. A theorem that needs more of such a module takes it as a hypothesis.
@@ -174,8 +195,8 @@ flop's setup and hold times count as one step, and the flop has settled by its c
 register, `fetch memory clock enable address`, and gives the old word if its own clock writes there at the same time. If another clock
 does, the result is unknown. Writes have an order, and the later one wins.
 
-**SystemVerilog.** An instance declares a net for each port, `name_i_port`, and connects them by name. Since these names can clash with
-others, they go into the check that names differ. `Nets` in `Verilog.antt` needs the same paths as moments.
+**SystemVerilog.** An instance connects its ports by name. The nets it connects them to are the circuit's own, since the
+items are there, so no new names are needed and the check that names differ is unchanged.
 
 ## Design rules that hold now
 
