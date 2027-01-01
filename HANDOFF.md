@@ -6,8 +6,9 @@ Delete it when the work is done.
 
 ## Where it stands
 
-`main` is green: `bazel build //...` checks every proof. `tests/outside.sh` has not been run here yet, though Yosys, Verilator and
-Icarus Verilog are now installed (see the tools table at the end). There is no other branch, since nothing was left half written.
+`main` is green: `bazel build //...` checks every proof, and `tests/outside.sh` passes with Yosys 0.52, Verilator 5.032 and
+Icarus Verilog 12.0, the versions Debian 13 has (see the tools table at the end). There is no other branch, since nothing was
+left half written.
 
 Done:
 
@@ -31,10 +32,16 @@ Done:
 - Signed numbers (`hdl/src/signed.rt`, `logic/src/Signed.antt`), the third point of section 2.
 - Several clocks, section 5's first point: a `clock` item, a clock on each register, memory, drive and write, and
   `Steps c ticks now next`, where `ticks` says which clocks have an edge. `Follows`, in which all of them tick, is what it was.
+- A simulator, section 6 (`sim/`): `state.rt` works an expression out in a moment, `cycle.rt` settles the wires and takes the
+  clock edge, `check.rt` makes sure at runtime that every register is driven once and that the widths fit a machine word,
+  `start.rt` makes the first tables, and `run.rt` holds it all as a `Run`, whose `cycle` is **proved to follow the circuit's
+  meaning** (`Follows`), with the invariants carried as ghost fields. `vcd.rt` writes the waves. `examples/run_counter` runs the
+  decade counter and prints both. The logic it rests on is `logic/src/Values.antt` (settling) and `logic/src/Edges.antt` (the
+  edge). What is not there: memories are not in the dump, nothing reads a dump back, and there is no test bench language.
 - Memories that start with known words, section 4's third point: `memory_with`, an `initial` block in the written text, and
   `Made`, what the circuit says of the moment it is made, proved of that text by `made` in `logic/src/Faithful.antt`.
 
-In progress: nothing. The last thing done was the gates through step 4; the next is whatever the order below names.
+In progress: nothing. The last thing done was the simulator; the next is whatever the order below names, which is section 7.
 
 ## What to build, in order
 
@@ -45,8 +52,8 @@ Items and moments are about to change, and the proof about gates goes through ev
 Turning expressions into gates hardly depends on that and can be done at any time.
 
 Modules turned out not to change the items at all (section 3 says why), and memories and clocks are in, so the new core of the
-language is settled but for the rest of section 2, which adds no items. **The order from here: the gates (section 1, steps 2 to
-5), then 6, 7 and 8.** What is left of 2, 3 and 5 changes nothing that the proofs about items go through, so it can be slotted in
+language is settled but for the rest of section 2, which adds no items. **The order from here: section 7, then 8.** The gates are done but for memories as flops
+(step 2), which only the UART as gates waits on, and the simulator is in. What is left of 2, 3 and 5 changes nothing that the proofs about items go through, so it can be slotted in
 wherever: nothing waits on it.
 
 ### 1. Gates
@@ -68,10 +75,11 @@ wherever: nothing waits on it.
 4. ~~The whole theorem.~~ Done: the record `Lowers` in `logic/src/Gates.antt`, which `lower` ensures. "Both circuits always have
    a next clock" was left out: the gates are sound and complete by `Netlist`'s own invariant, and the writer checks
    completeness, so nothing is added by saying it again.
-5. Half done: `examples/as_gates` writes the counter as gates. The UART waits on memories as flops. Linting them, running the
-   same test benches and having Yosys prove the gates equal to the SystemVerilog (`equiv_make`, `equiv_induct`, or a miter with
-   `sat -tempinduct`; registers have to be matched by name, so give the flops names that say register and bit) can all be done now:
-   Yosys, Verilator and Icarus Verilog are installed (see the tools table at the end).
+5. Done but for the UART, which waits on memories as flops. `examples/as_gates` writes the counter as gates, and
+   `tests/outside.sh` lints it, runs the counter's own test bench against it, and has Yosys compare the two with a miter and
+   `sat -tempinduct`, which proves them equal on every run there is, not only the first few clocks. Lowering leaves gates that
+   nothing reads, so the lint of the gates has `-Wno-UNUSEDSIGNAL`; pruning them would mean taking items out of the netlist,
+   which the row-by-row proof is not written for.
 
 ### 2. Easier writing
 
@@ -144,8 +152,9 @@ nesting that was planned here was dropped.
 
 ### 6. Simulator
 
-- Written in Rattle, compiled and fast, with VCD output, so that nobody has to write a test in SystemVerilog.
-- Prove that its results follow the circuit's meaning, or say plainly that this is only tested.
+~~Done~~, see above. Both points were met: a `Run` in `sim/` with a value change dump, and `cycle` proved to follow the
+circuit's meaning. Left for later, if it is ever wanted: memories in the dump, reading a dump back, and a way of writing
+test benches in Rattle instead of SystemVerilog.
 
 ### 7. The rest of the library
 

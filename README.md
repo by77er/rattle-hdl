@@ -26,7 +26,8 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`parts/`](parts/src) | Counters, queues, delays, synchronisers and edge detectors |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
-| [`examples/`](examples) | A decade counter, the UART, a small memory, and the counter as gates, written out as SystemVerilog |
+| [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
+| [`examples/`](examples) | A decade counter, the UART, a small memory and the counter as gates, written out as SystemVerilog, and the counter run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -45,6 +46,7 @@ tools/setup.sh         # Rattle at commit 3237c1496 in ../ext/rattle, with a rea
 bazel build //...      # everything, with every proof
 tests/outside.sh       # lint, simulation and synthesis: needs verilator, iverilog and yosys
 bazel-bin/examples/serial/serial 434 > uart.sv
+bazel-bin/examples/run_counter/run_counter > counter.vcd
 ```
 
 `tools/setup.sh` downloads an unofficial build of the compiler and checks its hash. To build it from source instead, run
@@ -68,6 +70,10 @@ There are no Bazel tests: building a library checks its proofs.
 | That module does on each clock what the circuit does. | Proved in [`Faithful.antt`](logic/src/Faithful.antt), for the meaning of SystemVerilog in [`Verilog.antt`](logic/src/Verilog.antt) |
 | That meaning is the standard's, and a tool reads the text as that module. | Assumed. It was written from IEEE 1800-2017 and has two values for a bit, without x and z. Nothing proves that the text can be read only one way |
 | Tools agree on the SystemVerilog. | Tested with Verilator's lint, Icarus Verilog and Yosys, by `tests/outside.sh` |
+| A cycle of the simulator is a settled moment of the circuit followed by a clock edge, as the circuit means them. | Proved in [`Values.antt`](logic/src/Values.antt) and [`Edges.antt`](logic/src/Edges.antt), and carried by `Run` in [`run.rt`](sim/src/run.rt) |
+| The simulator refuses a circuit it would run wrongly: one with a register that nothing or more than one thing drives, or a value too wide for a machine word. | Proved, in [`check.rt`](sim/src/check.rt) |
+| The value change dump says what the run holds. | Neither proved nor tested. It is plain text written from the same tables |
+| A circuit and the same circuit as gates hold the same values on every run. | Proved by Yosys for the counter, with a miter and `sat -tempinduct`, by `tests/outside.sh`. For any circuit, proved in [`Gates.antt`](logic/src/Gates.antt) |
 | A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
 | A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit with no memory and one clock, which is all that `lower` accepts |
 | The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
