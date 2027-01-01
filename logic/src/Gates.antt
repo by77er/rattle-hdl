@@ -8,13 +8,14 @@ from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test, width
 from Circuits.Growth use Extends, at_bound, still_at, follows_settled, at_end, at_front, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from native.Bool use eqb
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Bits use two-pow-pos
 from native.List use drop, drop_of_length-le, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some, some-injective
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap₂, ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- What counts as a gate
 
@@ -321,6 +322,11 @@ pub still_words : {old new : Circuit} {bits : ℕ} (words : List (List ℕ)) →
 still_words [] _ _ = tt
 still_words (w ∷ rest) more (a, b, c) = (still_bits more a, b, still_words rest more c)
 
+pub words_both : {c : Circuit} {bits : ℕ} (a b : List (List ℕ)) → AreWords c bits a → AreWords c bits b
+    → AreWords c bits (a ++ b)
+words_both [] b _ h = h
+words_both (w ∷ rest) b (x, y, z) h = (x, y, words_both rest b z h)
+
 pub words-take : {c : Circuit} {bits : ℕ} (n : ℕ) (words : List (List ℕ)) → AreWords c bits words → AreWords c bits (take n words)
 words-take zero words _ = tt
 words-take (suc n) [] _ = tt
@@ -358,6 +364,11 @@ reads_word (are, says) size is = (are, size, λ now settled. ap number (says now
 pub words-first : {c : Circuit} (bits : ℕ) (words : List (List ℕ)) → AreWords c (length (nth words 0)) words → (p : ℕ) → p < length words
   → length (nth words p) ≡ length (nth words 0)
 words-first bits words h p few = (words-nth p words few h).1
+
+pub nth_far : (words : List (List ℕ)) (p : ℕ) → length words ≤ p → nth words p ≡ []
+nth_far [] p _ = refl
+nth_far (w ∷ rest) zero h = absurd omega
+nth_far (w ∷ rest) (suc p) h = nth_far rest p omega
 
 pub nth_is : (words : List (List ℕ)) (p : ℕ) (w : List ℕ) → get_elem? words p ≡ some w → nth words p ≡ w
 nth_is [] p w e = absurd grind
@@ -552,6 +563,22 @@ number_sides now low high =
   ap number (levels-append now low high) ∙ number-append (levels now low) (levels now high)
     ∙ ap (λ n. number (levels now high) * 2 ^ n + number (levels now low)) (length-levels now low)
 
+-- A list of one thing is that thing alone.
+pub empty_list : (a : List ℕ) → length a ≡ 0 → a ≡ []
+empty_list [] _ = refl
+empty_list (x ∷ rest) h = absurd (cc h)
+
+pub one_list : (a : List ℕ) (x : ℕ) → length a ≡ 1 → get_elem? a 0 ≡ some x → a ≡ [ x ]
+one_list [] x h _ = absurd (cc h)
+one_list (y ∷ rest) x h at =
+  ap₂ ◌∷◌ (some-injective _ _ at) (empty_list rest (omega h))
+
+-- A word of one bit says that bit.
+pub word_bit : {c : Circuit} {ids : List ℕ} {value : Moment → ℕ} (i : ℕ) → IsWord c ids 1 value
+    → get_elem? ids 0 ≡ some i → (now : Moment) → Settled c now → value now ≡ bit (level now i)
+word_bit {c} {ids} {value} i w at now settled =
+  sym (word_says w settled) ∙ ap (λ list. number (levels now list)) (one_list ids i (word_width w) at) ∙ omega
+
 pub row_is : (places : Places) (i : ℕ) (r : List (List ℕ)) → get_elem? places i ≡ some r → row places i ≡ r
 row_is [] i r e = absurd grind
 row_is (x ∷ rest) zero r e = some-injective _ _ e
@@ -717,6 +744,11 @@ pub still_flop_words : {old new : Circuit} (words : List (List ℕ)) → Extends
     → AreFlopWords new words
 still_flop_words [] _ _ = tt
 still_flop_words (w ∷ rest) more (a, b) = (still_flops w more a, still_flop_words rest more b)
+
+pub flop_words_both : {c : Circuit} (a b : List (List ℕ)) → AreFlopWords c a → AreFlopWords c b
+    → AreFlopWords c (a ++ b)
+flop_words_both [] b _ h = h
+flop_words_both (w ∷ rest) b (x, y) h = (x, flop_words_both rest b y h)
 
 pub flop_words-nth : {c : Circuit} (p : ℕ) (words : List (List ℕ)) → AreFlopWords c words → AreFlops c (nth words p)
 flop_words-nth _ [] _ = tt
@@ -1012,6 +1044,49 @@ lowered_register {g} {g'} places source i bits name first flops more covers have
     at_first (some v) bound starts now s =
       rw (own_row places i [ flops ] rows) (starts v refl bound now s)
 
+-- A memory: a word of flops for each of its places, every word as wide as it holds.
+pub lowered_memory : {g g' : Circuit} (places : Places) (source : Circuit) (i bits p : ℕ) (name : Name)
+    (words : List (List ℕ))
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i
+    → AreWords g' bits words → length words ≡ 2 ^ p → AreFlopWords g' words
+    → Lowered g' places source i (memory name none bits p none) words
+unfolding IsMemory IsRegister
+lowered_memory {g} {g'} places source i bits p name words more covers have rows took are_words how_many are_flops =
+  lowered_of places source i (memory name none bits p none) words more covers have rows took
+    (λ b is. absurd (cc is))
+    (λ b q is. let (b_same, q_same) = sizes b q is in rw (b_same, q_same) (are_words, how_many))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b q is. are_flops)
+    (λ now settled place. rw (own_row places i words rows) (fits now place))
+    (λ now next follows. tt)
+    (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ memory name none bits p none ]) i
+        ≡ some (memory name none bits p none)
+    last_one =
+      subst (λ j. get_elem? (take i source ++ [ memory name none bits p none ]) j
+          ≡ some (memory name none bits p none))
+        took (at_end (take i source) (memory name none bits p none))
+
+    sizes : (b q : ℕ) → IsMemory (take i source ++ [ memory name none bits p none ]) i b q
+        → (b ≡ bits) × (q ≡ p)
+    sizes b q is = (grind only (same), grind only (same))
+      where
+        same : memory name none bits p none ≡ memory is.0 is.1 b q is.2
+        same = some-injective _ _ (sym last_one ∙ is.3)
+
+    fits : (now : Moment) (place : ℕ) → number (levels now (nth words place)) < 2 ^ bits
+    fits now place = elim (lt_or_ge place (length words)) [
+      | inl few ↦
+        rw (sym ((words-nth place words few are_words).1))
+          (rw (sym (length-levels now (nth words place))) (number_fits (levels now (nth words place))))
+      | inr far ↦ rw (nth_far words place far) (two-pow-pos bits)
+      ]
+      where
+        lt_or_ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+        lt_or_ge a b = omega
+
 -- A drive: on each clock the register takes what the expression means.
 pub lowered_drive : {g g' : Circuit} (places : Places) (source : Circuit) (i r : ℕ) (e : Expr) (word : List ℕ)
     → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
@@ -1037,6 +1112,95 @@ lowered_drive {g} {g'} places source i r e word more covers have rows took befor
     last_one : get_elem? (take i source ++ [ drive r none e ]) i ≡ some (drive r none e)
     last_one = subst (λ j. get_elem? (take i source ++ [ drive r none e ]) j ≡ some (drive r none e)) took
       (at_end (take i source) (drive r none e))
+
+-- A place beyond the last is not the one an address picks out.
+pub past_address : (place v : ℕ) → v < place → eqb place v ≡ false
+past_address place v less = by (eqb place v) refl
+  where
+    by : (b : Bool) → eqb place v ≡ b → eqb place v ≡ false
+    by false is = is
+    by true is = absurd (omega ((eqb-eq-true_iff place v).0 is, less))
+
+-- A write: on each clock the word the address picks out takes the value, and the others keep what they hold.
+pub lowered_write : {g g' : Circuit} (places : Places) (source : Circuit) (i m bits p : ℕ)
+    (enable address value : Expr) (on : ℕ) (addr val : List ℕ)
+    → Extends g g' → Covers g places (take i source) → HaveFlops g places (take i source)
+    → length places ≡ i → length (take i source) ≡ i → m < i
+    → Fits (take i source) enable → Fits (take i source) address → Fits (take i source) value
+    → IsMemory (take i source) m bits p → length addr ≡ p
+    → ((now : Moment) → Settled g' now → level now on ≡ eqb (meaning (seen places now) enable) 1)
+    → ((now : Moment) → Settled g' now → number (levels now addr) ≡ meaning (seen places now) address)
+    → ((now : Moment) → Settled g' now → number (levels now val) ≡ meaning (seen places now) value)
+    → ((now next : Moment) → Follows g' now next → (place : ℕ) → place < length (row places m)
+        → levels next (nth (row places m) place)
+          ≡ cond (level now on && eqb place (number (levels now addr)))
+              (levels now val) (levels now (nth (row places m) place)))
+    → Lowered g' places source i (write m none enable address value) []
+unfolding IsMemory IsRegister
+lowered_write {g} {g'} places source i m bits p enable address value on addr val
+    more covers have rows took before fits_en fits_ad fits_va is_mem wide ison says_ad says_va fed =
+  lowered_of places source i (write m none enable address value) [] more covers have rows took
+    (λ b is. absurd (cc is))
+    (λ b q is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b is. absurd (cc (sym last_one ∙ is.3)))
+    (λ b q is. absurd (cc (sym last_one ∙ is.3)))
+    (λ now settled. tt)
+    (λ now next follows. moves now next follows)
+    (λ now s. tt)
+  where
+    last_one : get_elem? (take i source ++ [ write m none enable address value ]) i
+        ≡ some (write m none enable address value)
+    last_one =
+      subst (λ j. get_elem? (take i source ++ [ write m none enable address value ]) j
+          ≡ some (write m none enable address value))
+        took (at_end (take i source) (write m none enable address value))
+
+    -- The row is the memory's own, and every word of it is as wide as the memory holds.
+    how_many : length (row places m) ≡ 2 ^ p
+    how_many = (covers_memory covers m bits p is_mem).1
+
+    moves : (now next : Moment) → Follows g' now next
+        → Moves (write m none enable address value) (λ _. true)
+            (seen (places ++ [ [] ]) now) (seen (places ++ [ [] ]) next)
+    moves now next follows place =
+      rw (row_stays places [ [] ] m (omega (rows, before)),
+          ← seen_stays places [ [] ] (take i source) now enable (omega (took, rows)) fits_en,
+          ← seen_stays places [ [] ] (take i source) now address (omega (took, rows)) fits_ad,
+          ← seen_stays places [ [] ] (take i source) now value (omega (took, rows)) fits_va)
+        (by (lt_or_ge place (length (row places m))))
+      where
+        lt_or_ge : (a b : ℕ) → (a < b) ⊎ (b ≤ a)
+        lt_or_ge a b = omega
+
+        settled : Settled g' now
+        settled = follows_settled follows
+
+        nothing_right : (t : Bool) → t && false ≡ false
+        nothing_right true = refl
+        nothing_right false = refl
+
+        -- The address never picks out a place the memory does not have.
+        inside : number (levels now addr) < 2 ^ p
+        inside = rw (sym wide) (rw (sym (length-levels now addr)) (number_fits (levels now addr)))
+
+        by : (place < length (row places m)) ⊎ (length (row places m) ≤ place)
+            → number (levels next (nth (row places m) place))
+              ≡ cond (true && eqb (meaning (seen places now) enable) 1
+                  && eqb place (meaning (seen places now) address))
+                (meaning (seen places now) value) (number (levels now (nth (row places m) place)))
+        by (inl few) =
+          rw (sym (says_ad now settled), sym (says_va now settled), sym (ison now settled))
+            (ap number (fed now next follows place few)
+              ∙ number_cond (level now on && eqb place (number (levels now addr)))
+                  (levels now val) (levels now (nth (row places m) place)))
+        by (inr far) =
+          rw (nth_far (row places m) place far,
+              past_address place (meaning (seen places now) address)
+                (omega (rw (says_ad now settled) at inside, how_many, far)),
+              nothing_right (true && eqb (meaning (seen places now) enable) 1))
+            refl
+
+
 
 -- ---- One more item, and the whole of what the source says so far
 

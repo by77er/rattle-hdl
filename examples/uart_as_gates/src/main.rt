@@ -1,0 +1,49 @@
+//! Writes a small UART both ways, as items and as gates, so that the two can be compared.
+//!
+//! `uart_as_gates gates` writes the gates, and anything else the items. The queues are four bytes and a bit is on
+//! the line for four clocks, which keeps the comparison small enough to prove.
+
+#![targets("x86_64-linux")]
+
+use gates::lower::lower;
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use std::io::Write;
+use uart::uart::{Settings, uart};
+
+#[unconfined]
+fn main() -> u8 {
+    let as_gates = match std::env::args().nth(1) {
+        None => false,
+        Some(text) => text.as_str() == "gates",
+    };
+    // A UART small enough to compare gate for gate.
+    let settings = Settings { bits: 8, period: 4, half: 2, places: 2, depth: 4 };
+    let mut circuit = Circuit::new();
+    let line = circuit.input("line_in", 1);
+    let gives = circuit.input("gives", 1);
+    let word = circuit.input("word", 8);
+    let takes = circuit.input("takes", 1);
+    let uart = uart(&mut circuit, settings, line.get(), gives.get(), word.get(), takes.get());
+    circuit.output("line_out", uart.line.get());
+    circuit.output("room", uart.room.get());
+    circuit.output("ready", uart.ready.get());
+    circuit.output("received", uart.word.get());
+    circuit.output("broken", uart.broken.get());
+    circuit.output("lost", uart.lost.get());
+    let text = if as_gates {
+        match lower(&circuit) {
+            None => return 3,
+            Some(netlist) => verilog::write(netlist.circuit(), "uart_small_gates"),
+        }
+    } else {
+        verilog::write(&circuit, "uart_small")
+    };
+    match text {
+        Ok(text) => match std::io::stdout().write_all(&text) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        },
+        Err(_) => 2,
+    }
+}

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "uart_as_gates",
+    logic = "//uart:serial",
+    deps = [
+        "//gates",
+        "//hdl",
+        "//uart",
+        "@rattle//library/std",
+    ],
+)

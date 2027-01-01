@@ -442,6 +442,22 @@ pub fn hold(g: &mut Netlist, name: &str, size: u32, first: Option<u64>) -> Vec<u
     out
 }
 
+/// Flops for each of a memory's words, with nothing in them to start.
+pub fn hold_words(g: &mut Netlist, name: &str, bits: u32, count: usize) -> Vec<Vec<usize>>
+    ensures grows { Extends g.old g.new }
+    ensures words { gates.AreWords g.new bits result × length result ≡ count }
+    ensures flops { gates.AreFlopWords g.new result }
+{
+    if count == 0 {
+        Vec::new()
+    } else {
+        let mut out = hold_words(g, name, bits, count - 1);
+        let word = hold(g, name, bits, None);
+        out.push(word);
+        out
+    }
+}
+
 /// Says what the flops of a word hold next.
 pub fn feed(g: &mut Netlist, flops: &[usize], values: &[usize])
     requires { gates.AreFlops g.old flops.now × gates.AreBits g.old values.now × length flops.now ≡ length values.now }
@@ -454,5 +470,32 @@ pub fn feed(g: &mut Netlist, flops: &[usize], values: &[usize])
     while i < flops.len() {
         g.drive(flops[i], values[i]);
         i += 1;
+    }
+}
+
+/// What each word of a memory from `from` on takes on the clock: the value where the address picks that word out
+/// and the write is on, and what the word holds otherwise.
+pub fn feed_words(g: &mut Netlist, words: &[Vec<usize>], from: usize, enable: usize, address: &[usize],
+    value: &[usize])
+    requires flops { gates.AreFlopWords g.old words.now }
+    requires words { gates.AreWords g.old (length value.now) words.now }
+    requires room { length words.now ≡ 2 ^ length address.now }
+    requires enable { gates.IsBit g.old enable }
+    requires address { gates.AreBits g.old address.now }
+    requires value { gates.AreBits g.old value.now }
+    ensures grows { Extends g.old g.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows g.new now next → (p : ℕ) → from ≤ p → p < length words.now →
+        gates.levels next (gates.nth words.now p)
+          ≡ cond (gates.level now enable && eqb p (bits.number (gates.levels now address.now)))
+              (gates.levels now value.now) (gates.levels now (gates.nth words.now p))
+    }
+{
+    if from < words.len() {
+        let here = matches(g, address, from as u64);
+        let chosen = choose(g, here, value, &words[from]);
+        let taken = choose(g, enable, &chosen, &words[from]);
+        feed(g, &words[from], &taken);
+        feed_words(g, words, from + 1, enable, address, value);
     }
 }

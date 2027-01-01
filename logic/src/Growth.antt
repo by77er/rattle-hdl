@@ -255,6 +255,11 @@ at_last [] item = refl
 at_last (_ ∷ c) item = at_last c item
 
 -- What a sound circuit allows of one of its items.
+pub memory_on : {c : Circuit} {i : ℕ} {which : Clock} {bits places : ℕ} → IsMemoryOn c i which bits places
+    → IsMemory c i bits places
+unfolding IsMemory IsMemoryOn
+memory_on {c} {i} {which} (name, first, at) = (name, which, first, at)
+
 pub allows_at : (c : Circuit) → Sound c → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Allows (take i c) item
 unfolding Sound
 allows_at c sound i item at = sound i item at

@@ -99,6 +99,15 @@ words-multiply = record {
   loop-i-measure = λ now. length now.b - now.i;
 }
 
+-- A word of flops for each place, one call for each.
+abbrev pub words-hold_words-size : MutValue Circuit → RefValue (List ℕ) → ℕ → ℕ → ℕ
+words-hold_words-size _ _ _ count = count
+
+-- One call for each word of a memory from `from` on.
+abbrev pub words-feed_words-size : MutValue Circuit → RefValue (List (List ℕ)) → ℕ → ℕ → RefValue (List ℕ)
+    → RefValue (List ℕ) → ℕ
+words-feed_words-size _ words from _ _ _ = length words.now - from
+
 abbrev pub words-pick-size : MutValue Circuit → RefValue (List (List ℕ)) → RefValue (List ℕ) → ℕ
 words-pick-size _ _ address = length address.now
 

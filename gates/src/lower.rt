@@ -1,7 +1,8 @@
 //! Turning a source circuit into gates.
 
 use crate::netlist::Netlist;
-use crate::words::{append, choose, constant, feed, hold, input, invert, math, output, pick, shift, test};
+use crate::words::{append, choose, constant, feed, feed_words, hold, hold_words, input, invert, math, output,
+    pick, shift, test};
 use hdl::circuit::{Circuit, Item};
 use hdl::expr::{Expr, Tree};
 use std::vec::Vec;
@@ -197,6 +198,56 @@ fn lower_drive(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
     Vec::new()
 }
 
+/// A memory, whose flops are its row: one word of them for each place.
+fn lower_memory(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, bits: u32,
+    spots: u32) -> Vec<Vec<usize>>
+    requires spots { spots ≤ 32 }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made {
+        gates.Lowered g.new places.now source.now i (logic.memory name.now None bits spots None) result
+    }
+    ensures ported {
+        gates.PortAt (logic.memory name.now None bits spots None) i g.new (places.now ++ [ result ])
+    }
+{
+    hold_words(g, name, bits, 1usize << spots)
+}
+
+/// A write: on each clock the word the address picks out takes the value, and the others keep what they hold.
+fn lower_write(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, m: usize, enable: &Expr,
+    address: &Expr, what: &Expr) -> Vec<Vec<usize>>
+    requires sound { logic.Sound source.now }
+    requires fits_en { logic.Fits (take i source.now) enable.now }
+    requires fits_ad { logic.Fits (take i source.now) address.now }
+    requires fits_va { logic.Fits (take i source.now) what.now }
+    requires one_bit { expr.width enable.now ≡ 1 }
+    requires before { m < i }
+    requires memory {
+        logic.IsMemory (take i source.now) m (expr.width what.now) (expr.width address.now)
+    }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made {
+        gates.Lowered g.new places.now source.now i (logic.write m None enable.now address.now what.now) result
+    }
+    ensures ported {
+        gates.PortAt (logic.write m None enable.now address.now what.now) i g.new (places.now ++ [ result ])
+    }
+{
+    let on = value(g, &source.items()[..i], places, enable);
+    let where_to = value(g, &source.items()[..i], places, address);
+    let word = value(g, &source.items()[..i], places, what);
+    feed_words(g, &places[m], 0, on[0], &where_to, &word);
+    Vec::new()
+}
+
 /// The gates of one item of the source, or nothing when the gates cannot take it yet: an item on another clock,
 /// or a memory.
 fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, item: &Item)
@@ -226,8 +277,17 @@ fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: 
             None => (true, lower_drive(g, source, places, i, *r, e)),
             Some(_) => (false, Vec::new()),
         },
-        Item::Memory(_, _, _, _, _) => (false, Vec::new()),
-        Item::Write(_, _, _, _, _) => (false, Vec::new()),
+        Item::Memory(name, which, bits, spots, first) => match which {
+            None => match first {
+                None => (true, lower_memory(g, source, places, i, name, *bits, *spots)),
+                Some(_) => (false, Vec::new()),
+            },
+            Some(_) => (false, Vec::new()),
+        },
+        Item::Write(m, which, enable, address, value) => match which {
+            None => (true, lower_write(g, source, places, i, *m, enable, address, value)),
+            Some(_) => (false, Vec::new()),
+        },
         Item::Instance(_, _, _) => (false, Vec::new()),
     }
 }

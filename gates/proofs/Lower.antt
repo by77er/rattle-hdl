@@ -3,17 +3,19 @@ mod Lower ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bits use binary, not_bits, number, number-binary, number-not
 from Circuits.Bounds use proper_item, signal_width, width_fits
+from Circuits.Plain use power_held
 from Circuits.Circuit use Circuit, Fits, IsMemory, IsWidth, Settled, signal_bits
 from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Gates use
-    AreBits, AreFlops, AreWords, Covers, IsWord, Lowers, covers_nothing, drive_row, flops_nothing,
+    AreBits, AreFlops, AreFlopWords, AreWords, Covers, IsWord, Lowers, covers_nothing, drive_row, flops_nothing,
+    flops_memory, level_is, lowered_memory, lowered_write, still_flop_words, word_bit,
     port_input, port_output, ports_more, ports_nothing,
     settled_nothing, settled_more, starts_nothing, starts_more, steps_nothing, steps_more, take_more, levels, lowered_clock, still_flops, still_word, lowered_drive, lowered_input, lowered_output, lowered_register,
     lowered_wire, word_bits, word_says, word_width, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
     covers_signal, is_word, length-levels, length_middle, level, level_head, levels, memory_there, nth, nth_is,
     number_cond, number_middle, number_sides, reads_middle, reads_word, row, row_filled, row_is, seen, signal_there,
     still_bits, still_covers, still_words, word_bits, word_one, word_says, word_width, words-nth
-from Circuits.Growth use allows_at, follows_settled, sound_take, register_on, register_whole, still_follows, still_starts, Extends, extends_refl, extends_trans, still_settled
+from Circuits.Growth use allows_at, memory_on, follows_settled, sound_take, register_on, register_whole, still_follows, still_starts, Extends, extends_refl, extends_trans, still_settled
 use Rattle.gates.crate.needs as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
@@ -499,10 +501,164 @@ lower-lower_item-returns-clause-grows known = elim known.match-item.branch [
     | inl one ↦ one.lower_drive.ensures.grows
     | inr one ↦ rw (one.end-g) (extends_refl _)
     ]
-  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.end-g) (extends_refl _)
-  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.end-g) (extends_refl _)
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ elim way.match-which-in-Memory.branch [
+    | inl one ↦ elim one.match-first.branch [
+      | inl two ↦ two.lower_memory.ensures.grows
+      | inr two ↦ rw (two.end-g) (extends_refl _)
+      ]
+    | inr one ↦ rw (one.end-g) (extends_refl _)
+    ]
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ elim way.match-which-in-Write.branch [
+    | inl one ↦ one.lower_write.ensures.grows
+    | inr one ↦ rw (one.end-g) (extends_refl _)
+    ]
   | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.end-g) (extends_refl _)
 ]
+
+-- ---- A memory and a write
+
+pub lower-lower_memory-returns-clause-made {ᵍ} : needs.lower-lower_memory-returns-clause-made-goal {ᵍ}
+lower-lower_memory-returns-clause-made known =
+  lowered_memory known.args.places.now known.args.source.now known.args.i known.args.bits known.args.spots
+    known.args.name.now known.hold_words.result
+    known.hold_words.ensures.grows known.requires.covers known.requires.flops known.requires.rows
+    known.requires.took known.hold_words.ensures.words.0
+    (known.hold_words.ensures.words.1
+      ∙ rw (known.wide_words.address_space) (power_held known.args.spots 64 (omega known.requires.spots)))
+    known.hold_words.ensures.flops
+
+pub lower-lower_write-value-where_to-requires-clause-covers {ᵍ}
+    : needs.lower-lower_write-value-where_to-requires-clause-covers-goal {ᵍ}
+lower-lower_write-value-where_to-requires-clause-covers known =
+  let cut : known.index-2.result.now ≡ take known.args.i known.args.source.now = grind in
+  rw (cut) (still_covers known.value-on.ensures.grows known.requires.covers)
+
+pub lower-lower_write-value-word-requires-clause-covers {ᵍ}
+    : needs.lower-lower_write-value-word-requires-clause-covers-goal {ᵍ}
+lower-lower_write-value-word-requires-clause-covers known =
+  let cut : known.index-3.result.now ≡ take known.args.i known.args.source.now = grind in
+  rw (cut) (still_covers (extends_trans known.value-on.ensures.grows known.value-where_to.ensures.grows)
+    known.requires.covers)
+
+pub lower-lower_write-feed_words-requires-clause-flops {ᵍ}
+    : needs.lower-lower_write-feed_words-requires-clause-flops-goal {ᵍ}
+lower-lower_write-feed_words-requires-clause-flops known =
+  let here = row_is known.args.places.now known.args.m known.element-places.value known.element-places.is in
+  let store = covers_memory known.requires.covers known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let flops = flops_memory known.requires.flops known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let through = extends_trans known.value-on.ensures.grows
+      (extends_trans known.value-where_to.ensures.grows known.value-word.ensures.grows) in
+  rw (known.deref.ensures.value, sym here)
+    (still_flop_words _ through flops)
+
+pub lower-lower_write-feed_words-requires-clause-words {ᵍ}
+    : needs.lower-lower_write-feed_words-requires-clause-words-goal {ᵍ}
+lower-lower_write-feed_words-requires-clause-words known =
+  let here = row_is known.args.places.now known.args.m known.element-places.value known.element-places.is in
+  let store = covers_memory known.requires.covers known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let flops = flops_memory known.requires.flops known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let through = extends_trans known.value-on.ensures.grows
+      (extends_trans known.value-where_to.ensures.grows known.value-word.ensures.grows) in
+  rw (known.deref.ensures.value, sym here, known.deref-4.ensures.value,
+      word_width known.value-word.ensures.word)
+    (still_words _ through store.0)
+
+pub lower-lower_write-feed_words-requires-clause-room {ᵍ}
+    : needs.lower-lower_write-feed_words-requires-clause-room-goal {ᵍ}
+lower-lower_write-feed_words-requires-clause-room known =
+  let here = row_is known.args.places.now known.args.m known.element-places.value known.element-places.is in
+  let store = covers_memory known.requires.covers known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let flops = flops_memory known.requires.flops known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let through = extends_trans known.value-on.ensures.grows
+      (extends_trans known.value-where_to.ensures.grows known.value-word.ensures.grows) in
+  rw (known.deref.ensures.value, sym here, known.deref-3.ensures.value,
+      word_width known.value-where_to.ensures.word)
+    store.1
+
+pub lower-lower_write-returns-clause-made {ᵍ} : needs.lower-lower_write-returns-clause-made-goal {ᵍ}
+lower-lower_write-returns-clause-made known =
+  let here = row_is known.args.places.now known.args.m known.element-places.value known.element-places.is in
+  let store = covers_memory known.requires.covers known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let flops = flops_memory known.requires.flops known.args.m (width known.args.what.now)
+      (width known.args.address.now) known.requires.memory in
+  let after_on = extends_trans known.value-where_to.ensures.grows
+      (extends_trans known.value-word.ensures.grows known.feed_words.ensures.grows) in
+  let after_where = extends_trans known.value-word.ensures.grows known.feed_words.ensures.grows in
+  let whole = extends_trans known.value-on.ensures.grows after_on in
+  rw (known.new.ensures.value) (lowered_write known.args.places.now known.args.source.now known.args.i known.args.m
+    (width known.args.what.now) (width known.args.address.now)
+    known.args.enable.now known.args.address.now known.args.what.now
+    known.element-value.value known.value-where_to.result known.value-word.result
+    whole known.requires.covers known.requires.flops known.requires.rows known.requires.took
+    known.requires.before known.requires.fits_en known.requires.fits_ad known.requires.fits_va
+    known.requires.memory (word_width known.value-where_to.ensures.word)
+    (λ now settled.
+      sym (level_is (meaning (seen known.args.places.now now) known.args.enable.now)
+        (level now known.element-value.value)
+        (word_bit known.element-value.value
+          (rw (known.requires.one_bit) at (still_word after_on known.value-on.ensures.word))
+          (rw (known.deref-2.ensures.value) at known.element-value.is) now settled)))
+    (λ now settled. word_says (still_word after_where known.value-where_to.ensures.word) settled)
+    (λ now settled. word_says (still_word known.feed_words.ensures.grows known.value-word.ensures.word) settled)
+    (λ now next follows place few.
+      rw (here)
+        (rw (known.deref.ensures.value, known.deref-3.ensures.value, known.deref-4.ensures.value) at
+          (known.feed_words.ensures.moves now next follows place omega
+            (rw (here, ← known.deref.ensures.value) at few)))))
+
+-- ---- What lower_item knows of a memory and a write
+
+pub lower-lower_item-lower_memory-requires-clause-spots {ᵍ}
+    : needs.lower-lower_item-lower_memory-requires-clause-spots-goal {ᵍ}
+lower-lower_item-lower_memory-requires-clause-spots known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Memory.is) at known.requires.mine)).2
+
+pub lower-lower_item-lower_write-requires-clause-fits_en {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-fits_en-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-fits_en known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Write.is) at known.requires.mine)).0
+
+pub lower-lower_item-lower_write-requires-clause-fits_ad {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-fits_ad-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-fits_ad known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Write.is) at known.requires.mine)).1
+
+pub lower-lower_item-lower_write-requires-clause-fits_va {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-fits_va-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-fits_va known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Write.is) at known.requires.mine)).2
+
+pub lower-lower_item-lower_write-requires-clause-one_bit {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-one_bit-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-one_bit known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Write.is) at known.requires.mine)).3
+
+pub lower-lower_item-lower_write-requires-clause-memory {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-memory-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-memory known =
+  memory_on (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Write.is) at known.requires.mine)).4
+
+pub lower-lower_item-lower_write-requires-clause-before {ᵍ}
+    : needs.lower-lower_item-lower_write-requires-clause-before-goal {ᵍ}
+lower-lower_item-lower_write-requires-clause-before known =
+  omega (known.requires.took,
+    memory_there (take known.args.i known.args.source.now) known.in-Write.field-0
+      (width known.in-Write.field-4) (width known.in-Write.field-3)
+      (memory_on (allows_at known.args.source.now known.requires.sound known.args.i _
+        (rw (known.in-Write.is) at known.requires.mine)).4))
 
 -- ---- Starting with no rows at all
 
