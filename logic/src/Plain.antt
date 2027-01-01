@@ -2,10 +2,12 @@
 -- down.
 
 from Circuits.Ring use and_bit, behind, down_up
-from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, ltb
+from native.Nat use add-mod_right, mod-eq_of_lt, one-mul, pow-le-pow_right, pow-suc
+from native.Bits use two-pow-pos
 from native.List use drop, length
-from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -67,3 +69,21 @@ one_step held count depth value push pop is =
   subst (λ n. cond (pop && not (eqb n 0)) (drop 1 held) held ++ cond (push && ltb n depth) [ value ] []
       ≡ cond pop (drop 1 held) held ++ cond (push && ltb (length held) depth) [ value ] []) is
     (ap (λ l. l ++ cond (push && ltb (length held) depth) [ value ] []) (nothing_taken held pop))
+
+pub either_bit : (a b : Bool) → bit_or (cond a 1 0) (cond b 1 0) ≡ cond (a || b) 1 0
+either_bit true true = refl
+either_bit true false = refl
+either_bit false true = refl
+either_bit false false = refl
+
+-- Taking one from a number, as a register of some size does.
+pub down : (v size : ℕ) → 0 < v → v < size → (v + (size - 1)) % size ≡ v - 1
+down v size h k = rw more (add-mod_right (v - 1) size ∙ mod-eq_of_lt omega)
+  where
+    more : v + (size - 1) ≡ v - 1 + size
+    more = omega
+
+-- A power of two that a machine's word holds.
+pub power_held : (n word : ℕ) → n < word → (1 * 2 ^ n) % 2 ^ word ≡ 2 ^ n
+power_held n word h =
+  rw (one-mul (2 ^ n)) (mod-eq_of_lt (omega (pow-le-pow_right {n = 2} omega {i = suc n} {j = word} h, pow-suc 2 n, two-pow-pos n)))

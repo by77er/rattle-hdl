@@ -1,0 +1,85 @@
+//! The sender.
+
+use hdl::circuit::{Circuit, Signal};
+use hdl::expr::{Expr, equal, join, lit, minus, mux, or, slice};
+use parts::size::bits_for;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+ghost { use Serial.Send as serial };
+
+/// The signals of a sender.
+#[derive(Clone, Copy)]
+pub struct Sender {
+    /// The line. It is a flop's output, so it changes only at the clock.
+    pub line: Signal,
+    /// 1 when nothing is being sent, and a word that is offered is taken.
+    pub idle: Signal,
+    /// The bits still to send, the next one lowest, with ones after them.
+    pub shift: Signal,
+    /// How many of them there are.
+    pub left: Signal,
+    /// How many clocks the one on the line has after this one.
+    pub ticks: Signal,
+}
+
+/// Sends each word that it is offered: a 0, the word from its lowest bit on, and a 1, each for `period` clocks.
+pub fn sender(circuit: &mut Circuit, period: u64, offers: Expr, word: Expr) -> Sender
+    requires period { 0 < period }
+    requires offers { logic.Fits circuit.old offers × expr.width offers ≡ 1 }
+    requires word { logic.Fits circuit.old word × 0 < expr.width word × expr.width word ≤ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.line.index ≡ Some 1 × result.line.bits ≡ 1
+        × logic.signal_bits circuit.new result.idle.index ≡ Some 1 × result.idle.bits ≡ 1
+    }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        specs.SenderKeeps period (expr.width word) result now × specs.ahead period (expr.width word) result now ≡ []
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → specs.SenderKeeps period (expr.width word) result now →
+        (now.value result.line.index ≡ serial.level (specs.ahead period (expr.width word) result now))
+        × (now.value result.idle.index ≡ cond (eqb (length (specs.ahead period (expr.width word) result now)) 0) 1 0)
+    }
+    ensures moves {
+        (now next : expr.Moment) (waiting : List ℕ) → logic.Follows circuit.new now next →
+        specs.SenderKeeps period (expr.width word) result now →
+        specs.Offers waiting (expr.meaning now offers) (expr.meaning now word) →
+        specs.SenderKeeps period (expr.width word) result next
+        × specs.ahead period (expr.width word) result next
+            ≡ serial.next_ahead period (expr.width word) waiting (specs.ahead period (expr.width word) result now)
+    }
+{
+    let bits = word.width();
+    let all = bits as u64 + 2;
+    let count = bits_for(all);
+    let time = bits_for(period);
+    let (shift, shift_next) = circuit.register("frame", bits + 2, Some((1 << all) - 1));
+    let (left, left_next) = circuit.register("left", count, Some(0));
+    let (ticks, ticks_next) = circuit.register("ticks", time, Some(0));
+    let offered = circuit.wire("offered", offers);
+    let idle = circuit.wire("idle", equal(left.get(), lit(count, 0)));
+    let last = circuit.wire("last", equal(ticks.get(), lit(time, 0)));
+    let line = circuit.wire("line", slice(shift.get(), 0, 1));
+    let load = join(join(lit(1, 1), word), lit(1, 0));
+    let onward = join(lit(1, 1), slice(shift.get(), 1, bits + 1));
+    circuit.drive(
+        shift_next,
+        mux(idle.get(), mux(offered.get(), load, shift.get()), mux(last.get(), onward, shift.get())),
+    );
+    circuit.drive(
+        left_next,
+        mux(
+            idle.get(),
+            mux(offered.get(), lit(count, all), lit(count, 0)),
+            mux(last.get(), minus(left.get(), lit(count, 1)), left.get()),
+        ),
+    );
+    circuit.drive(
+        ticks_next,
+        mux(or(idle.get(), last.get()), lit(time, period - 1), minus(ticks.get(), lit(time, 1))),
+    );
+    Sender { line, idle, shift, left, ticks }
+}

@@ -1,5 +1,5 @@
 {
   "name": "Serial",
-  "mounts": {"native": "../../antt/lib/native", "std": "../../antt/lib"},
+  "mounts": {"native": "../../antt/lib/native", "std": "../../antt/lib", "Circuits": "../../logic"},
   "native-extensions": ["nat", "char", "string"]
 }

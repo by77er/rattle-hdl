@@ -1,0 +1,72 @@
+-- What the circuits' expressions give, in the words of the sender and the receiver.
+
+from Circuits.Plain use down, either_bit, is_one
+from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Serial.Line use digits, repeat
+from Serial.Send use level, next_ahead
+from Serial.Sender use Offers, SenderKeeps, ahead_of, clock, line_is
+from native.Bool use eqb
+from native.List use length
+from std.Bool use cond, false, true, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- The sender
+
+pub sender_clock : (period bits count time : ℕ) (waiting : List ℕ) (offers w left ticks shift : ℕ) {offered idle last left' ticks' shift' : ℕ}
+  → 0 < period → period < 2 ^ time → bits + 2 < 2 ^ count → w < 2 ^ bits → Offers waiting offers w
+  → SenderKeeps period bits left ticks shift
+  → offered ≡ offers → idle ≡ cond (eqb left 0) 1 0 → last ≡ cond (eqb ticks 0) 1 0
+  → left' ≡ cond (eqb idle 1) (cond (eqb offered 1) (bits + 2) 0) (cond (eqb last 1) ((left + (2 ^ count - 1)) % 2 ^ count) left)
+  → ticks' ≡ cond (eqb (bit_or idle last) 1) (period - 1) ((ticks + (2 ^ time - 1)) % 2 ^ time)
+  → shift' ≡ cond (eqb idle 1) (cond (eqb offered 1) ((1 * 2 ^ bits + w) * 2 ^ 1 + 0) shift)
+        (cond (eqb last 1) (1 * 2 ^ (bits + 1) + (shift / 2 ^ 1) % 2 ^ (bits + 1)) shift)
+  → SenderKeeps period bits left' ticks' shift'
+    × (ahead_of period bits left' ticks' shift' ≡ next_ahead period bits waiting (ahead_of period bits left ticks shift))
+sender_clock period bits count time waiting offers w left ticks shift some fits_time fits_count small offer keeps offered_is idle_is last_is l t s =
+  clock period bits waiting offers w left ticks shift _ _ _ some small offer keeps
+    (l ∙ rw (offered_is, idle_is, last_is, is_one (eqb left 0), is_one (eqb ticks 0)) (left_next left refl))
+    (t ∙ rw (idle_is, last_is, either_bit (eqb left 0) (eqb ticks 0), is_one (eqb left 0 || eqb ticks 0)) (ticks_next ticks refl))
+    (s ∙ rw (offered_is, idle_is, last_is, is_one (eqb left 0), is_one (eqb ticks 0)) (rw one_on refl))
+  where
+    two : bits + 2 ≡ suc (suc bits)
+    two = omega
+    one_on : bits + 1 ≡ suc bits
+    one_on = omega
+    left_next : (n : ℕ) → n ≡ left → cond (eqb n 0) (cond (eqb offers 1) (bits + 2) 0) (cond (eqb ticks 0) ((n + (2 ^ count - 1)) % 2 ^ count) n)
+      ≡ cond (eqb n 0) (cond (eqb offers 1) (suc (suc bits)) 0) (cond (eqb ticks 0) (n - 1) n)
+    left_next zero is = rw two refl
+    left_next (suc n) is = rw (two, down (suc n) (2 ^ count) omega (omega (keeps.0))) refl
+    ticks_next : (n : ℕ) → n ≡ ticks → cond (eqb left 0 || eqb n 0) (period - 1) ((n + (2 ^ time - 1)) % 2 ^ time)
+      ≡ cond (eqb left 0 || eqb n 0) (period - 1) (n - 1)
+    ticks_next zero is = grind
+    ticks_next (suc n) is = rw (down (suc n) (2 ^ time) omega (omega (keeps.1))) refl
+
+-- After a reset nothing is sent, and the register holds ones.
+pub ones : (n : ℕ) → digits n (2 ^ n - 1) ≡ repeat n 1
+ones zero = refl
+ones (suc n) =
+  let low : (2 ^ suc n - 1) % 2 ≡ 1 = omega in
+  let high : (2 ^ suc n - 1) / 2 ≡ 2 ^ n - 1 = omega in
+  rw (low, high) (ap (λ l. 1 ∷ l) (ones n))
+
+pub sender_start : (period bits left ticks shift : ℕ) → 0 < period → left ≡ 0 → ticks ≡ 0 → shift ≡ 2 ^ (bits + 2) - 1
+  → SenderKeeps period bits left ticks shift × (ahead_of period bits left ticks shift ≡ [])
+sender_start period bits left ticks shift some l t s = rw (l, t, s, two, all) ((omega, some, omega, ones (suc (suc bits))), refl)
+  where
+    two : bits + 2 ≡ suc (suc bits)
+    two = omega
+    all : suc (suc bits) - 0 ≡ suc (suc bits)
+    all = omega
+
+pub sender_shows : (period bits left ticks shift : ℕ) {idle line : ℕ} → SenderKeeps period bits left ticks shift
+  → idle ≡ cond (eqb left 0) 1 0 → line ≡ (shift / 2 ^ 0) % 2 ^ 1
+  → (line ≡ level (ahead_of period bits left ticks shift)) × (idle ≡ cond (eqb (length (ahead_of period bits left ticks shift)) 0) 1 0)
+sender_shows period bits left ticks shift keeps idle_is line_is' =
+  (line_is' ∙ lowest ∙ line_is period bits left ticks shift keeps, idle_is ∙ ap (λ b. cond b 1 0) (none left))
+  where
+    lowest : (shift / 2 ^ 0) % 2 ^ 1 ≡ shift % 2
+    lowest = omega
+    none : (left : ℕ) → eqb left 0 ≡ eqb (length (ahead_of period bits left ticks shift)) 0
+    none zero = refl
+    none (suc n) = grind

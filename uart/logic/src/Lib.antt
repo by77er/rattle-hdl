@@ -5,3 +5,4 @@ pub mod Send
 pub mod Sender
 pub mod Receive
 pub mod Pair
+pub mod Flops

@@ -1,0 +1,20 @@
+load("@rattle//bazel:proofs.bzl", "rattle_logic")
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_logic(
+    name = "serial",
+    base = "//hdl:circuits",
+    libraries = {"//uart/logic": "Serial"},
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "uart",
+    logic = ":serial",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//hdl",
+        "//parts",
+        "@rattle//library/std",
+    ],
+)

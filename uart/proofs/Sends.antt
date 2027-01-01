@@ -1,0 +1,126 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sends ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use value_fits
+from Circuits.Circuit use Sound
+from Circuits.Expr use width
+from Circuits.Plain use power_held
+from Circuits.Growth use extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_settled, still_signal, still_starts
+use Rattle.uart.crate.needs as needs
+from Rattle.uart.specs use Offers, SenderKeeps, ahead
+from Prim.Native.Nat use ◌+◌, ◌<◌
+from native.Bits use two-pow-pos
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+from Serial.Flops use sender_clock, sender_shows, sender_start
+
+pub send-sender-overflow_sub-shift {𝓁} : needs.send-sender-overflow_sub-shift-goal {𝓁}
+send-sender-overflow_sub-shift known = rw (power_held known.all.result 64 grind) (two-pow-pos known.all.result)
+
+pub send-sender-returns-clause-grows {𝓁} : needs.send-sender-returns-clause-grows-goal {𝓁}
+send-sender-returns-clause-grows known =
+  let to_drive_2 = known.drive-3.ensures.grows in
+  let to_drive = extends_trans known.drive-2.ensures.grows to_drive_2 in
+  let to_wire_line = extends_trans known.drive.ensures.grows to_drive in
+  let to_wire_last = extends_trans known.wire-line.ensures.grows to_wire_line in
+  let to_wire_idle = extends_trans known.wire-last.ensures.grows to_wire_last in
+  let to_wire_offered = extends_trans known.wire-idle.ensures.grows to_wire_idle in
+  let to_register_ticks = extends_trans known.wire-offered.ensures.grows to_wire_offered in
+  let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
+  let to_register_shift = extends_trans known.register-left.ensures.grows to_register_left in
+  let grown = extends_trans known.register-shift.ensures.grows to_register_shift in
+  grown
+
+pub send-sender-returns-clause-at {𝓁} : needs.send-sender-returns-clause-at-goal {𝓁}
+send-sender-returns-clause-at known =
+  let to_drive_2 = known.drive-3.ensures.grows in
+  let to_drive = extends_trans known.drive-2.ensures.grows to_drive_2 in
+  let to_wire_line = extends_trans known.drive.ensures.grows to_drive in
+  let to_wire_last = extends_trans known.wire-line.ensures.grows to_wire_line in
+  let to_wire_idle = extends_trans known.wire-last.ensures.grows to_wire_last in
+  let to_wire_offered = extends_trans known.wire-idle.ensures.grows to_wire_idle in
+  let to_register_ticks = extends_trans known.wire-offered.ensures.grows to_wire_offered in
+  let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
+  let to_register_shift = extends_trans known.register-left.ensures.grows to_register_left in
+  let grown = extends_trans known.register-shift.ensures.grows to_register_shift in
+  (rw (known.slice.ensures.value) at (still_signal to_wire_line known.wire-line.ensures.fits), rw (known.slice.ensures.value) at known.wire-line.ensures.at.1,
+   rw (known.equal.ensures.value) at (still_signal to_wire_idle known.wire-idle.ensures.fits), rw (known.equal.ensures.value) at known.wire-idle.ensures.at.1)
+
+pub send-sender-returns-clause-starts {𝓁} : needs.send-sender-returns-clause-starts-goal {𝓁}
+unfolding SenderKeeps ahead
+send-sender-returns-clause-starts known now starts =
+  let f9 = still_starts known.drive-3.ensures.grows starts in
+  let f8 = still_starts known.drive-2.ensures.grows f9 in
+  let f7 = still_starts known.drive.ensures.grows f8 in
+  let f6 = still_starts known.wire-line.ensures.grows f7 in
+  let f5 = still_starts known.wire-last.ensures.grows f6 in
+  let f4 = still_starts known.wire-idle.ensures.grows f5 in
+  let f3 = still_starts known.wire-offered.ensures.grows f4 in
+  let starts_register_ticks = known.register-ticks.ensures.starts _ refl now f3 in
+  let f2 = still_starts known.register-ticks.ensures.grows f3 in
+  let starts_register_left = known.register-left.ensures.starts _ refl now f2 in
+  let f1 = still_starts known.register-left.ensures.grows f2 in
+  let starts_register_shift = known.register-shift.ensures.starts _ refl now f1 in
+  let all : known.all.result ≡ width known.args.word + 2 = grind in
+  let few : width known.args.word + 2 < 64 = grind in
+  sender_start _ _ _ _ _ known.requires.period starts_register_left starts_register_ticks
+    (starts_register_shift ∙ rw (all, power_held (width known.args.word + 2) 64 few) refl)
+
+pub send-sender-returns-clause-shows {𝓁} : needs.send-sender-returns-clause-shows-goal {𝓁}
+unfolding SenderKeeps ahead
+send-sender-returns-clause-shows known now settled keeps =
+  let f9 = still_settled known.drive-3.ensures.grows settled in
+  let f8 = still_settled known.drive-2.ensures.grows f9 in
+  let f7 = still_settled known.drive.ensures.grows f8 in
+  let is_wire_line = rw (known.slice.ensures.value, known.get-3.ensures.value) at (known.wire-line.ensures.holds now f7) in
+  let f6 = still_settled known.wire-line.ensures.grows f7 in
+  let is_wire_last = rw (known.equal-2.ensures.value, known.lit-2.ensures.value, known.get-2.ensures.value) at (known.wire-last.ensures.holds now f6) in
+  let f5 = still_settled known.wire-last.ensures.grows f6 in
+  let is_wire_idle = rw (known.equal.ensures.value, known.lit.ensures.value, known.get.ensures.value) at (known.wire-idle.ensures.holds now f5) in
+  let f4 = still_settled known.wire-idle.ensures.grows f5 in
+  let is_wire_offered = known.wire-offered.ensures.holds now f4 in
+  let f3 = still_settled known.wire-offered.ensures.grows f4 in
+  let f2 = still_settled known.register-ticks.ensures.grows f3 in
+  let f1 = still_settled known.register-left.ensures.grows f2 in
+  sender_shows _ _ _ _ _ keeps is_wire_idle is_wire_line
+
+pub send-sender-returns-clause-moves {𝓁} : needs.send-sender-returns-clause-moves-goal {𝓁}
+unfolding SenderKeeps ahead Offers
+send-sender-returns-clause-moves known now next waiting follows keeps offers =
+  let is_drive_3 = rw (known.mux-7.ensures.value, known.minus-2.ensures.value, known.lit-10.ensures.value, known.get-17.ensures.value, known.lit-9.ensures.value, known.or.ensures.value, known.get-16.ensures.value, known.get-15.ensures.value) at (known.drive-3.ensures.moves now next follows) in
+  let f9 = still_follows known.drive-3.ensures.grows follows in
+  let is_drive_2 = rw (known.mux-6.ensures.value, known.mux-5.ensures.value, known.get-14.ensures.value, known.minus.ensures.value, known.lit-8.ensures.value, known.get-13.ensures.value, known.get-12.ensures.value, known.mux-4.ensures.value, known.lit-7.ensures.value, known.lit-6.ensures.value, known.get-11.ensures.value, known.get-10.ensures.value) at (known.drive-2.ensures.moves now next f9) in
+  let f8 = still_follows known.drive-2.ensures.grows f9 in
+  let is_drive = rw (known.mux-3.ensures.value, known.mux-2.ensures.value, known.get-9.ensures.value, known.get-8.ensures.value, known.mux.ensures.value, known.get-7.ensures.value, known.get-6.ensures.value, known.get-5.ensures.value, known.join-onward.ensures.value, known.slice-2.ensures.value, known.get-4.ensures.value, known.lit-5.ensures.value, known.join-load.ensures.value, known.lit-4.ensures.value, known.join.ensures.value, known.lit-3.ensures.value) at (known.drive.ensures.moves now next f8) in
+  let f7 = still_follows known.drive.ensures.grows f8 in
+  let is_wire_line = rw (known.slice.ensures.value, known.get-3.ensures.value) at (known.wire-line.ensures.holds now (follows_settled f7)) in
+  let f6 = still_follows known.wire-line.ensures.grows f7 in
+  let is_wire_last = rw (known.equal-2.ensures.value, known.lit-2.ensures.value, known.get-2.ensures.value) at (known.wire-last.ensures.holds now (follows_settled f6)) in
+  let f5 = still_follows known.wire-last.ensures.grows f6 in
+  let is_wire_idle = rw (known.equal.ensures.value, known.lit.ensures.value, known.get.ensures.value) at (known.wire-idle.ensures.holds now (follows_settled f5)) in
+  let f4 = still_follows known.wire-idle.ensures.grows f5 in
+  let is_wire_offered = known.wire-offered.ensures.holds now (follows_settled f4) in
+  let f3 = still_follows known.wire-offered.ensures.grows f4 in
+  let f2 = still_follows known.register-ticks.ensures.grows f3 in
+  let f1 = still_follows known.register-left.ensures.grows f2 in
+  let word = known.args.word in
+  let to_drive_2 = known.drive-3.ensures.grows in
+  let to_drive = extends_trans known.drive-2.ensures.grows to_drive_2 in
+  let to_wire_line = extends_trans known.drive.ensures.grows to_drive in
+  let to_wire_last = extends_trans known.wire-line.ensures.grows to_wire_line in
+  let to_wire_idle = extends_trans known.wire-last.ensures.grows to_wire_last in
+  let to_wire_offered = extends_trans known.wire-idle.ensures.grows to_wire_idle in
+  let to_register_ticks = extends_trans known.wire-offered.ensures.grows to_wire_offered in
+  let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
+  let to_register_shift = extends_trans known.register-left.ensures.grows to_register_left in
+  let grown = extends_trans known.register-shift.ensures.grows to_register_shift in
+  let same_register_shift = known.register-shift.ensures.next.0 ∙ sym known.register-shift.ensures.at.0 in
+  let bits_register_shift = known.register-shift.ensures.at.1 in
+  let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
+  let bits_register_left = known.register-left.ensures.at.1 in
+  let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
+  let bits_register_ticks = known.register-ticks.ensures.at.1 in
+  let all : known.all.result ≡ width known.args.word + 2 = grind in
+  let small = value_fits _ known.drive-3.ensures.sound (follows_settled follows) word (still_fits word grown known.requires.word.0) in
+  sender_clock known.args.period (width word) known.bits_for-count.result known.bits_for-time.result waiting _ _ _ _ _ known.requires.period known.bits_for-time.ensures.holds (rw all at known.bits_for-count.ensures.holds) small offers keeps
+    is_wire_offered is_wire_idle is_wire_last
+    (rw (all, bits_register_left, same_register_left) at is_drive_2) (rw (bits_register_ticks, same_register_ticks) at is_drive_3) (rw (known.width-bits.ensures.value, same_register_shift) at is_drive)

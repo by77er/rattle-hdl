@@ -1,0 +1,6 @@
+//! A UART from the standard library's parts.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod send;

@@ -1,0 +1,17 @@
+from Circuits.Expr use Moment
+from Prim.Native.Nat use ℕ
+from Rattle.uart.types use send-Sender
+use Serial.Sender as sender
+from std.List use List
+
+-- The levels of the line that are still to come of the word being sent.
+unfoldable pub ahead : (period bits : ℕ) → send-Sender → Moment → List ℕ
+ahead period bits s now = sender.ahead_of period bits (now.value s.left.index) (now.value s.ticks.index) (now.value s.shift.index)
+
+-- What is always true of a sender's registers.
+unfoldable pub SenderKeeps : (period bits : ℕ) → send-Sender → Moment → Type 0
+SenderKeeps period bits s now = sender.SenderKeeps period bits (now.value s.left.index) (now.value s.ticks.index) (now.value s.shift.index)
+
+-- What the sender is offered is the oldest of the words that wait.
+unfoldable pub Offers : (waiting : List ℕ) → (offers word : ℕ) → Type 0
+Offers = sender.Offers
