@@ -8,6 +8,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌
 from RattleOwnership.References use MutValue, RefValue
 from native.List use length
 from Circuits.Circuit use Item
+from Circuits.Edges use Held
 
 -- How deep an expression is, which is what makes going through it end.
 abbrev pub size : Expr → ℕ
@@ -59,3 +60,16 @@ check-complete_from-size circuit i = length circuit.now - i
 -- Making the first tables, one item at a time.
 abbrev pub start-start-size : RefValue Circuit → MutValue (List ℕ) → MutValue (List (List ℕ)) → ℕ → ℕ
 start-start-size circuit _ _ i = length circuit.now - i
+
+-- Writing a dump, one item or one bit at a time.
+abbrev pub vcd-push_number-size : MutValue (List ℕ) → ℕ → ℕ
+vcd-push_number-size _ n = n
+
+abbrev pub vcd-declare-size : RefValue Circuit → MutValue (List ℕ) → ℕ → ℕ
+vcd-declare-size circuit _ i = length circuit.now - i
+
+abbrev pub vcd-push_bits-size : MutValue (List ℕ) → ℕ → ℕ → ℕ
+vcd-push_bits-size _ _ bits = bits
+
+abbrev pub vcd-values-size : RefValue Held → MutValue (List ℕ) → ℕ → ℕ
+vcd-values-size run _ i = length run.now.circuit - i

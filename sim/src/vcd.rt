@@ -1,0 +1,119 @@
+//! Writing what a run holds as a value change dump, for a wave viewer.
+
+use crate::run::Run;
+use hdl::circuit::{Circuit, Item};
+use std::vec::Vec;
+
+/// Adds bytes to the dump.
+fn push(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend_from_slice(bytes);
+}
+
+/// Adds a number in decimal.
+fn push_number(out: &mut Vec<u8>, n: u64) {
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push(48 + (n % 10) as u8);
+}
+
+/// The short name a signal goes by in the dump.
+fn push_code(out: &mut Vec<u8>, i: usize) {
+    push(out, b"s");
+    push_number(out, i as u64);
+}
+
+/// A signal's name, with its place after it so that no two are alike.
+fn push_name(out: &mut Vec<u8>, name: &[u8], i: usize) {
+    push(out, name);
+    push(out, b"_");
+    push_number(out, i as u64);
+}
+
+/// One line of the head: what the signal is called and how wide it is.
+fn declare_one(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize) {
+    if bits <= 64 {
+        push(out, b"$var wire ");
+        push_number(out, bits as u64);
+        push(out, b" ");
+        push_code(out, i);
+        push(out, b" ");
+        push_name(out, name, i);
+        push(out, b" $end\n");
+    }
+}
+
+/// The signals of the circuit from the i-th item on.
+fn declare(circuit: &Circuit, out: &mut Vec<u8>, i: usize) {
+    if i < circuit.items().len() {
+        match &circuit.items()[i] {
+            Item::Input(name, bits) => declare_one(out, *bits, name.as_bytes(), i),
+            Item::Wire(name, e) => declare_one(out, e.width(), name.as_bytes(), i),
+            Item::Register(name, _, bits, _) => declare_one(out, *bits, name.as_bytes(), i),
+            Item::Clock(_) => {}
+            Item::Output(_, _) => {}
+            Item::Memory(_, _, _, _, _) => {}
+            Item::Drive(_, _, _) => {}
+            Item::Write(_, _, _, _, _) => {}
+        }
+        declare(circuit, out, i + 1);
+    }
+}
+
+/// The head of a dump: every signal of the circuit, by name and width.
+pub fn head(run: &Run, module: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    push(&mut out, b"$timescale 1ns $end\n$scope module ");
+    push(&mut out, module.as_bytes());
+    push(&mut out, b" $end\n");
+    declare(run.circuit(), &mut out, 0);
+    push(&mut out, b"$upscope $end\n$enddefinitions $end\n");
+    out
+}
+
+/// A value in binary, the highest bit first.
+fn push_bits(out: &mut Vec<u8>, value: u64, bits: u32)
+    requires { bits ≤ 64 }
+{
+    if bits > 0 {
+        let k = bits - 1;
+        out.push(48 + ((value >> k) & 1) as u8);
+        push_bits(out, value, k);
+    }
+}
+
+/// One line of a sample: what the signal holds.
+fn value_one(out: &mut Vec<u8>, value: u64, bits: u32, i: usize) {
+    if bits <= 64 {
+        push(out, b"b");
+        push_bits(out, value, bits);
+        push(out, b" ");
+        push_code(out, i);
+        push(out, b"\n");
+    }
+}
+
+/// What the signals from the i-th item on hold.
+fn values(run: &Run, out: &mut Vec<u8>, i: usize) {
+    if i < run.circuit().items().len() {
+        match &run.circuit().items()[i] {
+            Item::Input(_, bits) => value_one(out, run.value(i), *bits, i),
+            Item::Wire(_, e) => value_one(out, run.value(i), e.width(), i),
+            Item::Register(_, _, bits, _) => value_one(out, run.value(i), *bits, i),
+            Item::Clock(_) => {}
+            Item::Output(_, _) => {}
+            Item::Memory(_, _, _, _, _) => {}
+            Item::Drive(_, _, _) => {}
+            Item::Write(_, _, _, _, _) => {}
+        }
+        values(run, out, i + 1);
+    }
+}
+
+/// What the run holds at that time, for the wave viewer.
+pub fn sample(run: &Run, time: u64, out: &mut Vec<u8>) {
+    push(out, b"#");
+    push_number(out, time);
+    push(out, b"\n");
+    values(run, out, 0);
+}
