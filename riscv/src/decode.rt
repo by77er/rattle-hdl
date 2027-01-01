@@ -1,0 +1,307 @@
+//! The fields of an instruction word, and the arithmetic it asks for.
+//!
+//! Each of these is a wire whose value, once the circuit has settled, is what `Circuits.Risc` says the field or the
+//! operation is. The core is then written over those names and proved a field at a time.
+
+use hdl::circuit::{Circuit, Signal};
+use hdl::connect::{bit, widened, widened_signed};
+use hdl::expr::{and, equal, join, left, less, lit, minus, mux, not, or, plus, right, slice, xor, Expr};
+use hdl::signed::{less_signed, right_signed};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Risc as risc };
+ghost { from Circuits.Growth use Extends };
+
+/// The fields of an instruction word, each on its own wire.
+#[derive(Clone, Copy)]
+pub struct Fields {
+    /// The opcode, seven bits.
+    pub opcode: Signal,
+    /// Which register it writes, five bits.
+    pub rd: Signal,
+    /// Which operation, three bits.
+    pub funct3: Signal,
+    /// Which register it reads first, five bits.
+    pub rs1: Signal,
+    /// Which register it reads second, five bits.
+    pub rs2: Signal,
+    /// Bit 30, which tells SUB from ADD and SRA from SRL.
+    pub alt: Signal,
+    /// The immediate of an instruction that takes one, each already a word of 32 bits.
+    pub imm_i: Signal,
+    pub imm_s: Signal,
+    pub imm_b: Signal,
+    pub imm_u: Signal,
+    pub imm_j: Signal,
+}
+
+
+/// The five register and operation fields of an instruction word, and bit 30.
+#[derive(Clone, Copy)]
+struct Fields6 {
+    opcode: Signal,
+    rd: Signal,
+    funct3: Signal,
+    rs1: Signal,
+    rs2: Signal,
+    alt: Signal,
+}
+
+/// The five fields that say which registers and which operation, and bit 30 with them.
+fn plain(circuit: &mut Circuit, ir: Signal) -> Fields6
+    requires { logic.signal_bits circuit.old ir.index ≡ Some 32 × ir.bits ≡ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.opcode.index ≡ Some 7 × result.opcode.bits ≡ 7
+        × logic.signal_bits circuit.new result.rd.index ≡ Some 5 × result.rd.bits ≡ 5
+        × logic.signal_bits circuit.new result.funct3.index ≡ Some 3 × result.funct3.bits ≡ 3
+        × logic.signal_bits circuit.new result.rs1.index ≡ Some 5 × result.rs1.bits ≡ 5
+        × logic.signal_bits circuit.new result.rs2.index ≡ Some 5 × result.rs2.bits ≡ 5
+        × logic.signal_bits circuit.new result.alt.index ≡ Some 1 × result.alt.bits ≡ 1
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.opcode.index ≡ risc.opcode (now.value ir.index))
+        × (now.value result.rd.index ≡ risc.rd (now.value ir.index))
+        × (now.value result.funct3.index ≡ risc.funct3 (now.value ir.index))
+        × (now.value result.rs1.index ≡ risc.rs1 (now.value ir.index))
+        × (now.value result.rs2.index ≡ risc.rs2 (now.value ir.index))
+        × (now.value result.alt.index ≡ risc.alt (now.value ir.index))
+    }
+{
+    let opcode = circuit.wire("opcode", slice(ir.get(), 0, 7));
+    let rd = circuit.wire("rd", slice(ir.get(), 7, 5));
+    let funct3 = circuit.wire("funct3", slice(ir.get(), 12, 3));
+    let rs1 = circuit.wire("rs1", slice(ir.get(), 15, 5));
+    let rs2 = circuit.wire("rs2", slice(ir.get(), 20, 5));
+    let alt = circuit.wire("alt", bit(ir.get(), 30));
+    Fields6 { opcode, rd, funct3, rs1, rs2, alt }
+}
+
+/// The immediate of an instruction that takes one word from the top of the instruction, or one split in two.
+fn near(circuit: &mut Circuit, ir: Signal) -> (Signal, Signal, Signal)
+    requires { logic.signal_bits circuit.old ir.index ≡ Some 32 × ir.bits ≡ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.0.index ≡ Some 32 × result.0.bits ≡ 32
+        × logic.signal_bits circuit.new result.1.index ≡ Some 32 × result.1.bits ≡ 32
+        × logic.signal_bits circuit.new result.2.index ≡ Some 32 × result.2.bits ≡ 32
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ risc.imm_i (now.value ir.index))
+        × (now.value result.1.index ≡ risc.imm_s (now.value ir.index))
+        × (now.value result.2.index ≡ risc.imm_u (now.value ir.index))
+    }
+{
+    let narrow_i = circuit.wire("imm", slice(ir.get(), 20, 12));
+    let narrow_s = circuit.wire("imm", join(slice(ir.get(), 25, 7), slice(ir.get(), 7, 5)));
+    let imm_u = circuit.wire("imm_u", join(slice(ir.get(), 12, 20), lit(12, 0)));
+    let imm_i = circuit.wire("imm_i", widened_signed(narrow_i, 32));
+    let imm_s = circuit.wire("imm_s", widened_signed(narrow_s, 32));
+    (imm_i, imm_s, imm_u)
+}
+
+/// The immediates of a branch and of a jump, whose bits are spread about the instruction.
+fn jumps(circuit: &mut Circuit, ir: Signal) -> (Signal, Signal)
+    requires { logic.signal_bits circuit.old ir.index ≡ Some 32 × ir.bits ≡ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.0.index ≡ Some 32 × result.0.bits ≡ 32
+        × logic.signal_bits circuit.new result.1.index ≡ Some 32 × result.1.bits ≡ 32
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ risc.imm_b (now.value ir.index))
+        × (now.value result.1.index ≡ risc.imm_j (now.value ir.index))
+    }
+{
+    let narrow_b = circuit.wire(
+        "imm",
+        join(
+            join(
+                join(bit(ir.get(), 31), bit(ir.get(), 7)),
+                join(slice(ir.get(), 25, 6), slice(ir.get(), 8, 4)),
+            ),
+            lit(1, 0),
+        ),
+    );
+    let narrow_j = circuit.wire(
+        "imm",
+        join(
+            join(
+                join(bit(ir.get(), 31), slice(ir.get(), 12, 8)),
+                join(bit(ir.get(), 20), slice(ir.get(), 21, 10)),
+            ),
+            lit(1, 0),
+        ),
+    );
+    let imm_b = circuit.wire("imm_b", widened_signed(narrow_b, 32));
+    let imm_j = circuit.wire("imm_j", widened_signed(narrow_j, 32));
+    (imm_b, imm_j)
+}
+
+/// Cuts an instruction word into its fields.
+
+pub fn fields(circuit: &mut Circuit, ir: Signal) -> Fields
+    requires { logic.signal_bits circuit.old ir.index ≡ Some 32 × ir.bits ≡ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.opcode.index ≡ Some 7 × result.opcode.bits ≡ 7
+        × logic.signal_bits circuit.new result.rd.index ≡ Some 5 × result.rd.bits ≡ 5
+        × logic.signal_bits circuit.new result.funct3.index ≡ Some 3 × result.funct3.bits ≡ 3
+        × logic.signal_bits circuit.new result.rs1.index ≡ Some 5 × result.rs1.bits ≡ 5
+        × logic.signal_bits circuit.new result.rs2.index ≡ Some 5 × result.rs2.bits ≡ 5
+        × logic.signal_bits circuit.new result.alt.index ≡ Some 1 × result.alt.bits ≡ 1
+        × logic.signal_bits circuit.new result.imm_i.index ≡ Some 32 × result.imm_i.bits ≡ 32
+        × logic.signal_bits circuit.new result.imm_s.index ≡ Some 32 × result.imm_s.bits ≡ 32
+        × logic.signal_bits circuit.new result.imm_b.index ≡ Some 32 × result.imm_b.bits ≡ 32
+        × logic.signal_bits circuit.new result.imm_u.index ≡ Some 32 × result.imm_u.bits ≡ 32
+        × logic.signal_bits circuit.new result.imm_j.index ≡ Some 32 × result.imm_j.bits ≡ 32
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.opcode.index ≡ risc.opcode (now.value ir.index))
+        × (now.value result.rd.index ≡ risc.rd (now.value ir.index))
+        × (now.value result.funct3.index ≡ risc.funct3 (now.value ir.index))
+        × (now.value result.rs1.index ≡ risc.rs1 (now.value ir.index))
+        × (now.value result.rs2.index ≡ risc.rs2 (now.value ir.index))
+        × (now.value result.alt.index ≡ risc.alt (now.value ir.index))
+        × (now.value result.imm_i.index ≡ risc.imm_i (now.value ir.index))
+        × (now.value result.imm_s.index ≡ risc.imm_s (now.value ir.index))
+        × (now.value result.imm_b.index ≡ risc.imm_b (now.value ir.index))
+        × (now.value result.imm_u.index ≡ risc.imm_u (now.value ir.index))
+        × (now.value result.imm_j.index ≡ risc.imm_j (now.value ir.index))
+    }
+{
+    let six = plain(circuit, ir);
+    let (imm_i, imm_s, imm_u) = near(circuit, ir);
+    let (imm_b, imm_j) = jumps(circuit, ir);
+    Fields {
+        opcode: six.opcode,
+        rd: six.rd,
+        funct3: six.funct3,
+        rs1: six.rs1,
+        rs2: six.rs2,
+        alt: six.alt,
+        imm_i,
+        imm_s,
+        imm_b,
+        imm_u,
+        imm_j,
+    }
+}
+
+/// `a` shifted right by `amount`, with its sign carried into the top.
+fn sign_shift(circuit: &mut Circuit, a: Signal, amount: Signal) -> Signal
+    requires word { logic.signal_bits circuit.old a.index ≡ Some 32 × a.bits ≡ 32 }
+    requires amount { logic.signal_bits circuit.old amount.index ≡ Some 5 × amount.bits ≡ 5 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some 32 × result.bits ≡ 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ risc.wrap (risc.shifted (now.value a.index) (now.value amount.index))
+    }
+{
+    circuit.wire("sra", right_signed(a, amount))
+}
+
+/// What `funct3` asks of two words, with `alt` telling SUB from ADD and SRA from SRL.
+pub fn arith(circuit: &mut Circuit, funct3: Signal, alt: Signal, a: Signal, b: Signal) -> Signal
+    requires fields {
+        logic.signal_bits circuit.old funct3.index ≡ Some 3 × funct3.bits ≡ 3
+        × logic.signal_bits circuit.old alt.index ≡ Some 1 × alt.bits ≡ 1
+    }
+    requires words {
+        logic.signal_bits circuit.old a.index ≡ Some 32 × a.bits ≡ 32
+        × logic.signal_bits circuit.old b.index ≡ Some 32 × b.bits ≡ 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some 32 × result.bits ≡ 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ risc.arith (now.value funct3.index) (now.value alt.index) (now.value a.index) (now.value b.index)
+    }
+{
+    let amount = circuit.wire("amount", slice(b.get(), 0, 5));
+    let sra = sign_shift(circuit, a, amount);
+    circuit.wire(
+        "arith",
+        mux(
+            equal(funct3.get(), lit(3, 0)),
+            mux(alt.get(), minus(a.get(), b.get()), plus(a.get(), b.get())),
+            mux(
+                equal(funct3.get(), lit(3, 1)),
+                left(a.get(), amount.get()),
+                mux(
+                    equal(funct3.get(), lit(3, 2)),
+                    widened(less_signed(32, a.get(), b.get()), 32),
+                    mux(
+                        equal(funct3.get(), lit(3, 3)),
+                        widened(less(a.get(), b.get()), 32),
+                        mux(
+                            equal(funct3.get(), lit(3, 4)),
+                            xor(a.get(), b.get()),
+                            mux(
+                                equal(funct3.get(), lit(3, 5)),
+                                mux(alt.get(), sra.get(), right(a.get(), amount.get())),
+                                mux(
+                                    equal(funct3.get(), lit(3, 6)),
+                                    or(a.get(), b.get()),
+                                    and(a.get(), b.get()),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+/// Whether a branch of that `funct3` is taken.
+pub fn branches(circuit: &mut Circuit, funct3: Signal, a: Signal, b: Signal) -> Signal
+    requires funct3 { logic.signal_bits circuit.old funct3.index ≡ Some 3 × funct3.bits ≡ 3 }
+    requires words {
+        logic.signal_bits circuit.old a.index ≡ Some 32 × a.bits ≡ 32
+        × logic.signal_bits circuit.old b.index ≡ Some 32 × b.bits ≡ 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some 1 × result.bits ≡ 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ cond (risc.taken (now.value funct3.index) (now.value a.index) (now.value b.index)) 1 0
+    }
+{
+    circuit.wire(
+        "taken",
+        mux(
+            equal(funct3.get(), lit(3, 0)),
+            equal(a.get(), b.get()),
+            mux(
+                equal(funct3.get(), lit(3, 1)),
+                not(equal(a.get(), b.get())),
+                mux(
+                    equal(funct3.get(), lit(3, 4)),
+                    less_signed(32, a.get(), b.get()),
+                    mux(
+                        equal(funct3.get(), lit(3, 5)),
+                        not(less_signed(32, a.get(), b.get())),
+                        mux(
+                            equal(funct3.get(), lit(3, 6)),
+                            less(a.get(), b.get()),
+                            mux(
+                                equal(funct3.get(), lit(3, 7)),
+                                not(less(a.get(), b.get())),
+                                lit(1, 0),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+}

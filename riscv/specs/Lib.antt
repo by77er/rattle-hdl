@@ -1,0 +1,103 @@
+-- What the core's parts say about the words they carry, and what its state means as a machine.
+
+from Circuits.Circuit use Circuit, Follows, IsMemory, Settled, signal_bits
+from Circuits.Expr use Moment, meaning
+from Circuits.Risc use State, opcode, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
+    op_reg, op_store
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.hdl.types use circuit-Memory, circuit-Signal
+from Rattle.riscv.types use core-Base, core-Kinds, core-Works, decode-Fields
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- A signal of that many bits is in the circuit.
+abbrev pub Has : Circuit → circuit-Signal → ℕ → Type 0
+Has c s bits = (signal_bits c s.index ≡ some bits) × (s.bits ≡ bits)
+
+-- The machine that a moment of the core stands for: where it is, what the register file holds, and what the memory
+-- holds. Register 0 is read as 0 wherever it is read, so what the file holds there does not matter.
+abbrev pub machine : Moment → (regs ram place : ℕ) → State
+machine now regs ram place = record {
+  pc = place;
+  reg = λ i. now.word regs i;
+  memory = λ a. now.word ram a;
+}
+
+-- Everything the core keeps between clocks is in the circuit: its five registers, the register file and the memory,
+-- which holds `places` bits of address.
+pub record HasBase (c : Circuit) (b : core-Base) (places : ℕ) : Type 0 where
+  pub pc : Has c b.pc 32
+  pub ir : Has c b.ir 32
+  pub valid : Has c b.valid 1
+  pub waiting : Has c b.waiting 1
+  pub held : Has c b.held 32
+  pub regs : IsMemory c b.regs.index 32 5
+  pub regs_bits : b.regs.bits ≡ 32
+  pub regs_places : b.regs.places ≡ 5
+  pub ram : IsMemory c b.ram.index 32 places
+  pub ram_bits : b.ram.bits ≡ 32
+  pub ram_places : b.ram.places ≡ places
+
+-- The fields of the instruction are all in the circuit.
+pub record HasFields (c : Circuit) (f : decode-Fields) : Type 0 where
+  pub opcode : Has c f.opcode 7
+  pub rd : Has c f.rd 5
+  pub funct3 : Has c f.funct3 3
+  pub rs1 : Has c f.rs1 5
+  pub rs2 : Has c f.rs2 5
+  pub alt : Has c f.alt 1
+  pub imm_i : Has c f.imm_i 32
+  pub imm_s : Has c f.imm_s 32
+  pub imm_b : Has c f.imm_b 32
+  pub imm_u : Has c f.imm_u 32
+  pub imm_j : Has c f.imm_j 32
+
+-- The nine tests of the opcode are all in the circuit.
+pub record HasKinds (c : Circuit) (k : core-Kinds) : Type 0 where
+  pub reg : Has c k.reg 1
+  pub imm : Has c k.imm 1
+  pub lui : Has c k.lui 1
+  pub auipc : Has c k.auipc 1
+  pub load : Has c k.load 1
+  pub store : Has c k.store 1
+  pub branch : Has c k.branch 1
+  pub jal : Has c k.jal 1
+  pub jalr : Has c k.jalr 1
+-- What each of those tests says about the opcode.
+abbrev pub KindsShow : Moment → core-Kinds → ℕ → Type 0
+KindsShow now k code =
+  (now.value k.reg.index ≡ cond (eqb code op_reg) 1 0)
+  × (now.value k.imm.index ≡ cond (eqb code op_imm) 1 0)
+  × (now.value k.lui.index ≡ cond (eqb code op_lui) 1 0)
+  × (now.value k.auipc.index ≡ cond (eqb code op_auipc) 1 0)
+  × (now.value k.load.index ≡ cond (eqb code op_load) 1 0)
+  × (now.value k.store.index ≡ cond (eqb code op_store) 1 0)
+  × (now.value k.branch.index ≡ cond (eqb code op_branch) 1 0)
+  × (now.value k.jal.index ≡ cond (eqb code op_jal) 1 0)
+  × (now.value k.jalr.index ≡ cond (eqb code op_jalr) 1 0)
+
+-- Whether this clock is the first of a load or a store, which the core spends waiting for the memory.
+abbrev pub stalls : (w valid waiting : ℕ) → Bool
+stalls w valid waiting =
+  eqb valid 1 && (eqb (opcode w) op_load || eqb (opcode w) op_store) && eqb waiting 0
+
+-- Whether this clock commits the instruction the core is running.
+abbrev pub commits : (w valid waiting : ℕ) → Bool
+commits w valid waiting = eqb valid 1 && not (stalls w valid waiting)
+
+-- Whether this clock reads the next instruction out of the memory: every clock but a stalled one.
+abbrev pub fetches : (w valid waiting : ℕ) → Bool
+fetches w valid waiting = commits w valid waiting || eqb valid 0
+
+-- Everything the core works out within one clock is on a wire of the circuit.
+pub record HasWorks (c : Circuit) (w : core-Works) : Type 0 where
+  pub address : Has c w.address 32
+  pub result : Has c w.result 32
+  pub place : Has c w.place 32
+  pub stall : Has c w.stall 1
+  pub go : Has c w.go 1
+  pub fetch : Has c w.fetch 1
+  pub writes : Has c w.writes 1
+  pub written : Has c w.written 32

@@ -1,0 +1,7 @@
+//! A RISC-V core: RV32I, in order, pipelined.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod core;
+pub mod decode;

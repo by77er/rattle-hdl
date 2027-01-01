@@ -1,0 +1,690 @@
+//! The core: what it keeps between clocks, what each clock works out, and what each clock does to it.
+//!
+//! Two stages. One holds the instruction at `pc` in `ir`, having read it out of the memory on the clock before; the
+//! other works out everything the instruction does, all in the same clock, and the clock's edge commits it: the
+//! register file, the memory and `pc` all move at once, and the next instruction is read out for the clock after.
+//! A load is the one instruction that takes two clocks, since its word arrives from the memory only on the next
+//! one; `waiting` says that this is the clock it arrived on.
+
+use crate::decode::{arith, branches, fields, Fields};
+use hdl::circuit::{Circuit, Memory, Next, Port, Signal};
+use hdl::connect::{bit, repeated, widened, widened_signed};
+use hdl::expr::{equal, join, left, lit, mux, plus, read, right, slice, Expr};
+
+ghost { from native.List use get_or };
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Risc as risc };
+ghost { use Rattle.riscv.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// What the core keeps between clocks.
+#[derive(Clone, Copy)]
+pub struct Base {
+    /// The place of the instruction in `ir`.
+    pub pc: Signal,
+    /// The instruction being run.
+    pub ir: Signal,
+    /// 1 once `ir` holds the instruction at `pc`.
+    pub valid: Signal,
+    /// 1 on the second clock of a load, when its word has arrived.
+    pub waiting: Signal,
+    /// The word last read out of the memory at the address a load or a store works out.
+    pub held: Signal,
+    /// The register file: read twice in a clock, written once.
+    pub regs: Memory,
+    /// The memory, holding the program and everything it works on.
+    pub ram: Memory,
+}
+
+/// What the core's registers and memories still lack: what is written to them.
+pub struct Ends {
+    pub pc: Next,
+    pub ir: Next,
+    pub valid: Next,
+    pub waiting: Next,
+    pub held: Next,
+    pub regs: Port,
+    pub ram: Port,
+}
+
+/// Puts the state of the core in the circuit: `places` bits of memory address, holding `program` to begin with.
+pub fn state(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> (Base, Ends)
+    requires places { 0 < places × places ≤ 30 }
+    requires words { (place : ℕ) → get_or program place 0 < 2 ^ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasBase circuit.new result.0 places }
+    ensures next {
+        (result.1.pc.index ≡ result.0.pc.index) × (result.1.pc.bits ≡ 32)
+        × (result.1.ir.index ≡ result.0.ir.index) × (result.1.ir.bits ≡ 32)
+        × (result.1.valid.index ≡ result.0.valid.index) × (result.1.valid.bits ≡ 1)
+        × (result.1.waiting.index ≡ result.0.waiting.index) × (result.1.waiting.bits ≡ 1)
+        × (result.1.held.index ≡ result.0.held.index) × (result.1.held.bits ≡ 32)
+        × (result.1.regs.index ≡ result.0.regs.index) × (result.1.regs.bits ≡ 32)
+        × (result.1.regs.places ≡ 5)
+        × (result.1.ram.index ≡ result.0.ram.index) × (result.1.ram.bits ≡ 32)
+        × (result.1.ram.places ≡ places)
+    }
+    ensures drives {
+        logic.IsRegisterOn circuit.new result.1.pc.index None 32
+        × logic.IsRegisterOn circuit.new result.1.ir.index None 32
+        × logic.IsRegisterOn circuit.new result.1.valid.index None 1
+        × logic.IsRegisterOn circuit.new result.1.waiting.index None 1
+        × logic.IsRegisterOn circuit.new result.1.held.index None 32
+        × logic.IsMemoryOn circuit.new result.1.regs.index None 32 5
+        × logic.IsMemoryOn circuit.new result.1.ram.index None 32 places
+    }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.pc.index ≡ 0) × (now.value result.0.valid.index ≡ 0)
+        × (now.value result.0.waiting.index ≡ 0)
+    }
+    ensures made {
+        (now : expr.Moment) → logic.Made circuit.new now →
+        ((place : ℕ) → now.word result.0.ram.index place ≡ get_or program place 0)
+        × ((place : ℕ) → now.word result.0.regs.index place ≡ 0)
+    }
+{
+    let (ram, ram_port) = circuit.memory_with("ram", 32, places, program);
+    let (regs, regs_port) = circuit.memory_with("regs", 32, 5, Vec::new());
+    let (pc, pc_end) = circuit.register("pc", 32, Some(0));
+    let (ir, ir_end) = circuit.register("ir", 32, Some(0));
+    let (valid, valid_end) = circuit.register("valid", 1, Some(0));
+    let (waiting, waiting_end) = circuit.register("waiting", 1, Some(0));
+    let (held, held_end) = circuit.register("held", 32, Some(0));
+    (
+        Base { pc, ir, valid, waiting, held, regs, ram },
+        Ends {
+            pc: pc_end,
+            ir: ir_end,
+            valid: valid_end,
+            waiting: waiting_end,
+            held: held_end,
+            regs: regs_port,
+            ram: ram_port,
+        },
+    )
+}
+
+/// Which instruction it is: one wire for each opcode of RV32I, 1 when the instruction has it.
+#[derive(Clone, Copy)]
+pub struct Kinds {
+    pub reg: Signal,
+    pub imm: Signal,
+    pub lui: Signal,
+    pub auipc: Signal,
+    pub load: Signal,
+    pub store: Signal,
+    pub branch: Signal,
+    pub jal: Signal,
+    pub jalr: Signal,
+}
+
+/// The five opcodes that work something out and put it in a register.
+fn sums_of(circuit: &mut Circuit, opcode: Signal) -> (Signal, Signal, Signal, Signal, Signal)
+    requires { specs.Has circuit.old opcode 7 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.Has circuit.new opcode 7 }
+    ensures at {
+        specs.Has circuit.new result.0 1 × specs.Has circuit.new result.1 1 × specs.Has circuit.new result.2 1
+        × specs.Has circuit.new result.3 1 × specs.Has circuit.new result.4 1
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ cond (eqb (now.value opcode.index) risc.op_reg) 1 0)
+        × (now.value result.1.index ≡ cond (eqb (now.value opcode.index) risc.op_imm) 1 0)
+        × (now.value result.2.index ≡ cond (eqb (now.value opcode.index) risc.op_lui) 1 0)
+        × (now.value result.3.index ≡ cond (eqb (now.value opcode.index) risc.op_auipc) 1 0)
+        × (now.value result.4.index ≡ cond (eqb (now.value opcode.index) risc.op_load) 1 0)
+    }
+{
+    let reg = circuit.wire("is_reg", equal(opcode.get(), lit(7, 51)));
+    let imm = circuit.wire("is_imm", equal(opcode.get(), lit(7, 19)));
+    let lui = circuit.wire("is_lui", equal(opcode.get(), lit(7, 55)));
+    let auipc = circuit.wire("is_auipc", equal(opcode.get(), lit(7, 23)));
+    let load = circuit.wire("is_load", equal(opcode.get(), lit(7, 3)));
+    (reg, imm, lui, auipc, load)
+}
+
+/// The four opcodes that write to memory or move to somewhere else.
+fn ways_of(circuit: &mut Circuit, opcode: Signal) -> (Signal, Signal, Signal, Signal)
+    requires { specs.Has circuit.old opcode 7 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.Has circuit.new opcode 7 }
+    ensures at {
+        specs.Has circuit.new result.0 1 × specs.Has circuit.new result.1 1 × specs.Has circuit.new result.2 1
+        × specs.Has circuit.new result.3 1
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ cond (eqb (now.value opcode.index) risc.op_store) 1 0)
+        × (now.value result.1.index ≡ cond (eqb (now.value opcode.index) risc.op_branch) 1 0)
+        × (now.value result.2.index ≡ cond (eqb (now.value opcode.index) risc.op_jal) 1 0)
+        × (now.value result.3.index ≡ cond (eqb (now.value opcode.index) risc.op_jalr) 1 0)
+    }
+{
+    let store = circuit.wire("is_store", equal(opcode.get(), lit(7, 35)));
+    let branch = circuit.wire("is_branch", equal(opcode.get(), lit(7, 99)));
+    let jal = circuit.wire("is_jal", equal(opcode.get(), lit(7, 111)));
+    let jalr = circuit.wire("is_jalr", equal(opcode.get(), lit(7, 103)));
+    (store, branch, jal, jalr)
+}
+
+/// Which instruction it is, from its opcode.
+pub fn kinds(circuit: &mut Circuit, opcode: Signal) -> Kinds
+    requires { specs.Has circuit.old opcode 7 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.Has circuit.new opcode 7 }
+    ensures at { specs.HasKinds circuit.new result }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        specs.KindsShow now result (now.value opcode.index)
+    }
+{
+    let (reg, imm, lui, auipc, load) = sums_of(circuit, opcode);
+    let (store, branch, jal, jalr) = ways_of(circuit, opcode);
+    Kinds { reg, imm, lui, auipc, load, store, branch, jal, jalr }
+}
+
+/// What the two registers the instruction names hold.
+fn reads(circuit: &mut Circuit, base: Base, f: Fields, places: u32) -> (Signal, Signal)
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ now.word base.regs.index (now.value f.rs1.index))
+        × (now.value result.1.index ≡ now.word base.regs.index (now.value f.rs2.index))
+    }
+{
+    let first = circuit.wire("rs1_word", read(32, base.regs.index, f.rs1.get()));
+    let second = circuit.wire("rs2_word", read(32, base.regs.index, f.rs2.get()));
+    (first, second)
+}
+
+/// The address a load or a store lands at: the first register and the instruction's own immediate.
+fn addressed(circuit: &mut Circuit, base: Base, f: Fields, k: Kinds, first: Signal, places: u32) -> Signal
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires first { specs.Has circuit.old first 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps {
+        specs.HasBase circuit.new base places × specs.HasFields circuit.new f × specs.HasKinds circuit.new k
+        × specs.Has circuit.new first 32
+    }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value k.store.index ≡ cond (eqb (risc.opcode (now.value base.ir.index)) risc.op_store) 1 0 →
+        now.value f.imm_i.index ≡ risc.imm_i (now.value base.ir.index) →
+        now.value f.imm_s.index ≡ risc.imm_s (now.value base.ir.index) →
+        now.value result.index ≡ risc.address_from (now.value base.ir.index) (now.value first.index)
+    }
+{
+    let offset = circuit.wire("offset", mux(k.store.get(), f.imm_s.get(), f.imm_i.get()));
+    circuit.wire("address", plus(first.get(), offset.get()))
+}
+
+/// The word the memory gave back, lined up so that the byte or the halfword a load wants is at the bottom.
+fn aligned(circuit: &mut Circuit, base: Base, f: Fields, address: Signal, places: u32) -> (Signal, Signal)
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f }
+    requires address { specs.Has circuit.old address 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result.0 8 × specs.Has circuit.new result.1 16 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+            ≡ now.value base.held.index / 2 ^ (8 * (now.value address.index % 4)) % 2 ^ 8)
+        × (now.value result.1.index
+            ≡ now.value base.held.index / 2 ^ (8 * (now.value address.index % 4)) % 2 ^ 16)
+    }
+{
+    let amount = circuit.wire("byte_place", join(slice(address.get(), 0, 2), lit(3, 0)));
+    let lined = circuit.wire("aligned", right(base.held.get(), amount.get()));
+    let byte = circuit.wire("byte", slice(lined.get(), 0, 8));
+    let half = circuit.wire("half", slice(lined.get(), 0, 16));
+    (byte, half)
+}
+
+/// Those two readings with their sign carried up, for LB and LH.
+fn signed_parts(circuit: &mut Circuit, base: Base, f: Fields, byte: Signal, half: Signal, places: u32)
+    -> (Signal, Signal)
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f }
+    requires parts { specs.Has circuit.old byte 8 × specs.Has circuit.old half 16 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps {
+        specs.HasBase circuit.new base places × specs.HasFields circuit.new f
+        × specs.Has circuit.new byte 8 × specs.Has circuit.new half 16
+    }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ risc.widen 8 (now.value byte.index))
+        × (now.value result.1.index ≡ risc.widen 16 (now.value half.index))
+    }
+{
+    let wide_byte = circuit.wire("signed_byte", widened_signed(byte, 32));
+    let wide_half = circuit.wire("signed_half", widened_signed(half, 32));
+    (wide_byte, wide_half)
+}
+
+/// The word a load takes out of the word the memory gave back.
+fn landed(circuit: &mut Circuit, base: Base, f: Fields, address: Signal, places: u32) -> Signal
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f }
+    requires address { specs.Has circuit.old address 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value f.funct3.index ≡ risc.funct3 (now.value base.ir.index) →
+        now.value result.index
+            ≡ risc.loaded (risc.funct3 (now.value base.ir.index)) (now.value address.index)
+                (now.value base.held.index)
+    }
+{
+    let (byte, half) = aligned(circuit, base, f, address, places);
+    let (wide_byte, wide_half) = signed_parts(circuit, base, f, byte, half, places);
+    chosen(circuit, f, base.held, byte, half, wide_byte, wide_half)
+}
+
+/// Which of those readings the instruction asks for.
+fn chosen(
+    circuit: &mut Circuit,
+    f: Fields,
+    held: Signal,
+    byte: Signal,
+    half: Signal,
+    wide_byte: Signal,
+    wide_half: Signal,
+) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires words {
+        specs.Has circuit.old held 32 × specs.Has circuit.old byte 8 × specs.Has circuit.old half 16
+        × specs.Has circuit.old wide_byte 32 × specs.Has circuit.old wide_half 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ cond (eqb (now.value f.funct3.index) 0) (now.value wide_byte.index)
+              (cond (eqb (now.value f.funct3.index) 1) (now.value wide_half.index)
+              (cond (eqb (now.value f.funct3.index) 4) (now.value byte.index)
+              (cond (eqb (now.value f.funct3.index) 5) (now.value half.index) (now.value held.index))))
+    }
+{
+    circuit.wire(
+        "landed",
+        mux(
+            equal(f.funct3.get(), lit(3, 0)),
+            wide_byte.get(),
+            mux(
+                equal(f.funct3.get(), lit(3, 1)),
+                wide_half.get(),
+                mux(
+                    equal(f.funct3.get(), lit(3, 4)),
+                    widened(byte.get(), 32),
+                    mux(equal(f.funct3.get(), lit(3, 5)), widened(half.get(), 32), held.get()),
+                ),
+            ),
+        ),
+    )
+}
+
+/// The second word the arithmetic works on, and which way it goes: a register for the register form, the
+/// instruction's own immediate for the other, where only a shift may ask for the second way.
+fn operands(circuit: &mut Circuit, f: Fields, k: Kinds, second: Signal) -> (Signal, Signal)
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires second { specs.Has circuit.old second 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+            ≡ cond (eqb (now.value k.reg.index) 1) (now.value second.index) (now.value f.imm_i.index))
+        × (now.value result.1.index
+            ≡ cond (eqb (now.value k.reg.index) 1) (now.value f.alt.index)
+                (cond (eqb (now.value f.funct3.index) 5) (now.value f.alt.index) 0))
+    }
+{
+    let other = circuit.wire("alu_b", mux(k.reg.get(), second.get(), f.imm_i.get()));
+    let way = circuit.wire(
+        "alu_alt",
+        mux(
+            k.reg.get(),
+            f.alt.get(),
+            mux(equal(f.funct3.get(), lit(3, 5)), f.alt.get(), lit(1, 0)),
+        ),
+    );
+    (other, way)
+}
+
+/// Where the instruction is, with the upper immediate added to it, and with four.
+fn sums(circuit: &mut Circuit, base: Base, f: Fields, places: u32) -> (Signal, Signal)
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ risc.wrap (now.value base.pc.index + now.value f.imm_u.index))
+        × (now.value result.1.index ≡ risc.wrap (now.value base.pc.index + 4))
+    }
+{
+    let upper = circuit.wire("pc_upper", plus(base.pc.get(), f.imm_u.get()));
+    let after = circuit.wire("pc_after", plus(base.pc.get(), lit(32, 4)));
+    (upper, after)
+}
+
+/// Which of the words worked out this clock the instruction puts in its register.
+fn picked(
+    circuit: &mut Circuit,
+    f: Fields,
+    k: Kinds,
+    value: Signal,
+    landed_word: Signal,
+    upper: Signal,
+    after: Signal,
+) -> Signal
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires words {
+        specs.Has circuit.old value 32 × specs.Has circuit.old landed_word 32
+        × specs.Has circuit.old upper 32 × specs.Has circuit.old after 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ cond (eqb (now.value k.reg.index) 1) (now.value value.index)
+              (cond (eqb (now.value k.imm.index) 1) (now.value value.index)
+              (cond (eqb (now.value k.lui.index) 1) (now.value f.imm_u.index)
+              (cond (eqb (now.value k.auipc.index) 1) (now.value upper.index)
+              (cond (eqb (now.value k.load.index) 1) (now.value landed_word.index) (now.value after.index)))))
+    }
+{
+    circuit.wire(
+        "result",
+        mux(
+            k.reg.get(),
+            value.get(),
+            mux(
+                k.imm.get(),
+                value.get(),
+                mux(
+                    k.lui.get(),
+                    f.imm_u.get(),
+                    mux(
+                        k.auipc.get(),
+                        upper.get(),
+                        mux(k.load.get(), landed_word.get(), after.get()),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+/// How far from here the next instruction is: a jump's own reach, a branch's if it is taken, and four otherwise.
+fn offsets(circuit: &mut Circuit, f: Fields, k: Kinds, first: Signal, second: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires words { specs.Has circuit.old first 32 × specs.Has circuit.old second 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasFields circuit.new f × specs.HasKinds circuit.new k }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ cond (eqb (now.value k.jal.index) 1) (now.value f.imm_j.index)
+              (cond (eqb (now.value k.branch.index) 1
+                  && risc.taken (now.value f.funct3.index) (now.value first.index) (now.value second.index))
+                (now.value f.imm_b.index) 4)
+    }
+{
+    let hit = branches(circuit, f.funct3, first, second);
+    let jumping = circuit.wire("jumping", mux(k.branch.get(), hit.get(), lit(1, 0)));
+    circuit.wire(
+        "offset",
+        mux(
+            k.jal.get(),
+            f.imm_j.get(),
+            mux(jumping.get(), f.imm_b.get(), lit(32, 4)),
+        ),
+    )
+}
+
+/// Where the core goes next: a jump through a register lands there with the bottom bit cleared, and everything else
+/// at its own reach from here.
+fn moved(circuit: &mut Circuit, base: Base, k: Kinds, address: Signal, offset: Signal, places: u32) -> Signal
+    requires base { specs.HasBase circuit.old base places }
+    requires kinds { specs.HasKinds circuit.old k }
+    requires words { specs.Has circuit.old address 32 × specs.Has circuit.old offset 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasKinds circuit.new k }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ cond (eqb (now.value k.jalr.index) 1) (now.value address.index / 2 % 2 ^ 31 * 2)
+              (risc.wrap (now.value base.pc.index + now.value offset.index))
+    }
+{
+    let target = circuit.wire("target", plus(base.pc.get(), offset.get()));
+    let even = circuit.wire("even", join(slice(address.get(), 1, 31), lit(1, 0)));
+    circuit.wire("place", mux(k.jalr.get(), even.get(), target.get()))
+}
+
+/// What the core does with this clock: whether it is the first clock of a load or a store, which the core spends
+/// waiting for the memory; whether it commits the instruction; and whether it reads the next one.
+fn control(circuit: &mut Circuit, base: Base, k: Kinds, places: u32) -> (Signal, Signal, Signal)
+    requires base { specs.HasBase circuit.old base places }
+    requires kinds { specs.HasKinds circuit.old k }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places × specs.HasKinds circuit.new k }
+    ensures at {
+        specs.Has circuit.new result.0 1 × specs.Has circuit.new result.1 1 × specs.Has circuit.new result.2 1
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value k.load.index ≡ cond (eqb (risc.opcode (now.value base.ir.index)) risc.op_load) 1 0 →
+        now.value k.store.index ≡ cond (eqb (risc.opcode (now.value base.ir.index)) risc.op_store) 1 0 →
+        (now.value result.0.index
+            ≡ cond (specs.stalls (now.value base.ir.index) (now.value base.valid.index)
+                (now.value base.waiting.index)) 1 0)
+        × (now.value result.1.index
+            ≡ cond (specs.commits (now.value base.ir.index) (now.value base.valid.index)
+                (now.value base.waiting.index)) 1 0)
+        × (now.value result.2.index
+            ≡ cond (specs.fetches (now.value base.ir.index) (now.value base.valid.index)
+                (now.value base.waiting.index)) 1 0)
+    }
+{
+    let slow = circuit.wire("slow", mux(k.load.get(), lit(1, 1), k.store.get()));
+    let stall = circuit.wire(
+        "stall",
+        mux(
+            base.valid.get(),
+            mux(slow.get(), equal(base.waiting.get(), lit(1, 0)), lit(1, 0)),
+            lit(1, 0),
+        ),
+    );
+    let go = circuit.wire("go", mux(base.valid.get(), equal(stall.get(), lit(1, 0)), lit(1, 0)));
+    let fetch = circuit.wire(
+        "fetch",
+        mux(go.get(), lit(1, 1), equal(base.valid.get(), lit(1, 0))),
+    );
+    (stall, go, fetch)
+}
+
+/// Whether the instruction writes a register at all. Nothing is written to register 0.
+fn writing(circuit: &mut Circuit, base: Base, f: Fields, k: Kinds, places: u32) -> Signal
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps {
+        specs.HasBase circuit.new base places × specs.HasFields circuit.new f × specs.HasKinds circuit.new k
+    }
+    ensures at { specs.Has circuit.new result 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value f.rd.index ≡ risc.rd (now.value base.ir.index) →
+        specs.KindsShow now k (risc.opcode (now.value base.ir.index)) →
+        now.value result.index ≡ cond (risc.writes (now.value base.ir.index)) 1 0
+    }
+{
+    circuit.wire(
+        "writes",
+        mux(
+            equal(f.rd.get(), lit(5, 0)),
+            lit(1, 0),
+            mux(
+                k.reg.get(),
+                lit(1, 1),
+                mux(
+                    k.imm.get(),
+                    lit(1, 1),
+                    mux(
+                        k.lui.get(),
+                        lit(1, 1),
+                        mux(
+                            k.auipc.get(),
+                            lit(1, 1),
+                            mux(
+                                k.load.get(),
+                                lit(1, 1),
+                                mux(k.jal.get(), lit(1, 1), mux(k.jalr.get(), lit(1, 1), lit(1, 0))),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+/// The word a store offers the memory, with the byte or the halfword repeated so that the strobe alone says where
+/// it lands, and which bytes of the word it writes.
+fn stores(circuit: &mut Circuit, f: Fields, address: Signal, second: Signal) -> (Signal, Signal)
+    requires fields { specs.HasFields circuit.old f }
+    requires words { specs.Has circuit.old address 32 × specs.Has circuit.old second 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasFields circuit.new f }
+    ensures at { specs.Has circuit.new result.0 4 × specs.Has circuit.new result.1 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index
+            ≡ risc.store_strobe (now.value f.funct3.index) (now.value address.index))
+        × (now.value result.1.index
+            ≡ risc.store_value (now.value f.funct3.index) (now.value second.index))
+    }
+{
+    let byte = circuit.wire("store_byte", slice(second.get(), 0, 8));
+    let half = circuit.wire("store_half", slice(second.get(), 0, 16));
+    let strobe = circuit.wire(
+        "strobe",
+        mux(
+            equal(f.funct3.get(), lit(3, 0)),
+            left(lit(4, 1), slice(address.get(), 0, 2)),
+            mux(
+                equal(f.funct3.get(), lit(3, 1)),
+                left(lit(4, 3), slice(address.get(), 0, 2)),
+                lit(4, 15),
+            ),
+        ),
+    );
+    let word = circuit.wire(
+        "store_word",
+        mux(
+            equal(f.funct3.get(), lit(3, 0)),
+            repeated(byte, 4),
+            mux(equal(f.funct3.get(), lit(3, 1)), repeated(half, 2), second.get()),
+        ),
+    );
+    (strobe, word)
+}
+
+/// The word that goes back to the memory: the bytes the strobe asks for from the store, the rest as they were.
+fn merged(circuit: &mut Circuit, base: Base, strobe: Signal, word: Signal, places: u32) -> Signal
+    requires base { specs.HasBase circuit.old base places }
+    requires words { specs.Has circuit.old strobe 4 × specs.Has circuit.old word 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps { specs.HasBase circuit.new base places }
+    ensures at { specs.Has circuit.new result 32 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index
+            ≡ risc.put (now.value strobe.index) (now.value word.index) (now.value base.held.index)
+    }
+{
+    circuit.wire(
+        "written",
+        join(
+            join(
+                mux(bit(strobe.get(), 3), slice(word.get(), 24, 8), slice(base.held.get(), 24, 8)),
+                mux(bit(strobe.get(), 2), slice(word.get(), 16, 8), slice(base.held.get(), 16, 8)),
+            ),
+            join(
+                mux(bit(strobe.get(), 1), slice(word.get(), 8, 8), slice(base.held.get(), 8, 8)),
+                mux(bit(strobe.get(), 0), slice(word.get(), 0, 8), slice(base.held.get(), 0, 8)),
+            ),
+        ),
+    )
+}
+
+/// Everything the core works out within one clock, once the instruction is in `ir`.
+#[derive(Clone, Copy)]
+pub struct Works {
+    /// The address a load or a store lands at.
+    pub address: Signal,
+    /// The word that goes in a register, where the instruction writes one.
+    pub result: Signal,
+    /// Where the core goes next.
+    pub place: Signal,
+    /// 1 on the first clock of a load or a store, which is spent waiting for the memory.
+    pub stall: Signal,
+    /// 1 when this clock commits the instruction.
+    pub go: Signal,
+    /// 1 when this clock reads the next instruction out of the memory.
+    pub fetch: Signal,
+    /// 1 when the instruction writes a register.
+    pub writes: Signal,
+    /// The word a store puts back, the bytes it does not write left as they were.
+    pub written: Signal,
+}
+
+/// Everything one clock works out from the instruction in `ir` and what the state holds.
+pub fn works(circuit: &mut Circuit, base: Base, f: Fields, k: Kinds, places: u32) -> Works
+    requires base { specs.HasBase circuit.old base places }
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures keeps {
+        specs.HasBase circuit.new base places × specs.HasFields circuit.new f × specs.HasKinds circuit.new k
+    }
+    ensures at { specs.HasWorks circuit.new result }
+{
+    let (first, second) = reads(circuit, base, f, places);
+    let address = addressed(circuit, base, f, k, first, places);
+    let (other, way) = operands(circuit, f, k, second);
+    let value = arith(circuit, f.funct3, way, first, other);
+    let landed_word = landed(circuit, base, f, address, places);
+    let (upper, after) = sums(circuit, base, f, places);
+    let result = picked(circuit, f, k, value, landed_word, upper, after);
+    let offset = offsets(circuit, f, k, first, second);
+    let place = moved(circuit, base, k, address, offset, places);
+    let (stall, go, fetch) = control(circuit, base, k, places);
+    let writes = writing(circuit, base, f, k, places);
+    let (strobe, word) = stores(circuit, f, address, second);
+    let written = merged(circuit, base, strobe, word, places);
+    Works { address, result, place, stall, go, fetch, writes, written }
+}

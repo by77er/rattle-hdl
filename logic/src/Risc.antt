@@ -1,0 +1,274 @@
+-- What RV32I means: the fields of an instruction word, the arithmetic of each instruction, and the state after it.
+--
+-- Everything here counts in the same arithmetic a circuit counts in: words are numbers below 2 ^ 32, and the
+-- operations are `%`, `/`, `bit_and` and the rest, so that what a core computes and what an instruction means are
+-- the same term. Where RV32I asks for a signed reading of the bits, the number written here is the one a circuit
+-- works out, and a theorem of `Circuits.Signed` says it is the signed one: `less_signed_means` for SLT and SLTI,
+-- `right_signed_word` for SRA and SRAI.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
+
+-- ---- Words
+
+-- A number as a word of 32 bits.
+abbrev pub wrap : ℕ → ℕ
+wrap x = x % 2 ^ 32
+
+-- A value of `bits` bits, widened to 32 with its sign carried up.
+abbrev pub widen : (bits value : ℕ) → ℕ
+widen bits value = cond (eqb (value / 2 ^ (bits - 1) % 2) 1) (value + (2 ^ 32 - 2 ^ bits)) value
+
+-- ---- The fields of an instruction word
+
+abbrev pub opcode : ℕ → ℕ
+opcode w = w % 2 ^ 7
+
+abbrev pub rd : ℕ → ℕ
+rd w = w / 2 ^ 7 % 2 ^ 5
+
+abbrev pub funct3 : ℕ → ℕ
+funct3 w = w / 2 ^ 12 % 2 ^ 3
+
+abbrev pub rs1 : ℕ → ℕ
+rs1 w = w / 2 ^ 15 % 2 ^ 5
+
+abbrev pub rs2 : ℕ → ℕ
+rs2 w = w / 2 ^ 20 % 2 ^ 5
+
+abbrev pub funct7 : ℕ → ℕ
+funct7 w = w / 2 ^ 25 % 2 ^ 7
+
+-- Bit 30, which tells SUB from ADD and SRA from SRL.
+abbrev pub alt : ℕ → ℕ
+alt w = w / 2 ^ 30 % 2
+
+-- ---- The immediates, each as the 32-bit word it stands for
+
+abbrev pub imm_i : ℕ → ℕ
+imm_i w = widen 12 (w / 2 ^ 20 % 2 ^ 12)
+
+abbrev pub imm_s : ℕ → ℕ
+imm_s w = widen 12 (w / 2 ^ 25 % 2 ^ 7 * 2 ^ 5 + w / 2 ^ 7 % 2 ^ 5)
+
+abbrev pub imm_b : ℕ → ℕ
+imm_b w = widen 13 (w / 2 ^ 31 % 2 * 2 ^ 12 + w / 2 ^ 7 % 2 * 2 ^ 11
+  + w / 2 ^ 25 % 2 ^ 6 * 2 ^ 5 + w / 2 ^ 8 % 2 ^ 4 * 2)
+
+abbrev pub imm_u : ℕ → ℕ
+imm_u w = w / 2 ^ 12 % 2 ^ 20 * 2 ^ 12
+
+abbrev pub imm_j : ℕ → ℕ
+imm_j w = widen 21 (w / 2 ^ 31 % 2 * 2 ^ 20 + w / 2 ^ 12 % 2 ^ 8 * 2 ^ 12
+  + w / 2 ^ 20 % 2 * 2 ^ 11 + w / 2 ^ 21 % 2 ^ 10 * 2)
+
+-- ---- The arithmetic
+
+-- A word with half the range added, which turns the signed order into the plain one.
+abbrev pub tilted : ℕ → ℕ
+tilted a = (a + 2 ^ 31) % 2 ^ 32
+
+-- `a` shifted right by `k`, with the sign carried into the top.
+abbrev pub shifted : (a k : ℕ) → ℕ
+shifted a k = a / 2 ^ k + cond (ltb a (2 ^ 31)) 0 (2 ^ 32 - 1 - (2 ^ 32 - 1) / 2 ^ k)
+
+-- What `funct3` asks of two words, with bit 30 telling SUB from ADD and SRA from SRL.
+abbrev pub arith : (funct3 alt a b : ℕ) → ℕ
+arith funct3 alt a b =
+  cond (eqb funct3 0) (cond (eqb alt 1) (wrap (a + (2 ^ 32 - b))) (wrap (a + b)))
+  (cond (eqb funct3 1) (wrap (a * 2 ^ (b % 2 ^ 5)))
+  (cond (eqb funct3 2) (cond (ltb (tilted a) (tilted b)) 1 0)
+  (cond (eqb funct3 3) (cond (ltb a b) 1 0)
+  (cond (eqb funct3 4) (bit_xor a b)
+  (cond (eqb funct3 5) (cond (eqb alt 1) (wrap (shifted a (b % 2 ^ 5))) (a / 2 ^ (b % 2 ^ 5)))
+  (cond (eqb funct3 6) (bit_or a b)
+  (bit_and a b)))))))
+
+-- Whether a branch of that `funct3` is taken.
+abbrev pub taken : (funct3 a b : ℕ) → Bool
+taken funct3 a b =
+  cond (eqb funct3 0) (eqb a b)
+  (cond (eqb funct3 1) (cond (eqb a b) false true)
+  (cond (eqb funct3 4) (ltb (tilted a) (tilted b))
+  (cond (eqb funct3 5) (cond (ltb (tilted a) (tilted b)) false true)
+  (cond (eqb funct3 6) (ltb a b)
+  (cond (eqb funct3 7) (cond (ltb a b) false true)
+  false)))))
+
+-- A choice under a negated test is the same choice the other way round.
+pub cond_not : (t : Bool) (x y : ℕ) → cond (not t) x y ≡ cond t y x
+cond_not true _ _ = refl
+cond_not false _ _ = refl
+
+-- A test that a wire carries as 1 or 0 chooses the same way as the test itself.
+pub cond_bit : (t : Bool) (x y : ℕ) → cond (eqb (cond t 1 0) 1) x y ≡ cond t x y
+cond_bit true _ _ = refl
+cond_bit false _ _ = refl
+
+-- A test carried on a wire as 1 or 0, read back as a test.
+pub bit_test : (t : Bool) → eqb (cond t 1 0) 1 ≡ t
+bit_test true = refl
+bit_test false = refl
+
+pub bit_untest : (t : Bool) → eqb (cond t 1 0) 0 ≡ not t
+bit_untest true = refl
+bit_untest false = refl
+
+-- Choices one inside the other are a choice on the two tests together.
+pub cond_or : (a b : Bool) (x y : ℕ) → cond a x (cond b x y) ≡ cond (a || b) x y
+cond_or true _ _ _ = refl
+cond_or false _ _ _ = refl
+
+pub cond_and : (a b : Bool) (x y : ℕ) → cond a (cond b x y) y ≡ cond (a && b) x y
+cond_and true _ _ _ = refl
+cond_and false _ _ _ = refl
+
+-- One adder serves both forms of an arithmetic instruction: where the opcode says which operands to take, the
+-- choice may be made before the arithmetic instead of after it.
+pub arith_choice : (t : Bool) (funct3 first second a x y : ℕ)
+    → arith funct3 (cond t first second) a (cond t x y)
+      ≡ cond t (arith funct3 first a x) (arith funct3 second a y)
+arith_choice true _ _ _ _ _ _ = refl
+arith_choice false _ _ _ _ _ _ = refl
+
+-- ---- Memory
+
+-- The word with the bytes that `strobe` asks for taken from `value`, and the rest left as they were.
+abbrev pub put : (strobe value old : ℕ) → ℕ
+put strobe value old =
+  (cond (eqb (strobe / 2 ^ 3 % 2) 1) (value / 2 ^ 24 % 2 ^ 8) (old / 2 ^ 24 % 2 ^ 8) * 2 ^ 8
+   + cond (eqb (strobe / 2 ^ 2 % 2) 1) (value / 2 ^ 16 % 2 ^ 8) (old / 2 ^ 16 % 2 ^ 8)) * 2 ^ 16
+  + (cond (eqb (strobe / 2 % 2) 1) (value / 2 ^ 8 % 2 ^ 8) (old / 2 ^ 8 % 2 ^ 8) * 2 ^ 8
+     + cond (eqb (strobe % 2) 1) (value % 2 ^ 8) (old % 2 ^ 8))
+
+-- Which bytes a store writes, by its width and where it goes.
+abbrev pub store_strobe : (funct3 address : ℕ) → ℕ
+store_strobe funct3 address =
+  cond (eqb funct3 0) (1 * 2 ^ (address % 4) % 2 ^ 4)
+  (cond (eqb funct3 1) (3 * 2 ^ (address % 4) % 2 ^ 4) 15)
+
+-- The word a store offers: the byte or the halfword repeated, so that the strobe alone says where it lands.
+abbrev pub store_value : (funct3 value : ℕ) → ℕ
+store_value funct3 value =
+  cond (eqb funct3 0) (value % 2 ^ 8 * (1 + 2 ^ 8 + 2 ^ 16 + 2 ^ 24))
+  (cond (eqb funct3 1) (value % 2 ^ 16 * (1 + 2 ^ 16)) value)
+
+-- What a load reads out of the word it lands in.
+abbrev pub loaded : (funct3 address word : ℕ) → ℕ
+loaded funct3 address word =
+  cond (eqb funct3 0) (widen 8 (word / 2 ^ (8 * (address % 4)) % 2 ^ 8))
+  (cond (eqb funct3 1) (widen 16 (word / 2 ^ (8 * (address % 4)) % 2 ^ 16))
+  (cond (eqb funct3 4) (word / 2 ^ (8 * (address % 4)) % 2 ^ 8)
+  (cond (eqb funct3 5) (word / 2 ^ (8 * (address % 4)) % 2 ^ 16) word)))
+
+-- ---- The machine
+
+-- A machine is where it is, what its registers hold, and what its memory holds, a word at each word address.
+pub record State : Type 0 where
+  pub pc : ℕ
+  pub reg : ℕ → ℕ
+  pub memory : ℕ → ℕ
+
+-- What a register holds. Register 0 is always 0.
+abbrev pub value_of : State → ℕ → ℕ
+value_of s i = cond (eqb i 0) 0 (s.reg i)
+
+-- The word at the machine's own place.
+abbrev pub fetched : State → ℕ
+fetched s = s.memory (s.pc / 4)
+
+-- ---- The opcodes of RV32I
+
+abbrev pub op_load : ℕ
+op_load = 3
+abbrev pub op_imm : ℕ
+op_imm = 19
+abbrev pub op_auipc : ℕ
+op_auipc = 23
+abbrev pub op_store : ℕ
+op_store = 35
+abbrev pub op_reg : ℕ
+op_reg = 51
+abbrev pub op_lui : ℕ
+op_lui = 55
+abbrev pub op_branch : ℕ
+op_branch = 99
+abbrev pub op_jalr : ℕ
+op_jalr = 103
+abbrev pub op_jal : ℕ
+op_jal = 111
+abbrev pub op_fence : ℕ
+op_fence = 15
+abbrev pub op_system : ℕ
+op_system = 115
+
+-- ---- What one instruction does
+
+-- The address a load or a store lands at, from the word its first register holds.
+abbrev pub address_from : (w first : ℕ) → ℕ
+address_from w first = wrap (first + cond (eqb (opcode w) op_store) (imm_s w) (imm_i w))
+
+-- The address a load or a store lands at.
+abbrev pub address_of : (s : State) (w : ℕ) → ℕ
+address_of s w = address_from w (value_of s (rs1 w))
+
+-- The word an instruction puts in its register, where it writes one, from the words it has to hand: where it is,
+-- what its two registers hold, and the word of memory a load lands in.
+abbrev pub result_from : (w place first second landed : ℕ) → ℕ
+result_from w place first second landed =
+  cond (eqb (opcode w) op_reg) (arith (funct3 w) (alt w) first second)
+  (cond (eqb (opcode w) op_imm) (arith (funct3 w) (cond (eqb (funct3 w) 5) (alt w) 0) first (imm_i w))
+  (cond (eqb (opcode w) op_lui) (imm_u w)
+  (cond (eqb (opcode w) op_auipc) (wrap (place + imm_u w))
+  (cond (eqb (opcode w) op_load) (loaded (funct3 w) (address_from w first) landed)
+  (wrap (place + 4))))))
+
+-- The word an instruction puts in its register, where it writes one.
+abbrev pub result_of : (s : State) (w : ℕ) → ℕ
+result_of s w =
+  result_from w s.pc (value_of s (rs1 w)) (value_of s (rs2 w)) (s.memory (address_of s w / 4))
+
+-- Whether it writes a register at all. Nothing is written to register 0.
+abbrev pub writes : (w : ℕ) → Bool
+writes w =
+  cond (eqb (rd w) 0) false
+  (cond (eqb (opcode w) op_reg) true
+  (cond (eqb (opcode w) op_imm) true
+  (cond (eqb (opcode w) op_lui) true
+  (cond (eqb (opcode w) op_auipc) true
+  (cond (eqb (opcode w) op_load) true
+  (cond (eqb (opcode w) op_jal) true
+  (cond (eqb (opcode w) op_jalr) true false)))))))
+
+-- Where the machine goes next, from where it is and what its registers hold.
+abbrev pub next_from : (w place first second : ℕ) → ℕ
+next_from w place first second =
+  cond (eqb (opcode w) op_jalr) (address_from w first / 2 * 2)
+  (wrap (place
+    + cond (eqb (opcode w) op_jal) (imm_j w)
+      (cond (eqb (opcode w) op_branch && taken (funct3 w) first second) (imm_b w) 4)))
+
+-- Where the machine goes next.
+abbrev pub next_pc : (s : State) (w : ℕ) → ℕ
+next_pc s w = next_from w s.pc (value_of s (rs1 w)) (value_of s (rs2 w))
+
+-- Whether it writes to memory.
+abbrev pub stores : (w : ℕ) → Bool
+stores w = eqb (opcode w) op_store
+
+-- The machine after one instruction.
+abbrev pub step : State → State
+step s = record {
+  pc = next_pc s (fetched s);
+  reg = λ j. cond (eqb j (rd (fetched s)))
+    (cond (writes (fetched s)) (result_of s (fetched s)) (s.reg j)) (s.reg j);
+  memory = λ a. cond (eqb a (address_of s (fetched s) / 4))
+    (cond (stores (fetched s))
+      (put (store_strobe (funct3 (fetched s)) (address_of s (fetched s)))
+        (store_value (funct3 (fetched s)) (value_of s (rs2 (fetched s))))
+        (s.memory a))
+      (s.memory a))
+    (s.memory a);
+}

@@ -194,6 +194,11 @@ pub made_before : (old : Circuit) (more : Circuit) {now : Moment} → Made (old 
 unfolding Made
 made_before old more m i item at = m i item (stays_at old more i at)
 
+-- What a longer circuit held when it was made, the start of it held too.
+pub still_made : {old new : Circuit} {now : Moment} → Extends old new → Made new now → Made old now
+unfolding Extends
+still_made {old} (more, p) m = made_before old more (rw (p) at m)
+
 pub sound_empty : Sound []
 unfolding Sound
 sound_empty i item at = absurd cc

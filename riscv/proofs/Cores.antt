@@ -1,0 +1,227 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Cores ⦃this_target : ThisTarget⦄ where
+
+use Rattle.riscv.crate.needs as needs
+
+from Circuits.Circuit use Circuit
+from Circuits.Growth use Extends, extends_trans, still_made, still_memory, still_signal
+from Rattle.hdl.types use circuit-Signal
+from Rattle.riscv.types use core-Base, core-Kinds, decode-Fields
+use Rattle.riscv.specs as specs
+from Prim.Native.Nat use ℕ
+from std.Path use ◌≡◌
+
+-- What the core keeps between clocks stays in the circuit as the circuit grows, and so do the wires the fields and
+-- the opcode are read on.
+pub base_stays : {c d : Circuit} (b : core-Base) (places : ℕ)
+    → Extends c d → specs.HasBase c b places → specs.HasBase d b places
+base_stays b places more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  ir = (still_signal more has.ir.0, has.ir.1);
+  valid = (still_signal more has.valid.0, has.valid.1);
+  waiting = (still_signal more has.waiting.0, has.waiting.1);
+  held = (still_signal more has.held.0, has.held.1);
+  regs = still_memory more has.regs;
+  regs_bits = has.regs_bits;
+  regs_places = has.regs_places;
+  ram = still_memory more has.ram;
+  ram_bits = has.ram_bits;
+  ram_places = has.ram_places;
+}
+
+pub fields_stay : {c d : Circuit} (f : decode-Fields)
+    → Extends c d → specs.HasFields c f → specs.HasFields d f
+fields_stay f more has = record {
+  opcode = (still_signal more has.opcode.0, has.opcode.1);
+  rd = (still_signal more has.rd.0, has.rd.1);
+  funct3 = (still_signal more has.funct3.0, has.funct3.1);
+  rs1 = (still_signal more has.rs1.0, has.rs1.1);
+  rs2 = (still_signal more has.rs2.0, has.rs2.1);
+  alt = (still_signal more has.alt.0, has.alt.1);
+  imm_i = (still_signal more has.imm_i.0, has.imm_i.1);
+  imm_s = (still_signal more has.imm_s.0, has.imm_s.1);
+  imm_b = (still_signal more has.imm_b.0, has.imm_b.1);
+  imm_u = (still_signal more has.imm_u.0, has.imm_u.1);
+  imm_j = (still_signal more has.imm_j.0, has.imm_j.1);
+}
+
+pub kinds_stay : {c d : Circuit} (k : core-Kinds)
+    → Extends c d → specs.HasKinds c k → specs.HasKinds d k
+kinds_stay k more has = record {
+  reg = (still_signal more has.reg.0, has.reg.1);
+  imm = (still_signal more has.imm.0, has.imm.1);
+  lui = (still_signal more has.lui.0, has.lui.1);
+  auipc = (still_signal more has.auipc.0, has.auipc.1);
+  load = (still_signal more has.load.0, has.load.1);
+  store = (still_signal more has.store.0, has.store.1);
+  branch = (still_signal more has.branch.0, has.branch.1);
+  jal = (still_signal more has.jal.0, has.jal.1);
+  jalr = (still_signal more has.jalr.0, has.jalr.1);
+}
+
+-- A signal that is in the circuit is still in it once the circuit has grown.
+pub has_stays : {c d : Circuit} (s : circuit-Signal) (bits : ℕ)
+    → Extends c d → specs.Has c s bits → specs.Has d s bits
+has_stays s bits more has = (still_signal more has.0, has.1)
+
+-- The four wires the alignment is worked out on, one after another.
+pub core-aligned-returns-clause-keeps {𝓁} : needs.core-aligned-returns-clause-keeps-goal {𝓁}
+core-aligned-returns-clause-keeps known =
+  let whole = extends_trans known.wire-amount.ensures.grows
+    (extends_trans known.wire-lined.ensures.grows
+      (extends_trans known.wire-byte.ensures.grows known.wire-half.ensures.grows)) in
+  ( base_stays known.args.base known.args.places whole known.requires.base
+  , fields_stay known.args.f whole known.requires.fields
+  )
+
+-- The seven items the state is made of, one after another.
+pub core-state-returns-clause-grows {𝓁} : needs.core-state-returns-clause-grows-goal {𝓁}
+core-state-returns-clause-grows known =
+  extends_trans known.memory_with-ram.ensures.grows
+    (extends_trans known.memory_with-regs.ensures.grows
+      (extends_trans known.register-pc.ensures.grows
+        (extends_trans known.register-ir.ensures.grows
+          (extends_trans known.register-valid.ensures.grows
+            (extends_trans known.register-waiting.ensures.grows known.register-held.ensures.grows)))))
+
+-- What the memories hold when the circuit is made, they still hold once the rest of it is there.
+pub core-state-returns-clause-made {𝓁} : needs.core-state-returns-clause-made-goal {𝓁}
+core-state-returns-clause-made known = λ now made.
+  let after_ram = extends_trans known.memory_with-regs.ensures.grows
+    (extends_trans known.register-pc.ensures.grows
+      (extends_trans known.register-ir.ensures.grows
+        (extends_trans known.register-valid.ensures.grows
+          (extends_trans known.register-waiting.ensures.grows known.register-held.ensures.grows)))) in
+  let after_regs = extends_trans known.register-pc.ensures.grows
+    (extends_trans known.register-ir.ensures.grows
+      (extends_trans known.register-valid.ensures.grows
+        (extends_trans known.register-waiting.ensures.grows known.register-held.ensures.grows))) in
+  ( known.memory_with-ram.ensures.holds now (still_made after_ram made)
+  , rw (known.new.ensures.value) at (known.memory_with-regs.ensures.holds now (still_made after_regs made))
+  )
+
+-- The branch test and the two wires after it.
+pub core-offsets-returns-clause-keeps {𝓁} : needs.core-offsets-returns-clause-keeps-goal {𝓁}
+core-offsets-returns-clause-keeps known =
+  let whole = extends_trans known.branches-hit.ensures.grows
+    (extends_trans known.wire-jumping.ensures.grows known.wire.ensures.grows) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+
+-- The thirteen stages of a clock's work, one after another. Each needs the wires the stages before it left, and the
+-- circuit has grown since, so each fact is carried over the stages in between.
+
+pub core-works-landed-landed_word-requires-clause-base {𝓁}
+    : needs.core-works-landed-landed_word-requires-clause-base-goal {𝓁}
+core-works-landed-landed_word-requires-clause-base known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  base_stays known.args.base known.args.places (extends_trans g3 (g4)) known.addressed-address.ensures.keeps.0
+
+pub core-works-picked-result-requires-clause-fields {𝓁}
+    : needs.core-works-picked-result-requires-clause-fields-goal {𝓁}
+core-works-picked-result-requires-clause-fields known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  ( fields_stay known.args.f g6 known.landed-landed_word.ensures.keeps.1
+  , kinds_stay known.args.k (extends_trans g4 (extends_trans g5 (g6))) known.operands-other.ensures.keeps.1
+  )
+
+pub core-works-offsets-offset-requires-clause-words {𝓁}
+    : needs.core-works-offsets-offset-requires-clause-words-goal {𝓁}
+core-works-offsets-offset-requires-clause-words known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  let g7 = known.picked-result.ensures.grows in
+  let whole = extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (g7))))) in
+  ( has_stays known.reads-first.result.0 32 whole known.reads-first.ensures.at.0
+  , has_stays known.reads-first.result.1 32 whole known.reads-first.ensures.at.1
+  )
+
+pub core-works-moved-place-requires-clause-words {𝓁}
+    : needs.core-works-moved-place-requires-clause-words-goal {𝓁}
+core-works-moved-place-requires-clause-words known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  let g7 = known.picked-result.ensures.grows in
+  let g8 = known.offsets-offset.ensures.grows in
+  ( has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (g8)))))) known.addressed-address.ensures.at
+  , known.offsets-offset.ensures.at
+  )
+
+pub core-works-stores-strobe-requires-clause-words {𝓁}
+    : needs.core-works-stores-strobe-requires-clause-words-goal {𝓁}
+core-works-stores-strobe-requires-clause-words known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  let g7 = known.picked-result.ensures.grows in
+  let g8 = known.offsets-offset.ensures.grows in
+  let g9 = known.moved-place.ensures.grows in
+  let g10 = known.control-stall.ensures.grows in
+  let g11 = known.writing-writes.ensures.grows in
+  ( has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (g11))))))))) known.addressed-address.ensures.at
+  , has_stays known.reads-first.result.1 32 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (g11)))))))))) known.reads-first.ensures.at.1
+  )
+
+pub core-works-returns-clause-grows {𝓁} : needs.core-works-returns-clause-grows-goal {𝓁}
+core-works-returns-clause-grows known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  let g7 = known.picked-result.ensures.grows in
+  let g8 = known.offsets-offset.ensures.grows in
+  let g9 = known.moved-place.ensures.grows in
+  let g10 = known.control-stall.ensures.grows in
+  let g11 = known.writing-writes.ensures.grows in
+  let g12 = known.stores-strobe.ensures.grows in
+  let g13 = known.merged-written.ensures.grows in
+  extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13))))))))))))
+
+pub core-works-returns-clause-at {𝓁} : needs.core-works-returns-clause-at-goal {𝓁}
+core-works-returns-clause-at known =
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.operands-other.ensures.grows in
+  let g4 = known.arith-value.ensures.grows in
+  let g5 = known.landed-landed_word.ensures.grows in
+  let g6 = known.sums-upper.ensures.grows in
+  let g7 = known.picked-result.ensures.grows in
+  let g8 = known.offsets-offset.ensures.grows in
+  let g9 = known.moved-place.ensures.grows in
+  let g10 = known.control-stall.ensures.grows in
+  let g11 = known.writing-writes.ensures.grows in
+  let g12 = known.stores-strobe.ensures.grows in
+  let g13 = known.merged-written.ensures.grows in
+  record {
+    address = has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13))))))))))) known.addressed-address.ensures.at;
+    result = has_stays known.picked-result.result 32 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13)))))) known.picked-result.ensures.at;
+    place = has_stays known.moved-place.result 32 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13)))) known.moved-place.ensures.at;
+    stall = has_stays known.control-stall.result.0 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.0;
+    go = has_stays known.control-stall.result.1 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.1;
+    fetch = has_stays known.control-stall.result.2 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.2;
+    writes = has_stays known.writing-writes.result 1 (extends_trans g12 (g13)) known.writing-writes.ensures.at;
+    written = known.merged-written.ensures.at;
+  }

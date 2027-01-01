@@ -1,0 +1,28 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Decoded ⦃this_target : ThisTarget⦄ where
+
+use Rattle.riscv.crate.needs as needs
+
+from Circuits.Bounds use signal_fits
+from Circuits.Growth use still_signal
+from Circuits.Risc use cond_not, shifted, wrap
+from Circuits.Signed use sign_bit
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bool use eqb, ltb
+from std.Bool use cond, not
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The sign of a word is the top bit, so the arm that carries it is the arm for a negative word.
+pub decode-sign_shift-returns-clause-shows {𝓁} : needs.decode-sign_shift-returns-clause-shows-goal {𝓁}
+decode-sign_shift-returns-clause-shows known = λ now settled.
+  let word = now.value known.args.a.index in
+  let by = now.value known.args.amount.index in
+  let raw = rw (known.right_signed.ensures.value, known.requires.word.1)
+      at (known.wire.ensures.holds now settled) in
+  let fits = signal_fits known.args.circuit.new known.wire.ensures.sound settled known.args.a.index 32
+      (still_signal known.wire.ensures.grows known.requires.word.0) in
+  let top = sign_bit 32 word omega fits in
+  raw
+  ∙ ap (λ t. (word / 2 ^ by + cond t (2 ^ 32 - 1 - (2 ^ 32 - 1 - 0) / 2 ^ by) 0) % 2 ^ 32) top
+  ∙ ap (λ x. (word / 2 ^ by + x) % 2 ^ 32)
+      (cond_not (ltb word (2 ^ 31)) (2 ^ 32 - 1 - (2 ^ 32 - 1 - 0) / 2 ^ by) 0)
