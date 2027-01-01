@@ -1,0 +1,44 @@
+-- How an addition splits in two, which is what lets one adder be built out of another.
+--
+-- `Circuits.Bits` says what adding is: `ripple` gives the bits of the sum, lowest first, and `last_carry` the carry
+-- that falls out of the top. Both walk the words one place at a time. The two facts here say that the walk may be
+-- stopped anywhere: the low places are added with the carry that came in, and the high places with the carry that
+-- the low ones left behind. That is all a carry-select adder needs, once the two guesses at that carry are made.
+
+from Circuits.Bits use carry, last_carry, ripple, xor
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+-- The sum of two words joined is the sum of their low halves, then the sum of their high halves with the carry the
+-- low halves left.
+pub ripple-append : (c : Bool) (low high other_low other_high : List Bool) → length low ≡ length other_low
+    → ripple c (low ++ high) (other_low ++ other_high)
+      ≡ ripple c low other_low ++ ripple (last_carry c low other_low) high other_high
+ripple-append _ [] _ [] _ _ = refl
+ripple-append _ [] _ (_ ∷ _) _ e = absurd (cc e)
+ripple-append _ (_ ∷ _) _ [] _ e = absurd (cc e)
+ripple-append c (x ∷ low) high (y ∷ other_low) other_high e =
+  ap (λ l. xor (xor x y) c ∷ l) (ripple-append (carry x y c) low high other_low other_high (omega e))
+
+-- And the carry out of the whole is the carry out of the high halves, given that one.
+pub last_carry-append : (c : Bool) (low high other_low other_high : List Bool) → length low ≡ length other_low
+    → last_carry c (low ++ high) (other_low ++ other_high)
+      ≡ last_carry (last_carry c low other_low) high other_high
+last_carry-append _ [] _ [] _ _ = refl
+last_carry-append _ [] _ (_ ∷ _) _ e = absurd (cc e)
+last_carry-append _ (_ ∷ _) _ [] _ e = absurd (cc e)
+last_carry-append c (x ∷ low) high (y ∷ other_low) other_high e =
+  last_carry-append (carry x y c) low high other_low other_high (omega e)
+
+-- Adding with the carry guessed both ways and the right guess chosen is adding with the carry.
+pub ripple_guessed : (c : Bool) (a b : List Bool) → cond c (ripple true a b) (ripple false a b) ≡ ripple c a b
+ripple_guessed true _ _ = refl
+ripple_guessed false _ _ = refl
+
+pub last_carry_guessed : (c : Bool) (a b : List Bool)
+    → cond c (last_carry true a b) (last_carry false a b) ≡ last_carry c a b
+last_carry_guessed true _ _ = refl
+last_carry_guessed false _ _ = refl

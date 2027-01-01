@@ -15,6 +15,8 @@ pub mod Ring
 pub mod Plain
 pub mod Bits
 pub mod Gates
+pub mod Cost
+pub mod Adders
 pub mod Text
 pub mod Verilog
 pub mod Crossing

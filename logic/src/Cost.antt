@@ -1,0 +1,295 @@
+-- What a circuit of gates costs: how many gates of each kind it holds, and how far its combinational paths run.
+--
+-- This is a *logical* cost model, and nothing else. A gate here may become several cells, or share a lookup table
+-- with its neighbours, once a synthesis tool has been over it; a flop here is not a count of post-map flops; and a
+-- level of depth is not a nanosecond, a slack or a clock period. What the theorems below say is exactly what `count`
+-- and `ranked` work out of the list of items, and no more than that.
+--
+-- **What is charged.** One gate for a wire whose expression is `math both`, `math either`, `math differ` or
+-- `invert`, under the kind that names it, and one flop for a register. Those four shapes, a constant and a bit taken
+-- out of a port are all that `Circuits.Gates.IsGate` allows, so on a circuit that `IsGates` accepts nothing else can
+-- stand there.
+--
+-- **What is not.** A constant (`wire _ (literal _ _)`) and a bit of a port (`wire _ (slice _ _ _)`) are wiring, not
+-- logic, and cost nothing. Ports, clocks, outputs, drives, writes and instance marks cost nothing: a `drive` says
+-- where a flop's next value comes from, and the flop is what was charged. A register's width is not read, since in
+-- the gate subset every register is one bit. A memory is not in the subset and is charged nothing, which is one of
+-- the two reasons the counts are read only off circuits that `IsGates` accepts; the other is that every other wire
+-- is charged nothing too, so on a word-level circuit `count` says nothing useful. Nothing here excludes a black box
+-- either: an `instance` mark is free, and what is behind it is not in the list.
+--
+-- **Depth.** `ranked` gives each item's place a number: the longest run of charged gates from a root to it, where a
+-- root is a port, a flop, or a constant. Going through a flop does not add a level, since a register's own place is
+-- 0 and the `drive` that says what it takes next is charged nothing. `join` and `slice` pass the depth through, as
+-- they pass the bits through. Every other expression adds one level over the deepest thing it reads, and takes the
+-- maximum over what it reads, so depth follows dependency paths and does not add up the way counts do. A wire reads
+-- only what stands before it in a sound circuit, which is what makes one left-to-right pass enough.
+--
+-- **Composition.** Counts are additive: `count k (old ++ more) ≡ count k old + count k more`, so what a builder adds
+-- can be measured on its own, without the circuit it was added to. Depth is not. What `ranked` gives an old place
+-- never changes as the circuit grows (`still_arrival`), and a new place's depth is worked out from the depths of
+-- what it reads, so a component's bound is stated as an increment over the depth its inputs arrived at.
+
+from Circuits.Circuit use
+    Circuit, Item, clock, drive, input, instance, item_bits, memory, output, register, wire, write
+from Circuits.Expr use
+    Expr, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
+from Circuits.Gates use AreBits, IsBit
+from Circuits.Growth use Extends, at_bound
+from Prim.Native.Nat use max, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.List use get_elem?, get_or, get_or-append, length, length-append
+from native.Nat use le-max_left, le-max_right, max-le
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What is counted
+
+-- The four gates and the flop. Nothing else is charged.
+pub data Kind : Type 0 where
+  an_and : Kind
+  an_or : Kind
+  an_xor : Kind
+  a_not : Kind
+  a_flop : Kind
+
+-- Whether an item is one of that kind. First match wins, so everything the five clauses miss is free.
+abbrev pub costs_one : Kind → Item → Bool
+costs_one an_and (wire _ (math both _ _)) = true
+costs_one an_or (wire _ (math either _ _)) = true
+costs_one an_xor (wire _ (math differ _ _)) = true
+costs_one a_not (wire _ (invert _)) = true
+costs_one a_flop (register _ _ _ _) = true
+costs_one _ _ = false
+
+-- How many of that kind the circuit holds.
+abbrev pub count : Kind → Circuit → ℕ
+count _ [] = 0
+count k (item ∷ rest) = cond (costs_one k item) 1 0 + count k rest
+
+-- All four gates together. Flops are counted apart, since they are not logic.
+abbrev pub gate_count : Circuit → ℕ
+gate_count c = count an_and c + count an_or c + count an_xor c + count a_not c
+
+abbrev pub flop_count : Circuit → ℕ
+flop_count c = count a_flop c
+
+-- A count of one kind splits where the circuit does. This is the whole of what "resources compose" means here.
+pub count-append : (k : Kind) (a b : Circuit) → count k (a ++ b) ≡ count k a + count k b
+count-append _ [] _ = omega
+count-append k (item ∷ rest) b = omega (count-append k rest b)
+
+pub gate_count-append : (a b : Circuit) → gate_count (a ++ b) ≡ gate_count a + gate_count b
+gate_count-append a b =
+  omega (count-append an_and a b, count-append an_or a b, count-append an_xor a b, count-append a_not a b)
+
+pub flop_count-append : (a b : Circuit) → flop_count (a ++ b) ≡ flop_count a + flop_count b
+flop_count-append a b = count-append a_flop a b
+
+-- ---- How deep a path runs
+
+-- The depth of what an expression works out, given the depth already reached at each place. A constant is a root;
+-- joining words and taking bits out of them is wiring; everything else is one level over the deepest thing it reads.
+abbrev pub expr_rank : List ℕ → Expr → ℕ
+expr_rank ranked (signal _ index) = get_or ranked index 0
+expr_rank _ (literal _ _) = 0
+expr_rank ranked (read _ _ address) = expr_rank ranked address + 1
+expr_rank ranked (invert a) = expr_rank ranked a + 1
+expr_rank ranked (math _ a b) = max (expr_rank ranked a) (expr_rank ranked b) + 1
+expr_rank ranked (test _ a b) = max (expr_rank ranked a) (expr_rank ranked b) + 1
+expr_rank ranked (choose when then otherwise) =
+  max (expr_rank ranked when) (max (expr_rank ranked then) (expr_rank ranked otherwise)) + 1
+expr_rank ranked (join high low) = max (expr_rank ranked high) (expr_rank ranked low)
+expr_rank ranked (slice _ _ a) = expr_rank ranked a
+expr_rank ranked (shift _ value amount) = max (expr_rank ranked value) (expr_rank ranked amount) + 1
+
+-- The depth at an item's own place. A port and a flop are roots; what holds no value gets 0, which nothing reads.
+abbrev pub item_rank : List ℕ → Item → ℕ
+item_rank ranked (wire _ value) = expr_rank ranked value
+item_rank _ (input _ _) = 0
+item_rank _ (clock _) = 0
+item_rank _ (output _ _) = 0
+item_rank _ (register _ _ _ _) = 0
+item_rank _ (memory _ _ _ _ _) = 0
+item_rank _ (drive _ _ _) = 0
+item_rank _ (write _ _ _ _ _) = 0
+item_rank _ (instance _ _ _) = 0
+
+-- One left-to-right pass: each item's depth is worked out from the depths of the items before it.
+abbrev pub ranked_from : List ℕ → Circuit → List ℕ
+ranked_from ranked [] = ranked
+ranked_from ranked (item ∷ rest) = ranked_from (ranked ++ [ item_rank ranked item ]) rest
+
+abbrev pub ranked : Circuit → List ℕ
+ranked c = ranked_from [] c
+
+-- How deep the signal at that place is. A place that is not there is 0.
+abbrev pub arrival : Circuit → ℕ → ℕ
+arrival c index = get_or (ranked c) index 0
+
+-- ---- What the pass says
+
+pub length-ranked_from : (r : List ℕ) (c : Circuit) → length (ranked_from r c) ≡ length r + length c
+length-ranked_from r [] = omega
+length-ranked_from r (item ∷ rest) =
+  omega (length-ranked_from (r ++ [ item_rank r item ]) rest, length-append r [ item_rank r item ])
+
+pub length-ranked : (c : Circuit) → length (ranked c) ≡ length c
+length-ranked c = omega (length-ranked_from [] c)
+
+-- The pass over two circuits in a row is the pass over one and then the other.
+pub ranked_from-append : (r : List ℕ) (a b : Circuit) → ranked_from r (a ++ b) ≡ ranked_from (ranked_from r a) b
+ranked_from-append _ [] _ = refl
+ranked_from-append r (item ∷ rest) b = ranked_from-append (r ++ [ item_rank r item ]) rest b
+
+-- The pass only ever appends, so what it was given stands at the front of what it gives.
+pub ranked_from-grows : (r : List ℕ) (c : Circuit) → (more : List ℕ) × (ranked_from r c ≡ r ++ more)
+ranked_from-grows r [] = ([], sym (append-nil r))
+ranked_from-grows r (item ∷ rest) =
+  let (more, is) = ranked_from-grows (r ++ [ item_rank r item ]) rest in
+  (item_rank r item ∷ more, is ∙ append_assoc r [ item_rank r item ] more)
+
+-- So a depth already worked out is not changed by the rest of the pass.
+pub ranked_keeps : (r : List ℕ) (c : Circuit) (i : ℕ) → i < length r → get_or (ranked_from r c) i 0 ≡ get_or r i 0
+ranked_keeps r c i h =
+  let (more, is) = ranked_from-grows r c in
+  ap (λ l. get_or l i 0) is ∙ get_or-append r more 0 i h
+
+-- What a place of the shorter circuit arrived at, it still arrives at in the longer one.
+pub still_arrival : {old new : Circuit} (i : ℕ) → Extends old new → i < length old → arrival new i ≡ arrival old i
+unfolding Extends
+still_arrival {old} {new} i (more, is) h =
+  let pass : ranked new ≡ ranked_from (ranked old) more
+    = ap (λ c. ranked_from [] c) is ∙ ranked_from-append [] old more in
+  let within : i < length (ranked old) = omega (length-ranked old) in
+  ap (λ l. get_or l i 0) pass ∙ ranked_keeps (ranked old) more i within
+
+-- The last place of a list holds what was put there.
+pub get_or-end : (s : List ℕ) (x d : ℕ) → get_or (s ++ [ x ]) (length s) d ≡ x
+get_or-end [] _ _ = refl
+get_or-end (_ ∷ s) x d = get_or-end s x d
+
+pub get_or-at : (s : List ℕ) (n x d : ℕ) → length s ≡ n → get_or (s ++ [ x ]) n d ≡ x
+get_or-at s n x d e = subst (λ k. get_or (s ++ [ x ]) k d ≡ x) e (get_or-end s x d)
+
+-- The depth of the item just added, worked out from the depths the circuit had reached.
+pub arrival_last : (c : Circuit) (item : Item) → arrival (c ++ [ item ]) (length c) ≡ item_rank (ranked c) item
+arrival_last c item =
+  let pass : ranked (c ++ [ item ]) ≡ ranked c ++ [ item_rank (ranked c) item ]
+    = ranked_from-append [] c [ item ] in
+  ap (λ l. get_or l (length c) 0) pass
+    ∙ get_or-at (ranked c) (length c) (item_rank (ranked c) item) 0 (length-ranked c)
+
+-- ---- Where the places of a word are, and how deep they run
+
+-- Every place of the list is in the circuit.
+abbrev pub Inside : Circuit → List ℕ → Type 0
+Inside _ [] = Unit {0}
+Inside c (i ∷ rest) = (i < length c) × Inside c rest
+
+pub bit_inside : {c : Circuit} {i : ℕ} → IsBit c i → i < length c
+unfolding IsBit
+bit_inside {c} {i} h = go (get_elem? c i) refl h
+  where
+    go : (it : Option Item) → get_elem? c i ≡ it → item_bits it ≡ some 1 → i < length c
+    go none _ e = absurd cc
+    go (some _) is _ = at_bound c i is
+
+pub bits_inside : {c : Circuit} (ids : List ℕ) → AreBits c ids → Inside c ids
+bits_inside [] _ = tt
+bits_inside (_ ∷ rest) (first, others) = (bit_inside first, bits_inside rest others)
+
+pub inside-append : (c : Circuit) (a b : List ℕ) → Inside c a → Inside c b → Inside c (a ++ b)
+inside-append _ [] _ _ h = h
+inside-append c (_ ∷ a) b (first, others) h = (first, inside-append c a b others h)
+
+pub still_inside : (old new : Circuit) (ids : List ℕ) → Extends old new → Inside old ids → Inside new ids
+unfolding Extends
+still_inside _ _ [] _ _ = tt
+still_inside old new (i ∷ rest) (more, is) (first, others) =
+  (omega (length-append old more, ap length is, first), still_inside old new rest (more, is) others)
+
+-- No place of the word is deeper than `d`.
+abbrev pub Deep : Circuit → List ℕ → ℕ → Type 0
+Deep _ [] _ = Unit {0}
+Deep c (i ∷ rest) d = (arrival c i ≤ d) × Deep c rest d
+
+pub deep_more : (c : Circuit) (ids : List ℕ) (d e : ℕ) → d ≤ e → Deep c ids d → Deep c ids e
+deep_more _ [] _ _ _ _ = tt
+deep_more c (_ ∷ rest) d e further (first, others) =
+  (omega (first, further), deep_more c rest d e further others)
+
+pub deep-append : (c : Circuit) (a b : List ℕ) (d : ℕ) → Deep c a d → Deep c b d → Deep c (a ++ b) d
+deep-append _ [] _ _ _ h = h
+deep-append c (_ ∷ a) b d (first, others) h = (first, deep-append c a b d others h)
+
+-- A bound on the depths of a word stands as the circuit grows, since no old place moves.
+pub still_deep : (old new : Circuit) (ids : List ℕ) (d : ℕ) → Extends old new → Inside old ids → Deep old ids d
+    → Deep new ids d
+still_deep _ _ [] _ _ _ _ = tt
+still_deep old new (i ∷ rest) d more (here, there) (first, others) =
+  (omega (still_arrival i more here, first), still_deep old new rest d more there others)
+
+-- ---- What a builder added, and what it cost
+--
+-- `Costs old new a o x n f` says that the items between the two circuits hold exactly `a` ands, `o` ors, `x` xors,
+-- `n` nots and `f` flops. It is the cost-carrying form of `Extends`, and it composes the same way: `costs_refl` and
+-- `costs_trans` are to it what `extends_refl` and `extends_trans` are to `Extends`. A contract states what one call
+-- adds; a chain of calls adds the sums.
+
+unfoldable pub Costs : (old new : Circuit) → (ands ors xors nots flops : ℕ) → Type 0
+Costs old new ands ors xors nots flops =
+  (more : Circuit)
+  × (new ≡ old ++ more)
+  × (count an_and more ≡ ands)
+  × (count an_or more ≡ ors)
+  × (count an_xor more ≡ xors)
+  × (count a_not more ≡ nots)
+  × (count a_flop more ≡ flops)
+
+pub costs_refl : (c : Circuit) → Costs c c 0 0 0 0 0
+unfolding Costs
+costs_refl c = ([], sym (append-nil c), refl, refl, refl, refl, refl)
+
+pub costs_trans : {a b c : Circuit} {p q r s t u v w x y : ℕ}
+    → Costs a b p q r s t → Costs b c u v w x y → Costs a c (p + u) (q + v) (r + w) (s + x) (t + y)
+unfolding Costs
+costs_trans {a} (m, is, ma, mo, mx, mn, mf) (n, was, na, nr, nx, nn, nf) =
+  (m ++ n,
+   was ∙ ap (λ l. l ++ n) is ∙ append_assoc a m n,
+   omega (count-append an_and m n, ma, na),
+   omega (count-append an_or m n, mo, nr),
+   omega (count-append an_xor m n, mx, nx),
+   omega (count-append a_not m n, mn, nn),
+   omega (count-append a_flop m n, mf, nf))
+
+pub costs_extends : {old new : Circuit} {p q r s t : ℕ} → Costs old new p q r s t → Extends old new
+unfolding Costs Extends
+costs_extends (more, is, _, _, _, _, _) = (more, is)
+
+-- The gates and flops of the whole circuit, once a builder has added its own.
+pub costs_whole : {old new : Circuit} {p q r s t : ℕ} → Costs old new p q r s t
+    → (gate_count new ≡ gate_count old + (p + q + r + s)) × (flop_count new ≡ flop_count old + t)
+unfolding Costs
+costs_whole {old} (more, is, ma, mo, mx, mn, mf) =
+  (omega (ap gate_count is, gate_count-append old more, ma, mo, mx, mn),
+   omega (ap flop_count is, flop_count-append old more, mf))
+
+-- A bound on what was added, which is what a budget is checked against.
+pub costs_within : {old new : Circuit} {p q r s t budget : ℕ} → Costs old new p q r s t → p + q + r + s ≤ budget
+    → (more : Circuit) × (new ≡ old ++ more) × (gate_count more ≤ budget) × (flop_count more ≡ t)
+unfolding Costs
+costs_within (more, is, ma, mo, mx, mn, mf) within =
+  (more, is, omega (ma, mo, mx, mn, within), mf)
+
+-- ---- Facts about `max` that the gate contracts are read through
+
+pub rank_both : {d : ℕ} (a b : ℕ) → a ≤ d → b ≤ d → max a b + 1 ≤ d + 1
+rank_both a b ha hb = omega (max-le ha hb)
+
+pub rank_left : (a b : ℕ) → a ≤ max a b
+rank_left = le-max_left
+
+pub rank_right : (a b : ℕ) → b ≤ max a b
+rank_right = le-max_right
