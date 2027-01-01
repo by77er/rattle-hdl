@@ -1,0 +1,96 @@
+//! Registers that take a value when told to, rows of flops, and a tick every so many clocks.
+
+use crate::count::counter;
+use crate::size::bits_for;
+use hdl::circuit::{Circuit, Signal};
+use hdl::expr::{Expr, equal, join, lit, mux, slice};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+
+/// A register that takes `value` only on a clock at which `enable` is 1, and goes back to `first` when `clear` is 1.
+///
+/// Clearing wins over taking a value, so that a part can be put back to where it started whatever else is going on.
+pub fn held(circuit: &mut Circuit, name: &str, first: u64, clear: Expr, enable: Expr, value: Expr) -> Signal
+    requires value { logic.Fits circuit.old value × logic.IsWidth (expr.width value) × first < 2 ^ expr.width value }
+    requires clear { logic.Fits circuit.old clear × expr.width clear ≡ 1 }
+    requires enable { logic.Fits circuit.old enable × expr.width enable ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some result.bits × result.bits ≡ expr.width value }
+    ensures starts { (now : expr.Moment) → logic.Starts circuit.new now → now.value result.index ≡ first }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value result.index ≡
+            cond (eqb (expr.meaning now clear) 1)
+                first
+                (cond (eqb (expr.meaning now enable) 1)
+                    (expr.meaning now value)
+                    (now.value result.index))
+    }
+{
+    let bits = value.width();
+    let (held, next) = circuit.register(name, bits, Some(first));
+    circuit.drive(next, mux(clear, lit(bits, first), mux(enable, value, held.get())));
+    held
+}
+
+/// A row of flops. On each clock at which `enable` is 1 every bit moves up one place, `in_bit` comes in at the bottom,
+/// and the top bit falls off the end. One bit on its own is `held`, so this asks for two or more.
+pub fn shifted(circuit: &mut Circuit, name: &str, bits: u32, enable: Expr, in_bit: Expr) -> Signal
+    requires bits { 1 < bits × logic.IsWidth bits }
+    requires enable { logic.Fits circuit.old enable × expr.width enable ≡ 1 }
+    requires in_bit { logic.Fits circuit.old in_bit × expr.width in_bit ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some result.bits × result.bits ≡ bits }
+    ensures starts { (now : expr.Moment) → logic.Starts circuit.new now → now.value result.index ≡ 0 }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value result.index ≡
+            cond (eqb (expr.meaning now enable) 1)
+                (now.value result.index % 2 ^ (bits - 1) * 2 + expr.meaning now in_bit)
+                (now.value result.index)
+    }
+{
+    let (held, next) = circuit.register(name, bits, Some(0));
+    let moved = join(slice(held.get(), 0, bits - 1), in_bit);
+    circuit.drive(next, mux(enable, moved, held.get()));
+    held
+}
+
+/// A counter that wraps, and the one clock in every `period` at which it is at its last value.
+#[derive(Clone, Copy)]
+pub struct Divider {
+    /// How far through the period it is.
+    pub count: Signal,
+    /// 1 on the last clock of the period, which is one clock in every `period`.
+    pub tick: Signal,
+}
+
+/// A tick every `period` clocks: a slower clock's worth of enable, or the tick a baud rate asks for.
+///
+/// It is not another clock. Everything still moves on the one clock, on the clocks at which `tick` is 1.
+pub fn dividing(circuit: &mut Circuit, name: &str, period: u64) -> Divider
+    requires { 0 < period }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        (logic.signal_bits circuit.new result.count.index ≡ Some result.count.bits)
+        × (logic.signal_bits circuit.new result.tick.index ≡ Some 1)
+        × (result.tick.bits ≡ 1)
+    }
+    ensures starts { (now : expr.Moment) → logic.Starts circuit.new now → now.value result.count.index ≡ 0 }
+    ensures counts {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value result.count.index ≡
+            cond (ltb (now.value result.count.index) (period - 1)) (now.value result.count.index + 1) 0
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.tick.index ≡ cond (eqb (now.value result.count.index) (period - 1)) 1 0
+    }
+{
+    let bits = bits_for(period - 1);
+    let count = counter(circuit, name, bits, period - 1, lit(1, 1));
+    let tick = circuit.wire("tick", equal(count.get(), lit(bits, period - 1)));
+    Divider { count, tick }
+}

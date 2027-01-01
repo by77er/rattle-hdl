@@ -2,7 +2,11 @@ from Circuits.Circuit use Circuit, IsMemory, IsMemoryOn, IsRegister, IsRegisterO
 from Circuits.Expr use Moment
 from Circuits.Ring use ring
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.parts.types use queue-Ends, queue-Queue
+from Circuits.Expr use meaning
+from Rattle.parts.types use flow-Flow, flow-StageEnds, queue-Ends, queue-Queue
+from Rattle.hdl.types use circuit-Signal
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from native.Bool use eqb
 from std.List use List
 from std.Option use none, some
 from std.Path use ◌≡◌
@@ -34,3 +38,26 @@ LacksEnds c q ends bits places =
   IsRegisterOn c ends.front.index none places × (ends.front.index ≡ q.front.index)
   × IsRegisterOn c ends.count.index none (places + 1) × (ends.count.index ≡ q.count.index)
   × IsMemoryOn c ends.port.index none bits places × (ends.port.index ≡ q.memory.index)
+
+-- ---- Streams
+
+-- A stream's signals are in the circuit.
+abbrev pub HasFlow : Circuit → flow-Flow → (bits : ℕ) → Type 0
+HasFlow c f bits =
+  (signal_bits c f.valid.index ≡ some 1) × (f.valid.bits ≡ 1)
+  × (signal_bits c f.data.index ≡ some bits) × (f.data.bits ≡ bits)
+
+-- What a stage still lacks is its own registers.
+abbrev pub LacksStage : Circuit → flow-Flow → flow-StageEnds → (bits : ℕ) → Type 0
+LacksStage c f ends bits =
+  IsRegisterOn c ends.valid.index none 1 × (ends.valid.index ≡ f.valid.index)
+  × IsRegisterOn c ends.data.index none bits × (ends.data.index ≡ f.data.index)
+
+-- 1 if both signals are 1.
+abbrev pub both : Moment → circuit-Signal → circuit-Signal → ℕ
+both now a b = cond (eqb (now.value a.index) 1 && eqb (now.value b.index) 1) 1 0
+
+-- 1 if a stage can take a word: it holds none, or the one it holds is going out.
+abbrev pub takes : Moment → flow-Flow → circuit-Signal → ℕ
+takes now held out_ready =
+  cond (eqb (now.value held.valid.index) 0 || eqb (now.value out_ready.index) 1) 1 0

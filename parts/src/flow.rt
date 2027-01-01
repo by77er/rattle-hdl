@@ -1,0 +1,138 @@
+//! Streams of words, passed on by a ready and valid pair.
+//!
+//! A word moves from one part to the next on a clock at which both `valid` and `ready` are 1. The producer shows a word
+//! and says that it is there; the consumer says that it can take one. Neither waits on the other to speak first, so a
+//! ready that is 1 whatever happens, or a valid that is, are both allowed.
+
+use hdl::circuit::{Circuit, Next, Signal};
+use hdl::expr::{and, join, mux, not, or};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Rattle.parts.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// What a producer shows: a word, and 1 if it is there.
+#[derive(Clone, Copy)]
+pub struct Flow {
+    /// 1 if `data` holds a word to be taken.
+    pub valid: Signal,
+    /// The word.
+    pub data: Signal,
+}
+
+/// What a stage still needs told: where its word and its valid come from.
+pub struct StageEnds {
+    pub valid: Next,
+    pub data: Next,
+}
+
+/// One place to hold a word between two parts, so that neither reaches through to the other.
+///
+/// It holds the word in registers, so nothing a consumer does can be seen by the producer within the same clock.
+/// `feed` says where the word comes from and finishes it. Until then nothing drives its registers.
+pub fn stage(circuit: &mut Circuit, name: &str, bits: u32) -> (Flow, StageEnds)
+    requires { logic.IsWidth bits }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasFlow circuit.new result.0 bits }
+    ensures lacks { specs.LacksStage circuit.new result.0 result.1 bits }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now → now.value result.0.valid.index ≡ 0
+    }
+{
+    let (valid, valid_next) = circuit.register(name, 1, Some(0));
+    let (data, data_next) = circuit.register(name, bits, Some(0));
+    (Flow { valid, data }, StageEnds { valid: valid_next, data: data_next })
+}
+
+/// Fills a stage from `input`, and says when the stage can take one: when it is empty, or its word is going out.
+pub fn feed(circuit: &mut Circuit, held: Flow, ends: StageEnds, input: Flow, out_ready: Signal) -> Signal
+    requires stage {
+        specs.HasFlow circuit.old held held.data.bits × specs.LacksStage circuit.old held ends held.data.bits
+    }
+    requires input { specs.HasFlow circuit.old input held.data.bits }
+    requires ready { logic.signal_bits circuit.old out_ready.index ≡ Some 1 × out_ready.bits ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some 1 × result.bits ≡ 1 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ specs.takes now held out_ready
+    }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value held.valid.index ≡
+            cond (eqb (specs.takes now held out_ready) 1) (now.value input.valid.index) (now.value held.valid.index))
+        × (next.value held.data.index ≡
+            cond (eqb (specs.takes now held out_ready) 1 && eqb (now.value input.valid.index) 1)
+                (now.value input.data.index) (now.value held.data.index))
+    }
+{
+    let ready = circuit.wire("ready", or(not(held.valid.get()), out_ready.get()));
+    circuit.drive(ends.valid, mux(ready.get(), input.valid.get(), held.valid.get()));
+    circuit.drive(ends.data, mux(and(ready.get(), input.valid.get()), input.data.get(), held.data.get()));
+    ready
+}
+
+/// One word in, the same word out to two consumers, which both have to take it before it moves.
+///
+/// Each side is shown the word as valid only when the other can take it too, so neither can take it twice and the
+/// producer sees one handshake for both. If one side is never ready, nothing moves: what it joins has to be able to
+/// take words whatever else happens.
+pub fn forked(circuit: &mut Circuit, input: Flow, first_ready: Signal, second_ready: Signal) -> (Flow, Flow, Signal)
+    requires input { specs.HasFlow circuit.old input input.data.bits }
+    requires ready {
+        (logic.signal_bits circuit.old first_ready.index ≡ Some 1 × first_ready.bits ≡ 1)
+        × (logic.signal_bits circuit.old second_ready.index ≡ Some 1 × second_ready.bits ≡ 1)
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has {
+        specs.HasFlow circuit.new result.0 input.data.bits × specs.HasFlow circuit.new result.1 input.data.bits
+        × (logic.signal_bits circuit.new result.2.index ≡ Some 1) × (result.2.bits ≡ 1)
+    }
+    ensures same {
+        (result.0.data.index ≡ input.data.index) × (result.1.data.index ≡ input.data.index)
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.valid.index ≡ specs.both now input.valid second_ready)
+        × (now.value result.1.valid.index ≡ specs.both now input.valid first_ready)
+        × (now.value result.2.index ≡ specs.both now first_ready second_ready)
+    }
+{
+    let first = circuit.wire("fork", and(input.valid.get(), second_ready.get()));
+    let second = circuit.wire("fork", and(input.valid.get(), first_ready.get()));
+    let ready = circuit.wire("fork_ready", and(first_ready.get(), second_ready.get()));
+    (
+        Flow { valid: first, data: input.data },
+        Flow { valid: second, data: input.data },
+        ready,
+    )
+}
+
+/// Two words in, one word out that holds both, high half first. Neither side moves until both have a word.
+pub fn joined(circuit: &mut Circuit, high: Flow, low: Flow, out_ready: Signal) -> (Flow, Signal, Signal)
+    requires high { specs.HasFlow circuit.old high high.data.bits }
+    requires low { specs.HasFlow circuit.old low low.data.bits }
+    requires widths { logic.IsWidth (high.data.bits + low.data.bits) }
+    requires ready { logic.signal_bits circuit.old out_ready.index ≡ Some 1 × out_ready.bits ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has {
+        specs.HasFlow circuit.new result.0 (high.data.bits + low.data.bits)
+        × (logic.signal_bits circuit.new result.1.index ≡ Some 1) × (result.1.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.2.index ≡ Some 1) × (result.2.bits ≡ 1)
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.valid.index ≡ specs.both now high.valid low.valid)
+        × (now.value result.0.data.index ≡
+            now.value high.data.index * 2 ^ low.data.bits + now.value low.data.index)
+        × (now.value result.1.index ≡ specs.both now out_ready low.valid)
+        × (now.value result.2.index ≡ specs.both now out_ready high.valid)
+    }
+{
+    let valid = circuit.wire("join", and(high.valid.get(), low.valid.get()));
+    let data = circuit.wire("join", join(high.data.get(), low.data.get()));
+    let high_ready = circuit.wire("join_ready", and(out_ready.get(), low.valid.get()));
+    let low_ready = circuit.wire("join_ready", and(out_ready.get(), high.valid.get()));
+    (Flow { valid, data }, high_ready, low_ready)
+}

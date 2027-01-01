@@ -1,0 +1,141 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Flows ⦃this_target : ThisTarget⦄ where
+
+use Rattle.parts.crate.needs as needs
+use Rattle.parts.specs as specs
+
+from Circuits.Bounds use signal_fits
+from Circuits.Circuit use Circuit, Settled, Sound, signal_bits
+from Circuits.Expr use Moment, meaning
+from Circuits.Growth use extends_trans, follows_settled, still_follows, still_settled, still_signal
+from Circuits.Plain use either_bit, one_bit
+from Circuits.Ring use and_bit
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A value of one bit says which of 1 and 0 it is.
+as_bit : (v : ℕ) → v < 2 ^ 1 → v ≡ cond (eqb v 1) 1 0
+as_bit zero _ = refl
+as_bit (suc zero) _ = refl
+as_bit (suc (suc n)) h = absurd omega
+
+-- Inverting a value of one bit gives 1 exactly when it was 0.
+not_bit : (v : ℕ) → v < 2 ^ 1 → 2 ^ 1 - 1 - v ≡ cond (eqb v 0) 1 0
+not_bit zero _ = refl
+not_bit (suc zero) _ = refl
+not_bit (suc (suc n)) h = absurd omega
+
+-- A bit read back as a condition is the condition again.
+bit_back : (c : Bool) → eqb (cond c 1 0) 1 ≡ c
+bit_back true = refl
+bit_back false = refl
+
+-- Two one-bit signals anded together are 1 exactly when both are.
+anded : (c : Circuit) (now : Moment) (r a b : ℕ) → Sound c → Settled c now
+    → signal_bits c a ≡ some 1 → signal_bits c b ≡ some 1
+    → now.value r ≡ bit_and (now.value a) (now.value b)
+    → now.value r ≡ cond (eqb (now.value a) 1 && eqb (now.value b) 1) 1 0
+anded c now r a b sound settled at_a at_b is =
+  is ∙ and_bit (now.value a) (now.value b)
+    (signal_fits c sound settled a 1 at_a) (signal_fits c sound settled b 1 at_b)
+
+-- The wire that says a stage can take a word.
+pub flow-feed-returns-clause-shows {ᵍ} : needs.flow-feed-returns-clause-shows-goal {ᵍ}
+flow-feed-returns-clause-shows known = λ now settled.
+  let from_wire = extends_trans known.drive.ensures.grows known.drive-2.ensures.grows in
+  let whole = extends_trans known.wire-ready.ensures.grows from_wire in
+  let valid_at = still_signal whole known.requires.stage.0.0 in
+  let ready_at = still_signal whole known.requires.ready.0 in
+  let sound = known.drive-2.ensures.sound in
+  let v = now.value known.args.held.valid.index in
+  let r = now.value known.args.out_ready.index in
+  let held_fits = signal_fits known.args.circuit.new sound settled known.args.held.valid.index 1 valid_at in
+  let ready_fits = signal_fits known.args.circuit.new sound settled known.args.out_ready.index 1 ready_at in
+  let raw = rw (known.or.ensures.value, known.not.ensures.value, known.get.ensures.value,
+                known.get-2.ensures.value)
+      at (known.wire-ready.ensures.holds now (still_settled from_wire settled)) in
+  let is = subst (λ n. now.value known.wire-ready.result.index ≡ bit_or (2 ^ n - 1 - v) r)
+      known.requires.stage.0.1 raw in
+  is
+  ∙ ap (λ x. bit_or x r) (not_bit v held_fits)
+  ∙ ap (bit_or (cond (eqb v 0) 1 0)) (as_bit r ready_fits)
+  ∙ either_bit (eqb v 0) (eqb r 1)
+
+-- What a stage holds on the next clock.
+pub flow-feed-returns-clause-moves {ᵍ} : needs.flow-feed-returns-clause-moves-goal {ᵍ}
+flow-feed-returns-clause-moves known = λ now next follows.
+  let settled = follows_settled follows in
+  let takes = flow-feed-returns-clause-shows known now settled in
+  let whole = extends_trans known.wire-ready.ensures.grows
+      (extends_trans known.drive.ensures.grows known.drive-2.ensures.grows) in
+  let in_fits = signal_fits known.args.circuit.new known.drive-2.ensures.sound settled
+      known.args.input.valid.index 1 (still_signal whole known.requires.input.0) in
+  let both_ways = and_bit (specs.takes now known.args.held known.args.out_ready)
+      (now.value known.args.input.valid.index) (one_bit _) in_fits in
+  ( rw (known.mux.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+        known.get-5.ensures.value, takes, known.requires.stage.1.1)
+      at (known.drive.ensures.moves now next (still_follows known.drive-2.ensures.grows follows))
+  , rw (known.mux-2.ensures.value, known.and.ensures.value, known.get-6.ensures.value,
+        known.get-7.ensures.value, known.get-8.ensures.value, known.get-9.ensures.value,
+        takes, both_ways, bit_back _, known.requires.stage.1.3)
+      at (known.drive-2.ensures.moves now next follows)
+  )
+
+-- One word shown to two consumers: each sees it only when the other can take it too.
+pub flow-forked-returns-clause-shows {ᵍ} : needs.flow-forked-returns-clause-shows-goal {ᵍ}
+flow-forked-returns-clause-shows known = λ now settled.
+  let last_two = extends_trans known.wire-second.ensures.grows known.wire-ready.ensures.grows in
+  let whole = extends_trans known.wire-first.ensures.grows last_two in
+  let sound = known.wire-ready.ensures.sound in
+  let here : (i : ℕ) → signal_bits known.args.circuit.old i ≡ some 1 → now.value i < 2 ^ 1
+    = λ i at. signal_fits known.args.circuit.new sound settled i 1 (still_signal whole at) in
+  let valid_fits = here known.args.input.valid.index known.requires.input.0 in
+  let first_fits = here known.args.first_ready.index known.requires.ready.0.0 in
+  let second_fits = here known.args.second_ready.index known.requires.ready.1.0 in
+  ( rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+        and_bit (now.value known.args.input.valid.index) (now.value known.args.second_ready.index)
+          valid_fits second_fits)
+      at (known.wire-first.ensures.holds now (still_settled last_two settled))
+  , rw (known.and-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+        and_bit (now.value known.args.input.valid.index) (now.value known.args.first_ready.index)
+          valid_fits first_fits)
+      at (known.wire-second.ensures.holds now (still_settled known.wire-ready.ensures.grows settled))
+  , rw (known.and-3.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value,
+        and_bit (now.value known.args.first_ready.index) (now.value known.args.second_ready.index)
+          first_fits second_fits)
+      at (known.wire-ready.ensures.holds now settled)
+  )
+
+-- Two words made into one: neither side moves until both have a word.
+pub flow-joined-returns-clause-shows {ᵍ} : needs.flow-joined-returns-clause-shows-goal {ᵍ}
+flow-joined-returns-clause-shows known = λ now settled.
+  let after_valid = extends_trans known.wire-data.ensures.grows
+      (extends_trans known.wire-high_ready.ensures.grows known.wire-low_ready.ensures.grows) in
+  let whole = extends_trans known.wire-valid.ensures.grows after_valid in
+  let sound = known.wire-low_ready.ensures.sound in
+  let here : (i : ℕ) → signal_bits known.args.circuit.old i ≡ some 1 → now.value i < 2 ^ 1
+    = λ i at. signal_fits known.args.circuit.new sound settled i 1 (still_signal whole at) in
+  let high_fits = here known.args.high.valid.index known.requires.high.0 in
+  let low_fits = here known.args.low.valid.index known.requires.low.0 in
+  let ready_fits = here known.args.out_ready.index known.requires.ready.0 in
+  ( rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+        and_bit (now.value known.args.high.valid.index) (now.value known.args.low.valid.index)
+          high_fits low_fits)
+      at (known.wire-valid.ensures.holds now (still_settled after_valid settled))
+  , rw (known.join.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value)
+      at (known.wire-data.ensures.holds now
+        (still_settled (extends_trans known.wire-high_ready.ensures.grows
+          known.wire-low_ready.ensures.grows) settled))
+  , rw (known.and-2.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value,
+        and_bit (now.value known.args.out_ready.index) (now.value known.args.low.valid.index)
+          ready_fits low_fits)
+      at (known.wire-high_ready.ensures.holds now
+        (still_settled known.wire-low_ready.ensures.grows settled))
+  , rw (known.and-3.ensures.value, known.get-7.ensures.value, known.get-8.ensures.value,
+        and_bit (now.value known.args.out_ready.index) (now.value known.args.high.valid.index)
+          ready_fits high_fits)
+      at (known.wire-low_ready.ensures.holds now settled)
+  )
