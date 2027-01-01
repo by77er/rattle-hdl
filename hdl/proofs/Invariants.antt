@@ -33,11 +33,12 @@ size (join high low) = size high + size low + 1
 size (slice _ _ a) = size a + 1
 size (shift _ value amount) = size value + size amount + 1
 
+-- Dropping an expression drops its tree, which drops the expressions below it: each step is one of these.
 abbrev pub expr-Expr-impl-Drop-drop-size : Expr → ℕ
-expr-Expr-impl-Drop-drop-size = size
+expr-Expr-impl-Drop-drop-size e = size e * 2 + 1
 
-abbrev pub expr-impl-Expr-width-size : RefValue Expr → ℕ
-expr-impl-Expr-width-size self = size self.now
+abbrev pub expr-Tree-impl-Drop-drop-size : Expr → ℕ
+expr-Tree-impl-Drop-drop-size t = size t * 2
 
 -- The pair's function calls back with each half.
 abbrev pub verilog-push_code-size : MutValue (List ℕ) → RefValue Circuit → RefValue Expr → ℕ

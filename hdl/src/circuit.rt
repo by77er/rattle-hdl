@@ -1,6 +1,6 @@
 //! A circuit: a list of items that only grows.
 
-use crate::expr::Expr;
+use crate::expr::{read, signal, Expr};
 use std::marker::Model;
 
 ghost { use Circuits.Circuit as logic };
@@ -42,7 +42,7 @@ impl Signal {
     pub fn get(self) -> Expr
         ensures { result ≡ expr.signal self.bits self.index }
     {
-        Expr::Signal(self.bits, self.index)
+        signal(self.bits, self.index)
     }
 }
 
@@ -66,7 +66,7 @@ impl Memory {
     pub fn at(self, address: Expr) -> Expr
         ensures { result ≡ expr.read self.bits self.index address }
     {
-        Expr::Read(self.bits, self.index, Box::new(address))
+        read(self.bits, self.index, address)
     }
 }
 

@@ -1,7 +1,7 @@
 //! Writes a circuit as a SystemVerilog module.
 
 use crate::circuit::{Circuit, Item};
-use crate::expr::{Expr, Math, Shift, Test};
+use crate::expr::{Expr, Math, Shift, Test, Tree};
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Text as bytes_of };
@@ -97,24 +97,24 @@ fn shift_sign(way: Shift) -> &'static [u8]
 fn push_code(out: &mut Vec<u8>, circuit: &Circuit, e: &Expr)
     ensures { out.new ≡ out.old ++ verilog.code_text (written.code_of circuit.now e.now) }
 {
-    match e {
-        Expr::Signal(_, i) => push_name(out, circuit, *i),
-        Expr::Literal(bits, value) => push_literal(out, *bits, *value),
-        Expr::Read(_, i, address) => {
+    match e.tree() {
+        Tree::Signal(_, i) => push_name(out, circuit, *i),
+        Tree::Literal(bits, value) => push_literal(out, *bits, *value),
+        Tree::Read(_, i, address) => {
             push_name(out, circuit, *i);
             push(out, b"[");
             push_code(out, circuit, address);
             push(out, b"]");
         }
-        Expr::Invert(a) => {
+        Tree::Invert(a) => {
             push(out, b"(~");
             push_code(out, circuit, a);
             push(out, b")");
         }
-        Expr::Math(op, a, b) => push_pair(out, circuit, a, math_sign(*op), b),
-        Expr::Test(op, a, b) => push_pair(out, circuit, a, test_sign(*op), b),
-        Expr::Shift(way, a, b) => push_pair(out, circuit, a, shift_sign(*way), b),
-        Expr::Choose(when, then, otherwise) => {
+        Tree::Math(op, a, b) => push_pair(out, circuit, a, math_sign(*op), b),
+        Tree::Test(op, a, b) => push_pair(out, circuit, a, test_sign(*op), b),
+        Tree::Shift(way, a, b) => push_pair(out, circuit, a, shift_sign(*way), b),
+        Tree::Choose(when, then, otherwise) => {
             push(out, b"(");
             push_code(out, circuit, when);
             push(out, b" ? ");
@@ -123,14 +123,14 @@ fn push_code(out: &mut Vec<u8>, circuit: &Circuit, e: &Expr)
             push_code(out, circuit, otherwise);
             push(out, b")");
         }
-        Expr::Join(high, low) => {
+        Tree::Join(high, low) => {
             push(out, b"{");
             push_code(out, circuit, high);
             push(out, b", ");
             push_code(out, circuit, low);
             push(out, b"}");
         }
-        Expr::Slice(low, bits, a) => {
+        Tree::Slice(low, bits, a) => {
             push_number(out, *bits as u64);
             push(out, b"'((");
             push_code(out, circuit, a);

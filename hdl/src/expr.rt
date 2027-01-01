@@ -50,9 +50,10 @@ impl Model for Shift {
     ghost Right = { logic.right };
 }
 
+/// What an expression is made of.
 #[derive(Drop)]
 #[total]
-pub enum Expr {
+pub enum Tree {
     Signal(u32, usize),
     Literal(u32, u64),
     Read(u32, usize, Box<Expr>),
@@ -65,7 +66,7 @@ pub enum Expr {
     Shift(Shift, Box<Expr>, Box<Expr>),
 }
 
-impl Model for Expr {
+impl Model for Tree {
     ghost Value = { logic.Expr };
     ghost Signal = { logic.signal };
     ghost Literal = { logic.literal };
@@ -79,128 +80,179 @@ impl Model for Expr {
     ghost Shift = { logic.shift };
 }
 
+/// An expression, with how many bits it has beside it, so that asking costs nothing.
+#[derive(Drop)]
+#[total]
+pub struct Expr {
+    bits: u32,
+    tree: Tree,
+    ghost wide: { logic.width tree ≡ bits },
+}
+
+impl Model for Expr {
+    ghost Value = { logic.Expr };
+    ghost any = { logic.literal 1 0 };
+    ghost Expr = { λ _ tree. tree };
+}
+
+impl Expr {
+    /// How many bits it has.
+    pub fn width(&self) -> u32
+        ensures { result ≡ logic.width self.now }
+    {
+        self.bits
+    }
+
+    /// What it is made of.
+    pub fn tree(&self) -> &Tree
+        ensures { result.now ≡ self.now }
+    {
+        &self.tree
+    }
+}
+
+/// The expression that reads a signal of so many bits.
+pub fn signal(bits: u32, index: usize) -> Expr
+    ensures { result ≡ logic.signal bits index }
+{
+    Expr { bits, tree: Tree::Signal(bits, index) }
+}
+
 /// A number of so many bits.
 pub fn lit(bits: u32, value: u64) -> Expr
     ensures { result ≡ logic.literal bits value }
 {
-    Expr::Literal(bits, value)
+    Expr { bits, tree: Tree::Literal(bits, value) }
 }
 
 /// Each bit turned over.
 pub fn not(a: Expr) -> Expr
     ensures { result ≡ logic.invert a }
 {
-    Expr::Invert(Box::new(a))
+    let bits = a.width();
+    Expr { bits, tree: Tree::Invert(Box::new(a)) }
+}
+
+/// What two operands of one width give, with that width.
+pub fn math(op: Math, a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math op a b }
+{
+    let bits = a.width();
+    Expr { bits, tree: Tree::Math(op, Box::new(a), Box::new(b)) }
 }
 
 /// The bits that both have.
 pub fn and(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.both a b }
 {
-    Expr::Math(Math::Both, Box::new(a), Box::new(b))
+    math(Math::Both, a, b)
 }
 
 /// The bits that either has.
 pub fn or(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.either a b }
 {
-    Expr::Math(Math::Either, Box::new(a), Box::new(b))
+    math(Math::Either, a, b)
 }
 
 /// The bits in which they differ.
 pub fn xor(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.differ a b }
 {
-    Expr::Math(Math::Differ, Box::new(a), Box::new(b))
+    math(Math::Differ, a, b)
 }
 
 /// The sum. It wraps around.
 pub fn plus(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.add a b }
 {
-    Expr::Math(Math::Add, Box::new(a), Box::new(b))
+    math(Math::Add, a, b)
 }
 
 /// The difference. It wraps around.
 pub fn minus(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.sub a b }
 {
-    Expr::Math(Math::Sub, Box::new(a), Box::new(b))
+    math(Math::Sub, a, b)
 }
 
 /// The product's low bits.
 pub fn times(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.math logic.mul a b }
 {
-    Expr::Math(Math::Mul, Box::new(a), Box::new(b))
+    math(Math::Mul, a, b)
+}
+
+/// What two operands of one width give as a single bit.
+pub fn test(op: Test, a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.test op a b }
+{
+    Expr { bits: 1, tree: Tree::Test(op, Box::new(a), Box::new(b)) }
 }
 
 /// 1 if they are equal, else 0.
 pub fn equal(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.test logic.equal a b }
 {
-    Expr::Test(Test::Equal, Box::new(a), Box::new(b))
+    test(Test::Equal, a, b)
 }
 
 /// 1 if `a` is less than `b`, else 0. Numbers have no sign.
 pub fn less(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.test logic.less a b }
 {
-    Expr::Test(Test::Less, Box::new(a), Box::new(b))
+    test(Test::Less, a, b)
+}
+
+/// `a` moved by as many places as `b` says.
+pub fn shift(way: Shift, a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.shift way a b }
+{
+    let bits = a.width();
+    Expr { bits, tree: Tree::Shift(way, Box::new(a), Box::new(b)) }
 }
 
 /// `a` moved up by `b` places. What no longer fits is lost.
 pub fn left(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.shift logic.left a b }
 {
-    Expr::Shift(Shift::Left, Box::new(a), Box::new(b))
+    shift(Shift::Left, a, b)
 }
 
 /// `a` moved down by `b` places.
 pub fn right(a: Expr, b: Expr) -> Expr
     ensures { result ≡ logic.shift logic.right a b }
 {
-    Expr::Shift(Shift::Right, Box::new(a), Box::new(b))
+    shift(Shift::Right, a, b)
 }
 
 /// `then` if `when` is 1, else `otherwise`.
 pub fn mux(when: Expr, then: Expr, otherwise: Expr) -> Expr
     ensures { result ≡ logic.choose when then otherwise }
 {
-    Expr::Choose(Box::new(when), Box::new(then), Box::new(otherwise))
+    let bits = then.width();
+    Expr { bits, tree: Tree::Choose(Box::new(when), Box::new(then), Box::new(otherwise)) }
 }
 
 /// The bits of `high` above those of `low`.
 pub fn join(high: Expr, low: Expr) -> Expr
+    requires { logic.width high + logic.width low ≤ 65536 }
     ensures { result ≡ logic.join high low }
 {
-    Expr::Join(Box::new(high), Box::new(low))
+    let bits = high.width() + low.width();
+    Expr { bits, tree: Tree::Join(Box::new(high), Box::new(low)) }
 }
 
 /// So many bits of `a`, from the one at `low` up.
 pub fn slice(a: Expr, low: u32, bits: u32) -> Expr
     ensures { result ≡ logic.slice low bits a }
 {
-    Expr::Slice(low, bits, Box::new(a))
+    Expr { bits, tree: Tree::Slice(low, bits, Box::new(a)) }
 }
 
-impl Expr {
-    /// How many bits it has.
-    pub fn width(&self) -> u32
-        requires { logic.width self.now < 2 ^ 32 }
-        ensures { result ≡ logic.width self.now }
-    {
-        match self {
-            Expr::Signal(bits, _) => *bits,
-            Expr::Literal(bits, _) => *bits,
-            Expr::Read(bits, _, _) => *bits,
-            Expr::Invert(a) => a.width(),
-            Expr::Math(_, a, _) => a.width(),
-            Expr::Test(_, _, _) => 1,
-            Expr::Choose(_, then, _) => then.width(),
-            Expr::Join(high, low) => high.width() + low.width(),
-            Expr::Slice(_, bits, _) => *bits,
-            Expr::Shift(_, value, _) => value.width(),
-        }
-    }
+/// The word that a memory holds at an address, read in the same clock.
+pub fn read(bits: u32, memory: usize, address: Expr) -> Expr
+    ensures { result ≡ logic.read bits memory address }
+{
+    Expr { bits, tree: Tree::Read(bits, memory, Box::new(address)) }
 }

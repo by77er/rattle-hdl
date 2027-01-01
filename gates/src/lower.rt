@@ -3,7 +3,7 @@
 use crate::netlist::Netlist;
 use crate::words::{append, choose, constant, invert, math, pick, shift, test};
 use hdl::circuit::Circuit;
-use hdl::expr::Expr;
+use hdl::expr::{Expr, Tree};
 use std::vec::Vec;
 
 ghost { use Circuits.Bits as bits };
@@ -23,27 +23,27 @@ pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &
         gates.IsWord g.new result (expr.width e.now) (λ now. expr.meaning (gates.seen places.now now) e.now)
     }
 {
-    match e {
-        Expr::Signal(_, index) => {
+    match e.tree() {
+        Tree::Signal(_, index) => {
             let mut out = Vec::new();
             append(&mut out, &places[*index][0]);
             out
         }
-        Expr::Literal(size, number) => constant(g, *size as usize, *number),
-        Expr::Read(_, store, address) => {
+        Tree::Literal(size, number) => constant(g, *size as usize, *number),
+        Tree::Read(_, store, address) => {
             let where_to = value(g, source, places, address);
             pick(g, &places[*store], &where_to)
         }
-        Expr::Invert(a) => {
+        Tree::Invert(a) => {
             let word = value(g, source, places, a);
             invert(g, &word)
         }
-        Expr::Math(op, a, b) => {
+        Tree::Math(op, a, b) => {
             let first = value(g, source, places, a);
             let second = value(g, source, places, b);
             math(g, *op, &first, &second)
         }
-        Expr::Test(op, a, b) => {
+        Tree::Test(op, a, b) => {
             let first = value(g, source, places, a);
             let second = value(g, source, places, b);
             let only = test(g, *op, &first, &second);
@@ -51,13 +51,13 @@ pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &
             out.push(only);
             out
         }
-        Expr::Choose(when, then, otherwise) => {
+        Tree::Choose(when, then, otherwise) => {
             let ask = value(g, source, places, when);
             let yes = value(g, source, places, then);
             let no = value(g, source, places, otherwise);
             choose(g, ask[0], &yes, &no)
         }
-        Expr::Join(high, low) => {
+        Tree::Join(high, low) => {
             let above = value(g, source, places, high);
             let below = value(g, source, places, low);
             let mut out = Vec::new();
@@ -65,7 +65,7 @@ pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &
             append(&mut out, &above);
             out
         }
-        Expr::Slice(low, size, a) => {
+        Tree::Slice(low, size, a) => {
             let word = value(g, source, places, a);
             let from = *low as usize;
             let rest = &word[from..];
@@ -73,7 +73,7 @@ pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &
             append(&mut out, &rest[..*size as usize]);
             out
         }
-        Expr::Shift(way, amount, by) => {
+        Tree::Shift(way, amount, by) => {
             let word = value(g, source, places, amount);
             let steps = value(g, source, places, by);
             shift(g, *way, &word, &steps)
