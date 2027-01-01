@@ -25,8 +25,8 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`hdl/`](hdl/src) | Circuits and expressions as Rattle values, and the writer of SystemVerilog |
 | [`parts/`](parts/src) | Counters, queues, delays, synchronisers and edge detectors |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
-| [`gates/`](gates/src) | Words built from single gates. Turning whole circuits into gates isn't finished |
-| [`examples/`](examples) | A decade counter, the UART and a small memory, written out as SystemVerilog |
+| [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
+| [`examples/`](examples) | A decade counter, the UART, a small memory, and the counter as gates, written out as SystemVerilog |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -69,6 +69,7 @@ There are no Bazel tests: building a library checks its proofs.
 | That meaning is the standard's, and a tool reads the text as that module. | Assumed. It was written from IEEE 1800-2017 and has two values for a bit, without x and z. Nothing proves that the text can be read only one way |
 | Tools agree on the SystemVerilog. | Tested with Verilator's lint, Icarus Verilog and Yosys, by `tests/outside.sh` |
 | A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
+| A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit with no memory and one clock, which is all that `lower` accepts |
 | The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
 | A comparison of two words read as signed numbers is the order on antt's own integers. | Proved in [`Signed.antt`](logic/src/Signed.antt) |
 | An arithmetic right shift keeps the sign. | Neither proved nor tested. The circuit is built; what it means is not proved yet |

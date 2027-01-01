@@ -18,9 +18,14 @@ Done:
   operations, adding, subtracting, multiplying, shifting by a fixed or variable number of places, comparing, choosing, picking a
   word by its address, ports, and flops that hold a word.
 
-- An expression of a source circuit as gates (`gates/src/lower.rt`): `value(g, source, places, e)`, proved to give a word
-  whose value is the expression's at `seen places`. `Covers` in `logic/src/Gates.antt` says that `places` reaches a whole
-  circuit.
+- A whole source circuit as gates (`gates/src/lower.rt`), steps 1 to 4 of section 1: `value(g, source, places, e)` for an
+  expression, one function for each kind of item, and `lower(source)`, which goes through the items and gives a netlist or
+  nothing. `Lowers g source` in `logic/src/Gates.antt` is the theorem: there are rows `places` through which every settled
+  moment, every clock edge and every reset of the gates is one of the source, and the gates hold a port of the same name and
+  width for each port of the source, carrying the same value, and an output of the same name showing the same value. A circuit
+  that does nothing cannot satisfy it. `examples/as_gates` writes the counter that way: 164 lines of ands, ors and flops.
+  **What `lower` turns away:** a memory, a write, and anything on a second clock. Memories as flops are the one thing left of
+  step 2 (2 ^ places rows of flops, a mux tree to read and a decoder to write); the rest of the gates is done.
 - Easier writing, the first half of section 2: the operators (`hdl/src/ops.rt`) and the connectives (`hdl/src/connect.rt`). An
   expression now carries its width (`hdl/src/expr.rt`), which is what lets an operator make a literal as wide as the other side.
 - Signed numbers (`hdl/src/signed.rt`, `logic/src/Signed.antt`), the third point of section 2.
@@ -29,7 +34,7 @@ Done:
 - Memories that start with known words, section 4's third point: `memory_with`, an `initial` block in the written text, and
   `Made`, what the circuit says of the moment it is made, proved of that text by `made` in `logic/src/Faithful.antt`.
 
-In progress: nothing. The last thing done was signed numbers; the next is whatever the order below names.
+In progress: nothing. The last thing done was the gates through step 4; the next is whatever the order below names.
 
 ## What to build, in order
 
@@ -50,17 +55,23 @@ wherever: nothing waits on it.
    says that each signal of the source has its bits among the gates and each memory 2 ^ places words of them. The operations
    it builds on are in `gates/src/words.rt`: `input`, `output`, `hold`, `feed`, `math`, `test`, `choose`, `shift`, `slide`,
    `pick`, `invert`.
-2. Items: go through the source and keep, for the part done so far, that the gates' `Settled`, `Follows` and `Starts` give the
-   source's, at `seen places`. Adding a row to `places` changes `seen` only beyond the items done, so it needs a lemma that the
-   meaning of an expression that fits a circuit depends only on that circuit's items. A memory becomes 2 ^ places words of flops: a
-   write is, for each word, `matches(address, word) & enable` choosing between the value and the old word. Ports keep their names.
-3. `Circuit` needs a public `items(&self) -> &[Item]`, since `items` is private to `hdl`.
-4. State the whole theorem so that a circuit that does nothing can't satisfy it: the same inputs by name and width, the same
-   outputs by name and value, and both circuits always have a next clock (`Runs.antt`, for sound and complete circuits; the writer checks
-   completeness).
-5. An example that writes the counter and the UART as gates. Lint them, run the same test benches on them, and have Yosys prove the
-   gates equal to the SystemVerilog (`equiv_make`, `equiv_induct`, or a miter with `sat -tempinduct`; registers have to be matched
-   by name, so give the flops names that say register and bit).
+2. ~~Items.~~ Done but for memories. Each kind of item has a `lowered_*` lemma in `logic/src/Gates.antt` that says what its row
+   holds, and a small function in `gates/src/lower.rt` that builds it. `lower_item` dispatches; `lower_rows` recurs through the
+   items, carrying `Covers`, `HaveFlops`, `Ports` and the three run facts for the part done so far, which `settled_more`,
+   `steps_more`, `starts_more` and `ports_more` extend by one item. **Left:** a memory as 2 ^ places words of flops, and a write
+   as, for each word, `matches(address, word) & enable` choosing between the value and the old word. Until then `lower` gives
+   nothing for a circuit with a memory, so the UART cannot be written as gates.
+   Write the two as recursive functions, not loops: a `while` in a function that holds a `Vec` of `Vec`s asks for a loop
+   invariant whose `given` takes a hidden reader that nothing here can pass, and the error is only `can't infer a level that is
+   written as a blank`. A recursive function needs a `-size` in `proofs/Invariants.antt` and nothing else.
+3. ~~A public `items()` on `Circuit`.~~ Done.
+4. ~~The whole theorem.~~ Done: the record `Lowers` in `logic/src/Gates.antt`, which `lower` ensures. "Both circuits always have
+   a next clock" was left out: the gates are sound and complete by `Netlist`'s own invariant, and the writer checks
+   completeness, so nothing is added by saying it again.
+5. Half done: `examples/as_gates` writes the counter as gates. The UART waits on memories as flops. Linting them, running the
+   same test benches and having Yosys prove the gates equal to the SystemVerilog (`equiv_make`, `equiv_induct`, or a miter with
+   `sat -tempinduct`; registers have to be matched by name, so give the flops names that say register and bit) all wait on
+   Yosys, Verilator and Icarus Verilog, which are not installed here.
 
 ### 2. Easier writing
 
