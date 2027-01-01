@@ -11,7 +11,7 @@ from Rattle.gates.crate.given use netlist-impl-Netlist-bundle-given, words-feed-
 from native.List use drop, length, take
 from std.Bool use cond, false, not, true, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Option use some
+from std.Option use Option, some
 from std.Logic use ◌⊎◌
 from RattleOwnership.References use MutValue, RefValue
 from std.Path use ◌≡◌
@@ -100,8 +100,9 @@ words-multiply = record {
 }
 
 -- A word of flops for each place, one call for each.
-abbrev pub words-hold_words-size : MutValue Circuit → RefValue (List ℕ) → ℕ → ℕ → ℕ
-words-hold_words-size _ _ _ count = count
+abbrev pub words-hold_words-size : MutValue Circuit → RefValue (List ℕ) → ℕ → ℕ → RefValue (Option (List ℕ))
+    → ℕ
+words-hold_words-size _ _ _ count _ = count
 
 -- One call for each word of a memory from `from` on.
 abbrev pub words-feed_words-size : MutValue Circuit → RefValue (List (List ℕ)) → ℕ → ℕ → RefValue (List ℕ)

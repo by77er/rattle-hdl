@@ -12,7 +12,7 @@ ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
 ghost { from Circuits.Growth use Extends };
-ghost { from native.List use get_elem? };
+ghost { from native.List use get_elem?, get_or };
 
 /// The gates of one of the source circuit's expressions, as the bits of its value, the lowest first. `places` says
 /// where the source's own items stand among the gates.
@@ -200,21 +200,35 @@ fn lower_drive(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
 
 /// A memory, whose flops are its row: one word of them for each place.
 fn lower_memory(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, name: &str, bits: u32,
-    spots: u32) -> Vec<Vec<usize>>
+    spots: u32, first: &Option<Vec<u64>>) -> Vec<Vec<usize>>
     requires spots { spots ≤ 32 }
     requires rows { length places.now ≡ i }
     requires took { length (take i source.now) ≡ i }
     requires covers { gates.Covers g.old places.now (take i source.now) }
     requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    requires fits_in { (ws : List ℕ) → first.now ≡ Some ws → length ws ≤ 2 ^ spots }
+    requires words { (ws : List ℕ) → first.now ≡ Some ws → (place : ℕ) → get_or ws place 0 < 2 ^ bits }
     ensures grows { Extends g.old g.new }
     ensures made {
-        gates.Lowered g.new places.now source.now i (logic.memory name.now None bits spots None) result
+        gates.Lowered g.new places.now source.now i (logic.memory name.now None bits spots first.now) result
     }
     ensures ported {
-        gates.PortAt (logic.memory name.now None bits spots None) i g.new (places.now ++ [ result ])
+        gates.PortAt (logic.memory name.now None bits spots first.now) i g.new (places.now ++ [ result ])
     }
 {
-    hold_words(g, name, bits, 1usize << spots)
+    hold_words(g, name, bits, 1usize << spots, first)
+}
+
+/// Whether the gates can take a memory that starts with words in it: each word becomes its own flops, so a list
+/// longer than the memory has nowhere to go, and `Made` would ask those words of places that are not there.
+fn fits_memory(first: &Option<Vec<u64>>, spots: u32) -> bool
+    requires spots { spots ≤ 32 }
+    ensures fits_in { result ≡ true → (ws : List ℕ) → first.now ≡ Some ws → length ws ≤ 2 ^ spots }
+{
+    match first {
+        None => true,
+        Some(words) => words.len() <= 1usize << spots,
+    }
 }
 
 /// A write: on each clock the word the address picks out takes the value, and the others keep what they hold.
@@ -278,10 +292,13 @@ fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: 
             Some(_) => (false, Vec::new()),
         },
         Item::Memory(name, which, bits, spots, first) => match which {
-            None => match first {
-                None => (true, lower_memory(g, source, places, i, name, *bits, *spots)),
-                Some(_) => (false, Vec::new()),
-            },
+            None => {
+                if fits_memory(first, *spots) {
+                    (true, lower_memory(g, source, places, i, name, *bits, *spots, first))
+                } else {
+                    (false, Vec::new())
+                }
+            }
             Some(_) => (false, Vec::new()),
         },
         Item::Write(m, which, enable, address, value) => match which {
@@ -311,6 +328,10 @@ fn lower_rows(g: &mut Netlist, source: &Circuit, places: &mut Vec<Vec<Vec<usize>
         (now : expr.Moment) → logic.Starts g.old now
           → logic.Starts (take i source.now) (gates.seen places.old now)
     }
+    requires made_so_far {
+        (now : expr.Moment) → logic.Starts g.old now
+          → logic.Made (take i source.now) (gates.seen places.old now)
+    }
     requires ported { gates.Ports g.old places.old (take i source.now) }
     ensures grows { Extends g.old g.new }
     ensures made {
@@ -319,6 +340,7 @@ fn lower_rows(g: &mut Netlist, source: &Circuit, places: &mut Vec<Vec<Vec<usize>
         × ((now next : expr.Moment) → logic.Follows g.new now next
             → logic.Steps source.now (λ _. true) (gates.seen places.new now) (gates.seen places.new next))
         × ((now : expr.Moment) → logic.Starts g.new now → logic.Starts source.now (gates.seen places.new now))
+        × ((now : expr.Moment) → logic.Starts g.new now → logic.Made source.now (gates.seen places.new now))
         × gates.Ports g.new places.new source.now
     }
 {

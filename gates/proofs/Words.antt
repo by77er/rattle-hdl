@@ -4,10 +4,10 @@ mod Words ⦃this_target : ThisTarget⦄ where
 from Circuits.Bits use any, any-differs, at_least, binary, half_more, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
 from Circuits.Edges use same_or_not
-from Circuits.Gates use AreBits, AreFlopWords, AreFlops, AreWords, still_bit, reads_bits, reads_say, flop_words-nth, words-nth, words_both, flop_words_both, still_words, still_flop_words, word_bits, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
-from Circuits.Growth use at_last, extends_refl, extends_trans, follows_settled, last_settled, still_at, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
+from Circuits.Gates use get_or_far, nth, nth-append, nth_is, AreBits, AreFlopWords, AreFlops, AreWords, still_bit, reads_bits, reads_say, flop_words-nth, words-nth, words_both, flop_words_both, still_words, still_flop_words, word_bits, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
+from Circuits.Growth use at_end, at_last, extends_refl, extends_trans, follows_settled, last_settled, still_at, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
 use Rattle.gates.crate.needs as needs
-from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
+from native.List use drop, get_elem?, get_or, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
@@ -15,8 +15,9 @@ from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.gates.crate.invariants use Farther
 from native.Nat use mul-zero, zero-mod
-from std.Option use some
+from std.Option use some, some-injective
 from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
+from Circuits.Values use got
 
 number_below : (now : Moment) (a : List ℕ) → number (levels now a) < 2 ^ length a
 number_below now a = subst (λ n. number (levels now a) < 2 ^ n) (length-levels now a) (number_fits (levels now a))
@@ -709,3 +710,66 @@ words-feed-returns-clause-moves known now next follows =
   let all = known.loop-i.invariant.2 now next (rw (known.end-g) at follows) in
   rw (take_of_length-le known.args.flops.now (omega (known.loop-i-test.is, known.len.ensures.value)),
     take_of_length-le known.args.values.now (omega (known.loop-i-test.is, known.len.ensures.value, known.requires.2))) at all
+
+-- ---- hold_words
+
+-- The word a place starts with: inside the list it is the list's word, past it zero, and with no list at all the
+-- flops are free.
+pub words-first_word-returns-clause-given {𝓁} : needs.words-first_word-returns-clause-given-goal {𝓁}
+words-first_word-returns-clause-given known = λ ws is.
+  elim known.match-first.branch [
+  | inl way ↦ absurd (cc (sym way.in-None.is ∙ is))
+  | inr way ↦
+    let same : way.in-Some.field-0 ≡ ws = some-injective _ _ (sym way.in-Some.is ∙ is) in
+    way.value-is ∙ elim way.if-place-len.branch [
+    | inl here ↦
+      let at : get_elem? way.in-Some.field-0 known.args.place ≡ some here.element-value.value =
+        rw (here.deref.ensures.value) at here.element-value.is in
+      here.value-is ∙ ap (λ v. some v) (sym (rw (← same) (got way.in-Some.field-0 known.args.place 0 _ at)))
+    | inr far ↦
+      let how_long : way.len.result ≡ length ws = rw (← same) way.len.ensures.value in
+      far.value-is
+      ∙ ap (λ v. some v)
+          (sym (get_or_far ws known.args.place (omega (how_long, far.if-place-len.is))))
+    ]
+  ]
+
+pub words-first_word-returns-clause-free {𝓁} : needs.words-first_word-returns-clause-free-goal {𝓁}
+words-first_word-returns-clause-free known = λ none_is.
+  elim known.match-first.branch [
+  | inl way ↦ way.value-is
+  | inr way ↦ absurd (cc (sym way.in-Some.is ∙ none_is))
+  ]
+
+-- Each word of a memory holds what the list says when the netlist starts: the words before this one by the same
+-- clause of the shorter netlist, and this one because its flops were made with that word's bits in them.
+pub words-hold_words-returns-clause-starts {𝓁} : needs.words-hold_words-returns-clause-starts-goal {𝓁}
+words-hold_words-returns-clause-starts known = λ ws is fits now starts q less.
+  elim known.if-count-eq0.branch [
+  | inl way ↦ absurd (omega (way.if-count-eq0.is, less))
+  | inr way ↦
+    let rows : length way.hold_words-out.result ≡ known.args.count - 1 = way.hold_words-out.ensures.words.1 in
+    let whole : known.if-count-eq0.value ≡ way.hold_words-out.result ++ [ way.hold-word.result ] =
+      way.value-is ∙ way.push.ensures.value in
+    rw (whole) (elim (before_or_last q known.args.count less) [
+    | inl early ↦
+      rw (nth-append way.hold_words-out.result [ way.hold-word.result ] q (omega (rows, early)))
+        (way.hold_words-out.ensures.starts ws is fits now
+          (still_starts way.hold-word.ensures.grows starts) q early)
+    | inr last ↦
+      let at_end_row : nth (way.hold_words-out.result ++ [ way.hold-word.result ]) q ≡ way.hold-word.result =
+        nth_is (way.hold_words-out.result ++ [ way.hold-word.result ]) q way.hold-word.result
+          (subst (λ j. get_elem? (way.hold_words-out.result ++ [ way.hold-word.result ]) j
+              ≡ some way.hold-word.result)
+            (rows ∙ sym last) (at_end way.hold_words-out.result way.hold-word.result)) in
+      rw (at_end_row)
+        (way.hold-word.ensures.starts (get_or ws q 0)
+          (subst (λ j. way.first_word.result ≡ some (get_or ws j 0)) (sym last)
+            (way.first_word.ensures.given ws is))
+          (fits q) now starts)
+    ])
+  ]
+  where
+    before_or_last : (a b : ℕ) → a < b → (a < b - 1) ⊎ (a ≡ b - 1)
+    before_or_last a b h = omega
+

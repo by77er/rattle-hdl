@@ -6,11 +6,12 @@ use std::marker::Model;
 use std::vec::Vec;
 
 ghost { use Circuits.Bits as bits };
+ghost { from Circuits.Bits use number };
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
 ghost { from Circuits.Growth use Extends };
-ghost { from native.List use get_elem? };
+ghost { from native.List use get_elem?, get_or };
 
 /// Each bit turned over.
 pub fn invert(g: &mut Netlist, a: &[usize]) -> Vec<usize>
@@ -442,17 +443,41 @@ pub fn hold(g: &mut Netlist, name: &str, size: u32, first: Option<u64>) -> Vec<u
     out
 }
 
-/// Flops for each of a memory's words, with nothing in them to start.
-pub fn hold_words(g: &mut Netlist, name: &str, bits: u32, count: usize) -> Vec<Vec<usize>>
+/// The word a memory's place starts with: past the list it is zero, and with no list at all the flops are free.
+fn first_word(first: &Option<Vec<u64>>, place: usize) -> Option<u64>
+    ensures given { (ws : List ℕ) → first.now ≡ Some ws → result ≡ Some (get_or ws place 0) }
+    ensures free { first.now ≡ None → result ≡ None }
+{
+    match first {
+        None => None,
+        Some(words) => {
+            if place < words.len() {
+                Some(words[place])
+            } else {
+                Some(0)
+            }
+        }
+    }
+}
+
+/// Flops for each of a memory's words. With a list of first words, each flop starts at its bit of that word, and
+/// the words past the list start at zero; with no list, the flops are free, as a memory's are.
+pub fn hold_words(g: &mut Netlist, name: &str, bits: u32, count: usize, first: &Option<Vec<u64>>)
+    -> Vec<Vec<usize>>
     ensures grows { Extends g.old g.new }
     ensures words { gates.AreWords g.new bits result × length result ≡ count }
     ensures flops { gates.AreFlopWords g.new result }
+    ensures starts {
+        (ws : List ℕ) → first.now ≡ Some ws → ((place : ℕ) → get_or ws place 0 < 2 ^ bits) →
+        (now : expr.Moment) → logic.Starts g.new now → (q : ℕ) → q < count →
+        number (gates.levels now (gates.nth result q)) ≡ get_or ws q 0
+    }
 {
     if count == 0 {
         Vec::new()
     } else {
-        let mut out = hold_words(g, name, bits, count - 1);
-        let word = hold(g, name, bits, None);
+        let mut out = hold_words(g, name, bits, count - 1, first);
+        let word = hold(g, name, bits, first_word(first, count - 1));
         out.push(word);
         out
     }
