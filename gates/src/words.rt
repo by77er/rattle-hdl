@@ -74,3 +74,133 @@ pub fn pairwise(g: &mut Netlist, gate: Gate, a: &[usize], b: &[usize]) -> Vec<us
     }
     out
 }
+
+/// A number, in so many bits.
+pub fn constant(g: &Netlist, size: u32, value: u64) -> Vec<usize>
+    ensures reads { gates.Reads g.now result (λ _. bits.binary size value) }
+    ensures width { length result ≡ size }
+{
+    let mut out = Vec::new();
+    let mut rest = value;
+    let mut i = 0;
+    while i < size {
+        out.push(g.bit(rest % 2 == 1));
+        rest /= 2;
+        i += 1;
+    }
+    out
+}
+
+/// The sum of two words and a carry, and the carry out of it.
+pub fn add(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize) -> (Vec<usize>, usize)
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now × gates.IsBit g.old carry }
+    ensures grows { Extends g.old g.new }
+    ensures reads {
+        gates.Reads g.new result.0
+            (λ now. bits.ripple (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now))
+    }
+    ensures bit { gates.IsBit g.new result.1 }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result.1 ≡ bits.last_carry (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now)
+    }
+{
+    let mut out = Vec::new();
+    let mut carried = carry;
+    let mut i = 0;
+    while i < a.len() {
+        let (sum, next) = full_adder(g, a[i], b[i], carried);
+        out.push(sum);
+        carried = next;
+        i += 1;
+    }
+    (out, carried)
+}
+
+/// Adds three bits.
+fn full_adder(g: &mut Netlist, a: usize, b: usize, carry: usize) -> (usize, usize)
+    requires { gates.IsBit g.old a × gates.IsBit g.old b × gates.IsBit g.old carry }
+    ensures grows { Extends g.old g.new }
+    ensures bits { gates.IsBit g.new result.0 × gates.IsBit g.new result.1 }
+    ensures levels {
+        (now : expr.Moment) → logic.Settled g.new now →
+        (gates.level now result.0 ≡ bits.xor (bits.xor (gates.level now a) (gates.level now b)) (gates.level now carry))
+        × (gates.level now result.1 ≡ bits.carry (gates.level now a) (gates.level now b) (gates.level now carry))
+    }
+{
+    let differ = g.xor(a, b);
+    let sum = g.xor(differ, carry);
+    let both = g.and(a, b);
+    let passed = g.and(carry, differ);
+    (sum, g.or(both, passed))
+}
+
+/// The first word when a bit is 1, and the second when it is 0.
+pub fn choose(g: &mut Netlist, when: usize, then: &[usize], otherwise: &[usize]) -> Vec<usize>
+    requires {
+        gates.IsBit g.old when × gates.AreBits g.old then.now × gates.AreBits g.old otherwise.now
+        × length then.now ≡ length otherwise.now
+    }
+    ensures grows { Extends g.old g.new }
+    ensures reads {
+        gates.Reads g.new result
+            (λ now. cond (gates.level now when) (gates.levels now then.now) (gates.levels now otherwise.now))
+    }
+{
+    let unless = g.not(when);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < then.len() {
+        out.push(mux(g, when, unless, then[i], otherwise[i]));
+        i += 1;
+    }
+    out
+}
+
+/// The first bit when `when` is 1, and the second when it is 0. `unless` is the other of `when`.
+fn mux(g: &mut Netlist, when: usize, unless: usize, then: usize, otherwise: usize) -> usize
+    requires { gates.IsBit g.old when × gates.IsBit g.old unless × gates.IsBit g.old then × gates.IsBit g.old otherwise }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now → gates.level now unless ≡ not (gates.level now when) →
+        gates.level now result ≡ cond (gates.level now when) (gates.level now then) (gates.level now otherwise)
+    }
+{
+    let first = g.and(when, then);
+    let second = g.and(unless, otherwise);
+    g.or(first, second)
+}
+
+/// 1 if any of the bits is.
+pub fn any(g: &mut Netlist, a: &[usize]) -> usize
+    requires { gates.AreBits g.old a.now }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now → gates.level now result ≡ bits.any (gates.levels now a.now)
+    }
+{
+    let mut found = g.zero();
+    let mut i = 0;
+    while i < a.len() {
+        found = g.or(found, a[i]);
+        i += 1;
+    }
+    found
+}
+
+/// 1 if the two words are the same.
+pub fn same(g: &mut Netlist, a: &[usize], b: &[usize]) -> usize
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result ≡ eqb (bits.number (gates.levels now a.now)) (bits.number (gates.levels now b.now))
+    }
+{
+    let differences = pairwise(g, Gate::Xor, a, b);
+    let differs = any(g, &differences);
+    g.not(differs)
+}

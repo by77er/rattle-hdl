@@ -63,6 +63,14 @@ impl Netlist {
         self.one
     }
 
+    /// A constant.
+    pub fn bit(&self, value: bool) -> usize
+        ensures bit { gates.IsBit self.now result }
+        ensures level { (now : expr.Moment) → logic.Settled self.now now → gates.level now result ≡ value }
+    {
+        if value { self.one() } else { self.zero() }
+    }
+
     pub fn not(&mut self, a: usize) -> usize
         requires { gates.IsBit self.old a }
         ensures grows { Extends self.old self.new }

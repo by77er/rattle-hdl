@@ -241,3 +241,11 @@ drop_next a i x at = (let one_on : suc i ≡ i + 1 = omega in drop_at a i x at �
 
 pub drop_all : (a : List ℕ) (i : ℕ) → length a ≤ i → drop i a ≡ []
 drop_all a i h = drop_of_length-le a h
+
+pub reads_bits : {c : Circuit} {ids : List ℕ} {whole : Moment → List Bool} → Reads c ids whole → AreBits c ids
+unfolding Reads
+reads_bits r = r.0
+
+pub reads_say : {c : Circuit} {ids : List ℕ} {whole : Moment → List Bool} {now : Moment} → Reads c ids whole → Settled c now → levels now ids ≡ whole now
+unfolding Reads
+reads_say {now = now} r settled = r.1 now settled

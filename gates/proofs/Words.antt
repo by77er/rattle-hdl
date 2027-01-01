@@ -1,11 +1,14 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Words ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bits use not_bits, zip_bits
-from Circuits.Gates use bits-at, drop_all, drop_next, level, levels, part_first, part_last, part_more, still_bit, still_bits
+from Circuits.Bits use any, any-differs, not_bits, number, zip_bits
+from Circuits.Gates use bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_say, still_bit, still_bits
 from Circuits.Growth use extends_refl, extends_trans, still_settled
 use Rattle.gates.crate.needs as needs
-from std.Bool use not
+from native.List use length-append
+from std.Bool use Bool, cond, false, not, true, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌≤◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- invert
@@ -44,3 +47,107 @@ pub words-pairwise-returns-clause-reads {𝓁} : needs.words-pairwise-returns-cl
 words-pairwise-returns-clause-reads known =
   rw (known.end-g) (part_last known.loop-i.invariant.2
     (λ now. rw (drop_all known.args.a.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value))) refl))
+
+-- ---- constant
+
+pub words-constant-loop-i-init {𝓁} : needs.words-constant-loop-i-init-goal {𝓁}
+words-constant-loop-i-init known =
+  (omega, rw (known.new-out.ensures.value) refl, rw (known.new-out.ensures.value)
+    (let all : known.args.size - 0 ≡ known.args.size = omega in rw all (part_first _ _)))
+
+pub words-constant-loop-i-preserved {𝓁} : needs.words-constant-loop-i-preserved-goal {𝓁}
+words-constant-loop-i-preserved known =
+  let (_, size, part) = known.loop-i.invariant in
+  let made = known.bit.ensures in
+  (omega (known.loop-i-test.is, known.i.is),
+   rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.bit.result ] ∙ omega (size)),
+   rw (known.push.ensures.value, known.i.is) (part_more (extends_refl _) part made.bit
+     (λ now settled. (let one_more : known.args.size - known.loop-i.i ≡ suc (known.args.size - (known.loop-i.i + 1)) = omega in rw (one_more, known.rest.is, made.level now settled) refl))))
+
+pub words-constant-returns-clause-reads {𝓁} : needs.words-constant-returns-clause-reads-goal {𝓁}
+words-constant-returns-clause-reads known =
+  part_last known.loop-i.invariant.2 (λ now. (let none : known.args.size - known.loop-i.i ≡ 0 = omega in rw none refl))
+
+-- ---- add
+
+pub words-add-loop-i-init {𝓁} : needs.words-add-loop-i-init-goal {𝓁}
+words-add-loop-i-init known = (omega, extends_refl _, known.requires.3, rw (known.new-out.ensures.value) (part_first _ _), λ m _. refl)
+
+pub words-add-loop-i-preserved {𝓁} : needs.words-add-loop-i-preserved-goal {𝓁}
+words-add-loop-i-preserved known =
+  let (_, grown, _, part, last) = known.loop-i.invariant in
+  let made = known.full_adder-sum.ensures in
+  let first = drop_next known.args.a.now known.loop-i.i known.element-a.value known.element-a.is in
+  let second = drop_next known.args.b.now known.loop-i.i known.element-b.value known.element-b.is in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows, made.bits.1,
+   rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bits.0
+     (λ now settled. rw (first, second, (made.levels now settled).0, (made.levels now settled).1) refl)),
+   rw (known.i.is) (λ now settled. rw ((made.levels now settled).1) (rw (first, second) at (last now (still_settled made.grows settled)))))
+
+pub words-add-returns-clause-reads {𝓁} : needs.words-add-returns-clause-reads-goal {𝓁}
+words-add-returns-clause-reads known =
+  rw (known.end-g) (part_last known.loop-i.invariant.3
+    (λ now. rw (drop_all known.args.a.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value))) refl))
+
+-- ---- choose
+
+pub words-choose-loop-i-init {𝓁} : needs.words-choose-loop-i-init-goal {𝓁}
+words-choose-loop-i-init known =
+  (omega, known.not-unless.ensures.grows, known.not-unless.ensures.bit, known.not-unless.ensures.level, rw (known.new-out.ensures.value) (part_first _ _))
+
+pub words-choose-loop-i-preserved {𝓁} : needs.words-choose-loop-i-preserved-goal {𝓁}
+words-choose-loop-i-preserved known =
+  let (_, grown, bit, other, part) = known.loop-i.invariant in
+  let made = known.mux.ensures in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows, still_bit made.grows bit,
+   λ now settled. other now (still_settled made.grows settled),
+   rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit
+     (λ now settled. rw (drop_next known.args.then.now known.loop-i.i known.element-then.value known.element-then.is,
+         drop_next known.args.otherwise.now known.loop-i.i known.element-otherwise.value known.element-otherwise.is,
+         made.level now settled (other now (still_settled made.grows settled))) (chosen (level now known.args.when)))))
+  where
+    chosen : (b : Bool) {x y : Bool} {a c : List Bool} → cond b (x ∷ a) (y ∷ c) ≡ cond b x y ∷ cond b a c
+    chosen true = refl
+    chosen false = refl
+
+pub words-choose-returns-clause-reads {𝓁} : needs.words-choose-returns-clause-reads-goal {𝓁}
+words-choose-returns-clause-reads known =
+  rw (known.end-g) (part_last known.loop-i.invariant.4
+    (λ now. rw (drop_all known.args.then.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value)),
+      drop_all known.args.otherwise.now known.loop-i.i (omega (known.loop-i-test.is, known.len.ensures.value, known.requires.3))) (nothing (level now known.args.when))))
+  where
+    nothing : (b : Bool) → cond b [] [] ≡ ◌++◌ {A = Bool} [] []
+    nothing true = refl
+    nothing false = refl
+
+-- ---- any
+
+pub words-any-loop-i-init {𝓁} : needs.words-any-loop-i-init-goal {𝓁}
+words-any-loop-i-init known = (omega, extends_refl _, known.zero-found.ensures.bit, λ now settled. rw (known.zero-found.ensures.level now settled) refl)
+
+pub words-any-loop-i-preserved {𝓁} : needs.words-any-loop-i-preserved-goal {𝓁}
+words-any-loop-i-preserved known =
+  let (_, grown, _, found) = known.loop-i.invariant in
+  let made = known.or-found.ensures in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows, made.bit,
+   λ now settled. rw (made.level now settled, known.i.is) (assoc (level now known.loop-i.found) _ _ ∙ rw (drop_next known.args.a.now known.loop-i.i known.element-a.value known.element-a.is) at (found now (still_settled made.grows settled))))
+  where
+    assoc : (a b c : Bool) → ((a || b) || c) ≡ (a || (b || c))
+    assoc true b c = refl
+    assoc false b c = refl
+
+pub words-same-returns-clause-level {𝓁} : needs.words-same-returns-clause-level-goal {𝓁}
+words-same-returns-clause-level known now settled =
+  let made = known.pairwise-differences.ensures in
+  let found = known.any-differs.ensures in
+  let before = still_settled known.not.ensures.grows settled in
+  let earlier = still_settled found.grows before in
+  known.not.ensures.level now settled
+    ∙ ap not (rw (known.deref.ensures.value) at (found.level now before) ∙ ap any (reads_say made.reads earlier)
+        ∙ any-differs (levels now known.args.a.now) (levels now known.args.b.now)
+            (length-levels now known.args.a.now ∙ known.requires.2 ∙ sym (length-levels now known.args.b.now)))
+    ∙ twice _
+  where
+    twice : (b : Bool) → not (not b) ≡ b
+    twice true = refl
+    twice false = refl

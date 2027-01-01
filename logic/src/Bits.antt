@@ -4,6 +4,7 @@ from Circuits.Expr use Math, Shift, add, both, compute, differ, either, left, mo
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and_step, bit_or_step, bit_xor_step, two-pow-pos
 from native.Bool use eqb, ltb
+from native.Nat use add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, mod-eq_of_lt, mod-lt
 from native.List use length, take, drop
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -153,11 +154,121 @@ below p r sum e h = grind
 below_zero : (p r sum : ℕ) → r ≡ sum → r < p → r ≡ sum % p
 below_zero p r sum e h = grind
 
+last : (w r : ℕ) (c : Bool) (sum : ℕ) → r + bit c * 2 ^ w ≡ sum → r < 2 ^ w → r ≡ sum % 2 ^ w
+last w r true sum e h = below (2 ^ w) r sum omega h
+last w r false sum e h = below_zero (2 ^ w) r sum omega h
+
 -- The sum's low bits, and the difference's: taking away is adding the other number turned over, and one.
 pub number-add : (a b : List Bool) → length a ≡ length b → number (ripple false a b) ≡ (number a + number b) % 2 ^ length a
 number-add a b e = last (length a) (number (ripple false a b)) (last_carry false a b) _ (number-ripple false a b e ∙ omega)
     (subst (λ n. number (ripple false a b) < 2 ^ n) (length-ripple false a b e) (number_fits (ripple false a b)))
+
+-- ---- Numbers as bits
+
+abbrev pub binary : (n value : ℕ) → List Bool
+binary zero _ = []
+binary (suc n) value = eqb (value % 2) 1 ∷ binary n (value / 2)
+
+pub length-binary : (n value : ℕ) → length (binary n value) ≡ n
+length-binary zero _ = refl
+length-binary (suc n) value = ap suc (length-binary n (value / 2))
+
+pub number-binary : (n value : ℕ) → value < 2 ^ n → number (binary n value) ≡ value
+number-binary zero value h = omega
+number-binary (suc n) value h = rw (number-binary n (value / 2) omega) (lowest (value % 2) omega ∙ omega)
   where
-    last : (w r : ℕ) (c : Bool) (sum : ℕ) → r + bit c * 2 ^ w ≡ sum → r < 2 ^ w → r ≡ sum % 2 ^ w
-    last w r true sum e h = below (2 ^ w) r sum omega h
-    last w r false sum e h = below_zero (2 ^ w) r sum omega h
+    lowest : (v : ℕ) → v < 2 → bit (eqb v 1) + 2 * (value / 2) ≡ v + 2 * (value / 2)
+    lowest zero _ = refl
+    lowest (suc zero) _ = refl
+    lowest (suc (suc _)) k = absurd omega
+
+pub same-number : (a b : List Bool) → length a ≡ length b → number a ≡ number b → a ≡ b
+same-number [] [] _ _ = refl
+same-number [] (_ ∷ _) e _ = absurd cc
+same-number (_ ∷ _) [] e _ = absurd cc
+same-number (true ∷ a) (true ∷ b) e is = ap (λ l. true ∷ l) (same-number a b omega omega)
+same-number (false ∷ a) (false ∷ b) e is = ap (λ l. false ∷ l) (same-number a b omega omega)
+same-number (true ∷ a) (false ∷ b) e is = absurd omega
+same-number (false ∷ a) (true ∷ b) e is = absurd omega
+
+-- ---- Taking away and comparing
+
+pub length-not : (a : List Bool) → length (not_bits a) ≡ length a
+length-not [] = refl
+length-not (_ ∷ a) = ap suc (length-not a)
+
+pub number-sub : (a b : List Bool) → length a ≡ length b
+  → number (ripple true a (not_bits b)) ≡ (number a + (2 ^ length a - number b)) % 2 ^ length a
+number-sub a b e =
+  let same : length a ≡ length (not_bits b) = e ∙ sym (length-not b) in
+  let sum = number-ripple true a (not_bits b) same in
+  let other = number-not b in
+  let small = number_fits b in
+  let widths : 2 ^ length b ≡ 2 ^ length a = ap (λ n. 2 ^ n) (sym e) in
+  last (length a) (number (ripple true a (not_bits b))) (last_carry true a (not_bits b)) _ (sum ∙ omega)
+    (subst (λ n. number (ripple true a (not_bits b)) < 2 ^ n) (length-ripple true a (not_bits b) same) (number_fits (ripple true a (not_bits b))))
+
+pub at_least : (a b : List Bool) → length a ≡ length b → last_carry true a (not_bits b) ≡ not (ltb (number a) (number b))
+at_least a b e =
+  let same : length a ≡ length (not_bits b) = e ∙ sym (length-not b) in
+  let sum = number-ripple true a (not_bits b) same in
+  let other = number-not b in
+  let small = number_fits b in
+  let widths : 2 ^ length b ≡ 2 ^ length a = ap (λ n. 2 ^ n) (sym e) in
+  let fits : number (ripple true a (not_bits b)) < 2 ^ length a =
+        subst (λ n. number (ripple true a (not_bits b)) < 2 ^ n) (length-ripple true a (not_bits b) same) (number_fits (ripple true a (not_bits b))) in
+  carried (last_carry true a (not_bits b)) (number a) (number b) (number (ripple true a (not_bits b))) (2 ^ length a) omega fits (omega (number_fits a))
+  where
+    carried : (c : Bool) (a b r p : ℕ) → r + bit c * p ≡ a + (p - b) → r < p → b < p + 1 → c ≡ not (ltb a b)
+    carried true a b r p e h k = (let no : ltb a b ≡ false = grind in rw no refl)
+    carried false a b r p e h k = (let yes : ltb a b ≡ true = grind in rw yes refl)
+
+abbrev pub any : List Bool → Bool
+any [] = false
+any (x ∷ rest) = x || any rest
+
+pub any-differs : (a b : List Bool) → length a ≡ length b → any (zip_bits xor a b) ≡ not (eqb (number a) (number b))
+any-differs [] [] _ = refl
+any-differs [] (_ ∷ _) e = absurd cc
+any-differs (_ ∷ _) [] e = absurd cc
+any-differs (x ∷ a) (y ∷ b) e = rw (any-differs a b omega) (one x y (number a) (number b))
+  where
+    one : (x y : Bool) (m n : ℕ) → (xor x y || not (eqb m n)) ≡ not (eqb (bit x + 2 * m) (bit y + 2 * n))
+    one true true m n = grind
+    one true false m n = (let no : eqb (1 + 2 * m) (0 + 2 * n) ≡ false = grind in rw no refl)
+    one false true m n = (let no : eqb (0 + 2 * m) (1 + 2 * n) ≡ false = grind in rw no refl)
+    one false false m n = grind
+
+pub any-zero : (a : List Bool) → any a ≡ not (eqb (number a) 0)
+any-zero [] = refl
+any-zero (true ∷ a) = (let no : eqb (1 + 2 * number a) 0 ≡ false = grind in rw no refl)
+any-zero (false ∷ a) = any-zero a ∙ grind
+
+-- ---- Parts
+
+lowest_of : (bits w : ℕ) → w % 2 ^ suc bits ≡ ((w / 2) % 2 ^ bits) * 2 + w % 2
+lowest_of bits w =
+  let low = ((w / 2) % 2 ^ bits) * 2 + w % 2 in
+  let some : 0 < 2 ^ bits = omega in
+  let twice : 2 ^ bits * ((w / 2) / 2 ^ bits) * 2 ≡ 2 ^ suc bits * ((w / 2) / 2 ^ bits) = grind in
+  let parts : w ≡ low + 2 ^ suc bits * ((w / 2) / 2 ^ bits) = omega (div-add-mod (w / 2) (2 ^ bits), twice) in
+  ap (λ x. x % 2 ^ suc bits) parts ∙ add-mul-mod_self_left low (2 ^ suc bits) ((w / 2) / 2 ^ bits)
+    ∙ mod-eq_of_lt (omega (mod-lt (w / 2) some))
+
+pub number-take : (n : ℕ) (a : List Bool) → number (take n a) ≡ number a % 2 ^ n
+number-take zero a = omega
+number-take (suc n) [] = grind
+number-take (suc n) (x ∷ a) = rw (number-take n a) (omega (lowest_of n (bit x + 2 * number a), half x (number a), low x (number a), ap (λ v. v % 2 ^ n) (half x (number a))))
+
+pub number-drop : (n : ℕ) (a : List Bool) → number (drop n a) ≡ number a / 2 ^ n
+number-drop zero a = omega
+number-drop (suc n) [] = grind
+number-drop (suc n) (x ∷ a) = number-drop n a ∙ ap (λ v. v / 2 ^ n) (sym (half x (number a))) ∙ div-div-eq-div-mul (bit x + 2 * number a) 2 (2 ^ n) ∙ ap (λ p. (bit x + 2 * number a) / p) omega
+
+abbrev pub nothing : ℕ → List Bool
+nothing zero = []
+nothing (suc n) = false ∷ nothing n
+
+pub number-nothing : (n : ℕ) → number (nothing n) ≡ 0
+number-nothing zero = refl
+number-nothing (suc n) = rw (number-nothing n) refl
