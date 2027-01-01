@@ -1,0 +1,81 @@
+//! The core written out with everything a trace of it needs on its ports, so that riscv-formal can check it
+//! against the instruction set. `formal FILE` writes the SystemVerilog to FILE, or to stdout without one.
+//!
+//! The memory starts empty here. `tests/formal.sh` takes the `initial` block out of the text, which leaves the
+//! memory free, so that the solver may put any program in it.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use riscv::core::{Base, Works, core};
+use std::io::Write;
+
+ghost { from Circuits.Growth use Extends };
+ghost { use Rattle.riscv.specs as core_specs };
+ghost { from native.List use get_or };
+
+/// How many bits of word address the memory has. A small one is quicker to solve, and the contents are free
+/// anyway, so its size says nothing about what the core may be asked to run.
+const PLACES: u32 = 8;
+
+/// The registers the core holds and what it is doing with them, on the ports. The outputs come in small groups,
+/// each saying what it leaves behind, because a tactic loses sight of a fact a few items back.
+fn show_state(circuit: &mut Circuit, base: Base, w: Works, places: u32)
+    requires at { core_specs.HasBase circuit.old base places × core_specs.HasWorks circuit.old w }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.output("rattle_insn", base.ir.get());
+    circuit.output("rattle_pc", base.pc.get());
+    circuit.output("rattle_held", base.held.get());
+    circuit.output("rattle_go", w.go.get());
+    circuit.output("rattle_next", w.place.get());
+}
+
+/// Which registers the instruction names, and the words they hold.
+fn show_registers(circuit: &mut Circuit, base: Base, w: Works, places: u32)
+    requires at { core_specs.HasBase circuit.old base places × core_specs.HasWorks circuit.old w }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.output("rattle_rs1", w.rs1.get());
+    circuit.output("rattle_rs2", w.rs2.get());
+    circuit.output("rattle_rd", w.rd.get());
+    circuit.output("rattle_first", w.first.get());
+    circuit.output("rattle_second", w.second.get());
+}
+
+/// What it writes, and what it asks the memory for.
+fn show_memory(circuit: &mut Circuit, base: Base, w: Works, places: u32)
+    requires at { core_specs.HasBase circuit.old base places × core_specs.HasWorks circuit.old w }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.output("rattle_result", w.result.get());
+    circuit.output("rattle_writes", w.writes.get());
+    circuit.output("rattle_address", w.address.get());
+    circuit.output("rattle_written", w.written.get());
+    circuit.output("rattle_stores", w.stores.get());
+    circuit.output("rattle_loads", w.loads.get());
+    circuit.output("rattle_kind", w.kind.get());
+}
+
+#[unconfined]
+fn main() -> u8 {
+    let mut circuit = Circuit::new();
+    let (base, works) = core(&mut circuit, PLACES, Vec::new());
+    show_state(&mut circuit, base, works, PLACES);
+    show_registers(&mut circuit, base, works, PLACES);
+    show_memory(&mut circuit, base, works, PLACES);
+    match verilog::write(&circuit, "core") {
+        Err(_) => 2,
+        Ok(written) => match std::env::args().nth(1) {
+            None => match std::io::stdout().write_all(&written) {
+                Err(_) => 1,
+                Ok(()) => 0,
+            },
+            Some(path) => match std::fs::write(path, &written) {
+                Err(_) => 4,
+                Ok(()) => 0,
+            },
+        },
+    }
+}

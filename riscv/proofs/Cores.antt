@@ -18,27 +18,13 @@ from native.Nat use mod-eq_of_lt, mod-lt
 from Rattle.hdl.types use circuit-Signal
 from Rattle.riscv.types use core-Base, core-Kinds, core-Works, decode-Fields
 use Rattle.riscv.specs as specs
+from Rattle.riscv.specs use base_stays, works_stay
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- What the core keeps between clocks stays in the circuit as the circuit grows, and so do the wires the fields and
 -- the opcode are read on.
-pub base_stays : {c d : Circuit} (b : core-Base) (places : ℕ)
-    → Extends c d → specs.HasBase c b places → specs.HasBase d b places
-base_stays b places more has = record {
-  pc = (still_signal more has.pc.0, has.pc.1);
-  ir = (still_signal more has.ir.0, has.ir.1);
-  valid = (still_signal more has.valid.0, has.valid.1);
-  waiting = (still_signal more has.waiting.0, has.waiting.1);
-  held = (still_signal more has.held.0, has.held.1);
-  regs = still_memory more has.regs;
-  regs_bits = has.regs_bits;
-  regs_places = has.regs_places;
-  ram = still_memory more has.ram;
-  ram_bits = has.ram_bits;
-  ram_places = has.ram_places;
-}
 
 pub fields_stay : {c d : Circuit} (f : decode-Fields)
     → Extends c d → specs.HasFields c f → specs.HasFields d f
@@ -86,6 +72,7 @@ core-aligned-returns-clause-keeps known =
   )
 
 -- The seven items the state is made of, one after another.
+-- What a clock of the core works out stays in the circuit as it grows, as the registers do.
 pub core-state-returns-clause-grows {𝓁} : needs.core-state-returns-clause-grows-goal {𝓁}
 core-state-returns-clause-grows known =
   extends_trans known.memory_with-ram.ensures.grows
@@ -194,6 +181,20 @@ core-works-returns-clause-at known =
       (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6
         (extends_trans g7 (extends_trans g8 (g9))))))))
       known.reads-first.ensures.at.1;
+    first = has_stays known.reads-first.result.0 32
+      (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6
+        (extends_trans g7 (extends_trans g8 (g9))))))))
+      known.reads-first.ensures.at.0;
+    loads = has_stays known.args.k.load 1 (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))) known.requires.fields.1.load;
+    rs1 = has_stays known.args.f.rs1 5 (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))) known.requires.fields.0.rs1;
+    rs2 = has_stays known.args.f.rs2 5 (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))) known.requires.fields.0.rs2;
+    rd = has_stays known.args.f.rd 5 (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))) known.requires.fields.0.rd;
+    kind = has_stays known.args.f.funct3 3 (extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5
+        (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))) known.requires.fields.0.funct3;
   }
 
 pub core-works-returns-clause-shows {𝓁} : needs.core-works-returns-clause-shows-goal {𝓁}

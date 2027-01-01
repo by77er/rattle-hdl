@@ -665,6 +665,17 @@ pub struct Works {
     pub stores: Signal,
     /// The word the second register holds, which is the word a store writes.
     pub second: Signal,
+    /// The word the first register holds.
+    pub first: Signal,
+    /// 1 when the instruction is a load.
+    pub loads: Signal,
+    /// Which registers the instruction reads and writes, and which operation it asks for. These are the fields of
+    /// the instruction itself, whether or not it has them; they are here for whoever watches the core from
+    /// outside, as a trace of it needs them.
+    pub rs1: Signal,
+    pub rs2: Signal,
+    pub rd: Signal,
+    pub kind: Signal,
 }
 
 
@@ -805,7 +816,10 @@ pub fn works(circuit: &mut Circuit, base: Base, f: Fields, k: Kinds, places: u32
     let (stall, go, fetch) = control(circuit, base, k, places);
     let writes = writing(circuit, base, f, k, places);
     let written = stored(circuit, base, f, address, second, places);
-    Works { address, result, place, stall, go, fetch, writes, written, stores: k.store, second }
+    Works {
+        address, result, place, stall, go, fetch, writes, written, stores: k.store, second, first,
+        loads: k.load, rs1: f.rs1, rs2: f.rs2, rd: f.rd, kind: f.funct3,
+    }
 }
 
 /// The two flags: the core is running from the first clock on, and a load or a store that has asked the memory for

@@ -1,6 +1,7 @@
 -- What the core's parts say about the words they carry, and what its state means as a machine.
 
 from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, Settled, signal_bits
+from Circuits.Growth use Extends, still_memory, still_signal
 from Circuits.Expr use Moment, meaning
 from Circuits.Risc use State, address_from, alt, arith, step, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
@@ -165,6 +166,12 @@ pub record HasWorks (c : Circuit) (w : core-Works) : Type 0 where
   pub written : Has c w.written 32
   pub stores : Has c w.stores 1
   pub second : Has c w.second 32
+  pub first : Has c w.first 32
+  pub loads : Has c w.loads 1
+  pub rs1 : Has c w.rs1 5
+  pub rs2 : Has c w.rs2 5
+  pub rd : Has c w.rd 5
+  pub kind : Has c w.kind 3
 
 -- The instruction the core is running, and the words its two registers hold.
 abbrev pub instruction : Moment → core-Base → ℕ
@@ -256,3 +263,41 @@ pub record Runs (b : core-Base) (w : core-Works) (places : ℕ) (now next : Mome
   pub running : next.value b.valid.index ≡ 1
   pub soon : now.value w.go.index ≡ 0 → now.value b.valid.index ≡ 1 → next.value b.waiting.index ≡ 1
   pub shows : WorksShow now b w
+
+-- What the core keeps between clocks, and what a clock of it works out, stay in the circuit as it grows.
+pub base_stays : {c d : Circuit} (b : core-Base) (places : ℕ)
+    → Extends c d → HasBase c b places → HasBase d b places
+base_stays b places more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  ir = (still_signal more has.ir.0, has.ir.1);
+  valid = (still_signal more has.valid.0, has.valid.1);
+  waiting = (still_signal more has.waiting.0, has.waiting.1);
+  held = (still_signal more has.held.0, has.held.1);
+  regs = still_memory more has.regs;
+  regs_bits = has.regs_bits;
+  regs_places = has.regs_places;
+  ram = still_memory more has.ram;
+  ram_bits = has.ram_bits;
+  ram_places = has.ram_places;
+}
+
+pub works_stay : {c d : Circuit} (w : core-Works)
+    → Extends c d → HasWorks c w → HasWorks d w
+works_stay w more has = record {
+  address = (still_signal more has.address.0, has.address.1);
+  result = (still_signal more has.result.0, has.result.1);
+  place = (still_signal more has.place.0, has.place.1);
+  stall = (still_signal more has.stall.0, has.stall.1);
+  go = (still_signal more has.go.0, has.go.1);
+  fetch = (still_signal more has.fetch.0, has.fetch.1);
+  writes = (still_signal more has.writes.0, has.writes.1);
+  written = (still_signal more has.written.0, has.written.1);
+  stores = (still_signal more has.stores.0, has.stores.1);
+  second = (still_signal more has.second.0, has.second.1);
+  first = (still_signal more has.first.0, has.first.1);
+  loads = (still_signal more has.loads.0, has.loads.1);
+  rs1 = (still_signal more has.rs1.0, has.rs1.1);
+  rs2 = (still_signal more has.rs2.0, has.rs2.1);
+  rd = (still_signal more has.rd.0, has.rd.1);
+  kind = (still_signal more has.kind.0, has.kind.1);
+}
