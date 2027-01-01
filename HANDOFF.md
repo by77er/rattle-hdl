@@ -18,8 +18,12 @@ Done:
   operations, adding, subtracting, multiplying, shifting by a fixed or variable number of places, comparing, choosing, picking a
   word by its address, ports, and flops that hold a word.
 
-In progress: **turning a whole circuit into gates.** `gates/` has every operation that it needs, except one that gives a fetched
-expression its gates and one that goes through the items. See the first step below.
+- An expression of a source circuit as gates (`gates/src/lower.rt`): `value(g, source, places, e)`, proved to give a word
+  whose value is the expression's at `seen places`. `Covers` in `logic/src/Gates.antt` says that `places` reaches a whole
+  circuit.
+
+In progress: **turning a whole circuit into gates.** What is left is going through the items, the whole theorem, and an
+example. See step 1 below, which is now only its later parts.
 
 ## What to build, in order
 
@@ -31,13 +35,10 @@ Turning expressions into gates hardly depends on that and can be done at any tim
 
 ### 1. Gates
 
-1. `gates/src/lower.rt`, expressions: a recursive `value(g, places, e) -> Vec<usize>` over `Expr`. `places` says where each item of
-   the source is among the gates: for a signal the list of its bits, for a memory one such list for each word. `Places`, `nth`,
-   `row` and `seen` are in `logic/src/Gates.antt`. Its contract should be
-   `IsWord g.new result (width e) (λ now. meaning (seen places now) e)`. All the operations are in `gates/src/words.rt`, with
-   contracts of that form or close to it: `input`, `output`, `hold`, `feed`, `math`, `test`, `choose`, `shift`, `slide`, `pick`, `invert`.
-   It needs a predicate that says that `places` covers a circuit: each signal has as many bits as it should, each memory
-   2 ^ places words.
+1. ~~Expressions.~~ Done: `gates/src/lower.rt`. `value(g, source, places, e)` recurs over `Expr`, and `Covers g places source`
+   says that each signal of the source has its bits among the gates and each memory 2 ^ places words of them. The operations
+   it builds on are in `gates/src/words.rt`: `input`, `output`, `hold`, `feed`, `math`, `test`, `choose`, `shift`, `slide`,
+   `pick`, `invert`.
 2. Items: go through the source and keep, for the part done so far, that the gates' `Settled`, `Follows` and `Starts` give the
    source's, at `seen places`. Adding a row to `places` changes `seen` only beyond the items done, so it needs a lemma that the
    meaning of an expression that fits a circuit depends only on that circuit's items. A memory becomes 2 ^ places words of flops: a
