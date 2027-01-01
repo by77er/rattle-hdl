@@ -292,14 +292,22 @@ fn main() -> u8 {
         Some(text) => if text.as_str() == "ripple" { written(32) } else { written(12) },
         None => {
             let mut code = 0;
+            // Every pair of four-bit words: a loose budget, a tight one, and one nothing fits.
             code = worse(code, trial("loose  ", 4, 16, 64, 32, 0));
             code = worse(code, trial("tight  ", 4, 16, 64, 8, 0));
             code = worse(code, trial("refused", 4, 16, 8, 4, 0));
+            // Eight bits, sampled. The middle row is neither end of the family: the levels pay for a cut at six.
             code = worse(code, trial("loose  ", 8, 256, 64, 32, 400));
+            code = worse(code, trial("middle ", 8, 256, 128, 16, 400));
             code = worse(code, trial("tight  ", 8, 256, 128, 12, 400));
             code = worse(code, trial("refused", 8, 256, 30, 12, 400));
+            // Sixteen bits: the whole curve, from the ripple down to the balanced cut, and then past what any cut
+            // can reach, which is twice the longer half and three levels of select above it.
             code = worse(code, trial("loose  ", 16, 65536, 128, 64, 400));
+            code = worse(code, trial("middle ", 16, 65536, 256, 32, 400));
+            code = worse(code, trial("middle ", 16, 65536, 256, 26, 400));
             code = worse(code, trial("tight  ", 16, 65536, 256, 20, 400));
+            code = worse(code, trial("refused", 16, 65536, 256, 16, 400));
             if code != 0 { return code; }
             written(12)
         }

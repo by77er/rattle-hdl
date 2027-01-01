@@ -5,6 +5,12 @@
 //! both currencies and hands back whichever candidate fits it — the cheaper one first, since paying for depth that
 //! was not asked for is waste — or nothing at all.
 //!
+//! The guessed adder is not one candidate but a family, one for each place the word may be cut. Its gate count falls
+//! by eight for each bit moved from the top half to the bottom, and its depth is three levels of select above twice
+//! the longer half. So the cheapest of the family that fits a depth is the one whose halves are as uneven as that
+//! depth allows, and `make_adder` cuts there: it spends the levels it was given and buys the fewest gates that fit.
+//! A budget between the two extremes therefore gets a circuit between them, and not the balanced split every time.
+//!
 //! "Nothing at all" is a statement about this portfolio and this cost model, not about circuits. It says that no
 //! candidate here passes the test, not that no adder of that width and depth exists. Its contract says the caller's
 //! netlist was not touched, so a rejected budget costs nothing and can be tried again with other numbers.
@@ -63,9 +69,12 @@ pub fn make_adder(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize, ready
         let (sum, carry_out) = add(g, a, b, carry);
         return Some(Adder { plan: Plan::Ripple, split: width, sum, carry_out });
     }
-    let low = width / 2;
-    let high = width - low;
-    if 5 * low + 13 * high + 5 <= gates_allowed && 2 * high + 4 <= levels_allowed {
+    // The longest half the levels leave room for: the three levels of select, and the one the carry out costs on top
+    // of the sum, sit above twice that half. Cutting there makes the bottom half as long as it may be, which is the
+    // cheapest cut of the family, and `width <= 2 * low` is the test that the top half is then no longer than it.
+    let half = if levels_allowed < 4 { 0 } else { (levels_allowed - 4) / 2 };
+    let low = if half < width { half } else { width };
+    if width <= 2 * low && 5 * low + 13 * (width - low) + 5 <= gates_allowed && 2 * low + 4 <= levels_allowed {
         let (sum, carry_out) = add_guessed(g, a, b, carry, low);
         return Some(Adder { plan: Plan::Guessed, split: low, sum, carry_out });
     }

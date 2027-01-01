@@ -79,17 +79,32 @@ Widths 4, 8 and 16, carry in at depth 0 (both words come straight off a port). "
 |---|---|---|---|---|---|---|---|
 | 4 | 64 gates, 32 levels | ripple | — | 20 | 9 | 20 | 9 |
 | 4 | 64 gates, 8 levels | carry-select | 2 | 41 | 8 | 41 | 8 |
-| 4 | 8 gates, 4 levels | *refused* | — | — | — | — (13 items, untouched) | — |
+| 4 | 8 gates, 4 levels | *refused* | — | — | — | 13 items, untouched | — |
 | 8 | 64 gates, 32 levels | ripple | — | 40 | 17 | 40 | 17 |
+| 8 | 128 gates, 16 levels | carry-select | 6 | 61 | 16 | 61 | 16 |
 | 8 | 128 gates, 12 levels | carry-select | 4 | 77 | 12 | 77 | 12 |
-| 8 | 30 gates, 12 levels | *refused* | — | — | — | — (21 items, untouched) | — |
+| 8 | 30 gates, 12 levels | *refused* | — | — | — | 21 items, untouched | — |
 | 16 | 128 gates, 64 levels | ripple | — | 80 | 33 | 80 | 33 |
+| 16 | 256 gates, 32 levels | carry-select | 14 | 101 | 32 | 101 | 32 |
+| 16 | 256 gates, 26 levels | carry-select | 11 | 125 | 26 | 125 | 26 |
 | 16 | 256 gates, 20 levels | carry-select | 8 | 149 | 20 | 149 | 20 |
+| 16 | 256 gates, 16 levels | *refused* | — | — | — | 37 items, untouched | — |
+
+The carry-select adder is a family, one member for each place the word may be cut, and the selector cuts where the
+levels it was given run out: its gate count falls by eight for every bit moved from the top half to the bottom, and
+its depth is three levels of select above twice the longer half, so the cheapest member that fits a depth is the one
+with the most uneven halves that depth allows. The four rows at width 16 are that curve — 80 gates at 33 levels, then
+101 at 32, 125 at 26, 149 at 20 — and the last row is past its end: no cut of a sixteen-bit word reaches 16 levels,
+since the best any cut can do is twice eight and four more.
+
+The two other refusals are for want of gates, and they are a different thing from the last: at width 4 with 8 gates
+and at width 8 with 30, a wider budget in gates would have bought something. Neither kind says more than that no
+candidate of this portfolio passed the certified test.
 
 The proved numbers are not bounds that happen to hold: `Costs` states the exact count of each kind of gate a call
-adds, and the widths above put those counts at `5n` for the ripple and `5·low + 13·high + 5` for the carry-select
-adder. The depth figures are bounds — `d + 2n + 1` and `d + 2·max(low, high) + 4` — and the measured column says they
-are reached, so neither is slack at these widths.
+adds, and the widths above put those counts at `5n` for the ripple and `5·low + 13·(n − low) + 5` for the
+carry-select adder. The depth figures are bounds — `d + 2n + 1` and `d + 2·max(low, n − low) + 4` — and the measured
+column says they are reached, so neither is slack at these widths.
 
 Measured means counted off the circuit by `examples/adders`, which walks the items and works the depth out in its own
 pass. That pass is `Circuits.Cost.expr_rank` written again in Rattle and is not proved to agree with it; it is there
@@ -154,10 +169,16 @@ is `specs.Chosen`:
   levels_allowed`, the items that were added hold at most `gates_allowed` gates, and they hold no flops at all.
 
 It chooses by testing the closed-form price of each candidate against the budget, cheapest in gates first: the plain
-ripple if `5n ≤ gates_allowed` and `2n + 1 ≤ levels_allowed`, else the carry-select adder cut in half if
-`5·low + 13·high + 5 ≤ gates_allowed` and `2·high + 4 ≤ levels_allowed`, else nothing. Each test is the branch
-condition of an `if`, and the proof of that branch's clause is that condition put against the call's own cost and
-depth clauses. A candidate cannot be returned without its certificate, because the certificate *is* the return clause.
+ripple if `5n ≤ gates_allowed` and `2n + 1 ≤ levels_allowed`; else the carry-select adder cut at
+`low = min(n, (levels_allowed − 4) / 2)`, which is the cheapest cut whose depth the budget can pay for, if
+`n ≤ 2·low` and `5·low + 13·(n − low) + 5 ≤ gates_allowed` and `2·low + 4 ≤ levels_allowed`; else nothing. Each test
+is the branch condition of an `if`, and the proof of that branch's clause is that condition put against the call's own
+cost and depth clauses. A candidate cannot be returned without its certificate, because the certificate *is* the
+return clause.
+
+`add_guessed` is proved for every cut point, for every width, so moving the cut costs the selector nothing in proof:
+the only thing its branch has to establish is that the top half is no longer than the bottom one, which is
+`n ≤ 2·low`, the first of the three conditions. That is why the family can be searched at all.
 
 A refusal is a statement about this portfolio and this cost model: no candidate here passed the certified test. It is
 not a statement that no adder of that width and depth exists. `pick.rt` says so in its own first paragraph.
@@ -242,21 +263,21 @@ External and unproved:
 
 ### 6. Did the architecture choices demonstrate a real tradeoff? How should the next experiment change?
 
-Yes, and it survives leaving the library. At width 16 the cost model says 80 gates and 33 levels against 149 gates and
-20 levels — 1.9 times the gates for 0.6 of the depth — and Yosys, at width 8, says 37 cells and a path of 15 against
-51 cells and a path of 8. Both numbers move the same way. The selector takes the ripple whenever the depth allows it
-and the carry-select adder when it does not, and says so in the table.
+Yes, and it survives leaving the library. At width 16 the cost model gives four certified circuits for one
+specification — 80 gates at 33 levels, 101 at 32, 125 at 26, 149 at 20 — and the budget picks among them; Yosys, at
+width 8, says 37 cells and a path of 15 for the ripple against 51 cells and a path of 8 for the balanced cut. Both
+numbers move the same way. The selector takes the ripple whenever the depth allows it, the cheapest cut that fits
+when it does not, and nothing when nothing fits, and says which in the table.
 
-The tradeoff is also honestly small: one speculative split is the cheapest thing that is not the ripple. A second
-split, or a split at two levels, would widen the curve, and the arithmetic for it is already there —
+The tradeoff is still a narrow one in kind: one speculative split, at one level. Splitting the top half again, or
+splitting into three, would give a second dimension, and the arithmetic for it is already there —
 `Circuits.Adders.ripple_split` takes any cut point and says nothing about how many times it is applied.
 
 What the next experiment should change:
 
-1. **Make the split a choice, not a constant.** `make_adder` cuts at `n / 2` because that minimises the depth of one
-   split. With two or three cut points the selector would have a curve rather than two points, and the interesting
-   question — *which* certified circuit fits a budget, not *whether* one does — starts there. Nothing in the proofs
-   resists it; `add_guessed` already takes `low` as an argument and is proved for every value of it.
+1. **Split more than once.** The family here is one cut. `ripple_split` applied to the top half of its own result
+   gives a tree, and the depth of a tree of cuts is where the interesting arithmetic is. The proof obligation is the
+   same shape as `add_guessed`'s, which suggests a recursive builder whose contract is parametric in the cut list.
 2. **Give the cost model a way to say a bound is reached.** Every depth claim here is `≤`, so a lazy contract is
    satisfiable by overstating. A dual `arrival c i ≥ d` for a named path would let a contract say "this is the
    critical path", which is what a user of a budget actually wants to know.

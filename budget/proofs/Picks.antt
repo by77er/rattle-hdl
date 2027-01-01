@@ -12,7 +12,8 @@ from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
 --
 -- Three answers, three proofs. Each `Some` answer reads the clauses of the one call it made and matches them against
 -- the budget the branch it is in has already tested; the `None` answer says that no call was made, which is what
--- `end-g` records.
+-- `end-g` records. The guessed answer takes the longer half to be the bottom one, which is what the cut was chosen to
+-- make true, so `m` of its depth clause is the cut itself.
 
 pub pick-make_adder-returns-then-width-levels_allowed-clause-chosen {𝓁}
     : needs.pick-make_adder-returns-then-width-levels_allowed-clause-chosen-goal {𝓁}
@@ -29,23 +30,21 @@ pick-make_adder-returns-then-width-levels_allowed-clause-chosen known =
    omega (deep.1, known.len-width.ensures.value, known.if-width-levels_allowed.is),
    paid.0, paid.1, paid.2, paid.3)
 
-pub pick-make_adder-returns-then-high-levels_allowed-clause-chosen {𝓁}
-    : needs.pick-make_adder-returns-then-high-levels_allowed-clause-chosen-goal {𝓁}
+pub pick-make_adder-returns-then-low-levels_allowed-clause-chosen {𝓁}
+    : needs.pick-make_adder-returns-then-low-levels_allowed-clause-chosen-goal {𝓁}
 unfolding Chosen
-pick-make_adder-returns-then-high-levels_allowed-clause-chosen known =
+pick-make_adder-returns-then-low-levels_allowed-clause-chosen known =
   let sum = known.add_guessed-sum.ensures in
-  let halves : known.low.result ≤ known.high.result
-    = omega (known.low.is, known.high.is, known.len-width.ensures.value) in
-  let whole : length known.args.a.now ≤ known.low.result + known.high.result
-    = omega (known.low.is, known.high.is, known.len-width.ensures.value) in
-  let deep = sum.depth known.args.ready known.high.result halves whole
+  let halves : known.if-half-width.low ≤ known.if-half-width.low = omega in
+  let whole : length known.args.a.now ≤ known.if-half-width.low + known.if-half-width.low
+    = omega (known.if-width-low.is, known.len-width.ensures.value) in
+  let deep = sum.depth known.args.ready known.if-half-width.low halves whole
     known.requires.standing.0 known.requires.standing.1 known.requires.standing.2 in
   let paid = costs_within sum.cost
-    (omega (known.if-low-gates_allowed.is, known.low.is, known.high.is,
-      known.len-width.ensures.value)) in
+    (omega (known.if-low-gates_allowed.is, known.len-width.ensures.value)) in
   (adds_of_ripple _ _ _ _ _ _ known.requires.width sum.width sum.reads sum.bit sum.level,
-   deep_more _ _ _ _ (omega known.if-high-levels_allowed.is) deep.0,
-   omega (deep.1, known.if-high-levels_allowed.is),
+   deep_more _ _ _ _ (omega known.if-low-levels_allowed.is) deep.0,
+   omega (deep.1, known.if-low-levels_allowed.is),
    paid.0, paid.1, paid.2, paid.3)
 
 pub pick-make_adder-returns-clause-grows {𝓁} : needs.pick-make_adder-returns-clause-grows-goal {𝓁}
