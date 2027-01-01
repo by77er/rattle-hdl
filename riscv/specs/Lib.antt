@@ -1,16 +1,16 @@
 -- What the core's parts say about the words they carry, and what its state means as a machine.
 
 from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, Settled, signal_bits
-from Circuits.Growth use Extends, still_memory, still_signal
+from Circuits.Growth use Extends, still_memory, still_register_on, still_signal
 from Circuits.Expr use Moment, meaning
 from Circuits.Risc use State, address_from, alt, arith, step, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Rattle.hdl.types use circuit-Memory, circuit-Signal
+from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
 from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields, pipeline-Access, pipeline-AccessEnds, pipeline-Carried, pipeline-CarriedEnds,
     pipeline-Back, pipeline-BackEnds, pipeline-Deep, pipeline-DeepEnds, pipeline-Front,
-    pipeline-FrontEnds, pipeline-Fetched, pipeline-Issued
+    pipeline-FrontEnds, pipeline-Fetched, pipeline-FetchedEnds, pipeline-Issued, pipeline-IssuedEnds
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, some
@@ -157,6 +157,32 @@ pub record DrivesBack (c : Circuit) (e : pipeline-BackEnds) : Type 0 where
   pub access : DrivesAccess c e.access
   pub accessing : DrivesCarried c e.accessing
   pub retiring : DrivesCarried c e.retiring
+
+-- What the front's own registers are, said of the three pieces apart, since a function may take only the registers
+-- it drives: a `Next` cannot be dropped.
+pub record EndsFrontParts (d : pipeline-Deep) (place : circuit-Next) (f : pipeline-FetchedEnds)
+    (i : pipeline-IssuedEnds) : Type 0 where
+  pub pc : (place.index ≡ d.pc.index) × (place.bits ≡ 32)
+  pub d_pc : (f.pc.index ≡ d.fetched.pc.index) × (f.pc.bits ≡ 32)
+  pub d_ir : (f.ir.index ≡ d.fetched.ir.index) × (f.ir.bits ≡ 32)
+  pub d_valid : (f.valid.index ≡ d.fetched.valid.index) × (f.valid.bits ≡ 1)
+  pub x_pc : (i.pc.index ≡ d.issued.pc.index) × (i.pc.bits ≡ 32)
+  pub x_ir : (i.ir.index ≡ d.issued.ir.index) × (i.ir.bits ≡ 32)
+  pub x_valid : (i.valid.index ≡ d.issued.valid.index) × (i.valid.bits ≡ 1)
+  pub x_first : (i.first.index ≡ d.issued.first.index) × (i.first.bits ≡ 32)
+  pub x_second : (i.second.index ≡ d.issued.second.index) × (i.second.bits ≡ 32)
+
+pub record DrivesFrontParts (c : Circuit) (place : circuit-Next) (f : pipeline-FetchedEnds)
+    (i : pipeline-IssuedEnds) : Type 0 where
+  pub pc : IsRegisterOn c place.index none 32
+  pub d_pc : IsRegisterOn c f.pc.index none 32
+  pub d_ir : IsRegisterOn c f.ir.index none 32
+  pub d_valid : IsRegisterOn c f.valid.index none 1
+  pub x_pc : IsRegisterOn c i.pc.index none 32
+  pub x_ir : IsRegisterOn c i.ir.index none 32
+  pub x_valid : IsRegisterOn c i.valid.index none 1
+  pub x_first : IsRegisterOn c i.first.index none 32
+  pub x_second : IsRegisterOn c i.second.index none 32
 
 -- The whole of the deeper core's state.
 pub record HasDeep (c : Circuit) (d : pipeline-Deep) (places : ℕ) : Type 0 where
@@ -479,6 +505,43 @@ deep_stays x places more has = record {
   ram = still_memory more has.ram;
   ram_bits = has.ram_bits;
   ram_places = has.ram_places;
+}
+
+-- What says a register is the circuit's travels the same way, which the wiring needs at every step.
+pub drives_carried_stays : {c d : Circuit} (e : pipeline-CarriedEnds)
+    → Extends c d → DrivesCarried c e → DrivesCarried d e
+drives_carried_stays e more has = record {
+  pc = still_register_on more has.pc;
+  ir = still_register_on more has.ir;
+  valid = still_register_on more has.valid;
+  value = still_register_on more has.value;
+  rd = still_register_on more has.rd;
+  writes = still_register_on more has.writes;
+}
+
+pub drives_access_stays : {c d : Circuit} (e : pipeline-AccessEnds)
+    → Extends c d → DrivesAccess c e → DrivesAccess d e
+drives_access_stays e more has = record {
+  address = still_register_on more has.address;
+  written = still_register_on more has.written;
+  strobe = still_register_on more has.strobe;
+  loads = still_register_on more has.loads;
+  stores = still_register_on more has.stores;
+}
+
+pub drives_front_stays : {c d : Circuit} (place : circuit-Next) (f : pipeline-FetchedEnds)
+    (i : pipeline-IssuedEnds)
+    → Extends c d → DrivesFrontParts c place f i → DrivesFrontParts d place f i
+drives_front_stays place f i more has = record {
+  pc = still_register_on more has.pc;
+  d_pc = still_register_on more has.d_pc;
+  d_ir = still_register_on more has.d_ir;
+  d_valid = still_register_on more has.d_valid;
+  x_pc = still_register_on more has.x_pc;
+  x_ir = still_register_on more has.x_ir;
+  x_valid = still_register_on more has.x_valid;
+  x_first = still_register_on more has.x_first;
+  x_second = still_register_on more has.x_second;
 }
 
 pub base_stays : {c d : Circuit} (b : core-Base) (places : ℕ)

@@ -6,9 +6,10 @@ from Circuits.Growth use
     extends_refl, extends_trans, follows_settled, still_clock, still_fits, still_follows, still_made, still_memory,
     still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, fetched_stays, issued_stays
+from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, drives_access_stays,
+    drives_carried_stays, drives_front_stays, fetched_stays, issued_stays
 from Rattle.riscv.specs use base_stays
-from Rattle.riscv.crate.proofs.Cores use fields_stay, kinds_stay
+from Rattle.riscv.crate.proofs.Cores use fields_stay, has_stays, kinds_stay
 use Rattle.riscv.crate.needs as needs
 
 -- The deeper core's own ruleset. The crate's default tactic is left exactly as the two-stage core needs it: adding
@@ -103,3 +104,253 @@ pipeline-goes_to-returns-clause-keeps known =
   , kinds_stay known.args.k whole known.requires.fields.1
   )
 
+
+-- The state is still the circuit's once the front and the middle of the edge are wired.
+pub pipeline-wiring_edges-wiring_back-requires-clause-deep {𝓁} :
+    needs.pipeline-wiring_edges-wiring_back-requires-clause-deep-goal {𝓁}
+pipeline-wiring_edges-wiring_back-requires-clause-deep known =
+  let whole = extends_trans known.memory_words-landed.ensures.grows
+    (extends_trans known.wiring_front.ensures.grows known.wiring_middle.ensures.grows) in
+  deep_stays known.args.d known.args.places whole known.requires.deep
+
+-- The chain through the clock's work. At each step the state, the fields and the registers it was given are still
+-- the circuit's, which is `extends_trans` through that step's own items and a `stays` for each record. None of it
+-- says anything about a RISC-V core; see the handoff's last section on what that costs.
+pub pipeline-wiring_controls-wiring_edges-requires-clause-deep {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-deep-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-deep known =
+  let whole = extends_trans known.away_and_to-away.ensures.grows
+    (extends_trans known.writes_one-any.ensures.grows
+      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+  deep_stays known.args.d known.args.places whole known.requires.deep
+
+pub pipeline-wiring_controls-wiring_edges-requires-clause-fields {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-fields-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-fields known =
+  let whole = extends_trans known.away_and_to-away.ensures.grows
+    (extends_trans known.writes_one-any.ensures.grows
+      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+  fields_stay known.args.mf whole known.requires.fields.3
+
+pub pipeline-wiring_controls-wiring_edges-requires-clause-drives {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-drives-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-drives known =
+  let whole = extends_trans known.away_and_to-away.ensures.grows
+    (extends_trans known.writes_one-any.ensures.grows
+      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+  ( drives_front_stays known.args.pc_end known.args.fetched_ends known.args.issued_ends whole
+      known.requires.drives.0
+  , drives_carried_stays known.args.accessing_ends whole known.requires.drives.1
+  , drives_access_stays known.args.access_ends whole known.requires.drives.2
+  , drives_carried_stays known.args.retiring_ends whole known.requires.drives.3
+  )
+
+pub pipeline-wiring_controls-wiring_edges-requires-clause-words {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-words-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-words known =
+  let whole = extends_trans known.away_and_to-away.ensures.grows
+    (extends_trans known.writes_one-any.ensures.grows
+      (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows)) in
+  ( (still_signal whole known.requires.words.0.0, known.requires.words.0.1)
+  , (still_signal whole known.requires.words.1.0, known.requires.words.1.1)
+  , (still_signal whole known.requires.words.4.0, known.requires.words.4.1)
+  , has_stays known.both-writes.result 1 known.stall_of-stall.ensures.grows known.both-writes.ensures.at
+  , (still_signal whole known.requires.words.5.0, known.requires.words.5.1)
+  , (still_signal whole known.requires.words.6.0, known.requires.words.6.1)
+  , (still_signal whole known.requires.words.7.0, known.requires.words.7.1)
+  , (fields_stay known.args.xf whole known.requires.fields.1).rd
+  )
+
+pub pipeline-wiring_values-wiring_controls-requires-clause-deep {𝓁} : needs.pipeline-wiring_values-wiring_controls-requires-clause-deep-goal {𝓁}
+pipeline-wiring_values-wiring_controls-requires-clause-deep known =
+  let whole = extends_trans known.worked_out-value.ensures.grows
+    (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows) in
+  deep_stays known.args.d known.args.places whole known.requires.deep
+
+pub pipeline-wiring_values-wiring_controls-requires-clause-fields {𝓁} : needs.pipeline-wiring_values-wiring_controls-requires-clause-fields-goal {𝓁}
+pipeline-wiring_values-wiring_controls-requires-clause-fields known =
+  let whole = extends_trans known.worked_out-value.ensures.grows
+    (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows) in
+  ( fields_stay known.args.df whole known.requires.fields.0
+  , fields_stay known.args.xf whole known.requires.fields.1
+  , kinds_stay known.args.xk whole known.requires.fields.2
+  , fields_stay known.args.mf whole known.requires.fields.3
+  )
+
+pub pipeline-wiring_values-wiring_controls-requires-clause-drives {𝓁} : needs.pipeline-wiring_values-wiring_controls-requires-clause-drives-goal {𝓁}
+pipeline-wiring_values-wiring_controls-requires-clause-drives known =
+  let whole = extends_trans known.worked_out-value.ensures.grows
+    (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows) in
+  ( drives_front_stays known.args.pc_end known.args.fetched_ends known.args.issued_ends whole
+      known.requires.drives.0
+  , drives_carried_stays known.args.accessing_ends whole known.requires.drives.1
+  , drives_access_stays known.args.access_ends whole known.requires.drives.2
+  , drives_carried_stays known.args.retiring_ends whole known.requires.drives.3
+  )
+
+pub pipeline-wiring_values-wiring_controls-requires-clause-words {𝓁} : needs.pipeline-wiring_values-wiring_controls-requires-clause-words-goal {𝓁}
+pipeline-wiring_values-wiring_controls-requires-clause-words known =
+  let whole = extends_trans known.worked_out-value.ensures.grows
+    (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows) in
+  ( (still_signal whole known.requires.words.0.0, known.requires.words.0.1)
+  , (still_signal whole known.requires.words.1.0, known.requires.words.1.1)
+  , (still_signal whole known.requires.words.2.0, known.requires.words.2.1)
+  , (still_signal whole known.requires.words.3.0, known.requires.words.3.1)
+  , has_stays known.worked_out-value.result 32
+      (extends_trans known.address_of-address.ensures.grows known.store_parts-strobe.ensures.grows)
+      known.worked_out-value.ensures.at
+  , has_stays known.address_of-address.result 32 known.store_parts-strobe.ensures.grows
+      known.address_of-address.ensures.at
+  , known.store_parts-strobe.ensures.at.1
+  , known.store_parts-strobe.ensures.at.0
+  )
+
+pub pipeline-wiring_reads-wiring_values-requires-clause-deep {𝓁} : needs.pipeline-wiring_reads-wiring_values-requires-clause-deep-goal {𝓁}
+pipeline-wiring_reads-wiring_values-requires-clause-deep known =
+  let whole = extends_trans known.read_now-first.ensures.grows
+    (extends_trans known.read_now-second.ensures.grows
+      (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows)) in
+  deep_stays known.args.d known.args.places whole known.requires.deep
+
+pub pipeline-wiring_reads-wiring_values-requires-clause-fields {𝓁} : needs.pipeline-wiring_reads-wiring_values-requires-clause-fields-goal {𝓁}
+pipeline-wiring_reads-wiring_values-requires-clause-fields known =
+  let whole = extends_trans known.read_now-first.ensures.grows
+    (extends_trans known.read_now-second.ensures.grows
+      (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows)) in
+  ( fields_stay known.args.df whole known.requires.fields.0
+  , fields_stay known.args.xf whole known.requires.fields.1
+  , kinds_stay known.args.xk whole known.requires.fields.2
+  , fields_stay known.args.mf whole known.requires.fields.3
+  )
+
+pub pipeline-wiring_reads-wiring_values-requires-clause-drives {𝓁} : needs.pipeline-wiring_reads-wiring_values-requires-clause-drives-goal {𝓁}
+pipeline-wiring_reads-wiring_values-requires-clause-drives known =
+  let whole = extends_trans known.read_now-first.ensures.grows
+    (extends_trans known.read_now-second.ensures.grows
+      (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows)) in
+  ( drives_front_stays known.args.pc_end known.args.fetched_ends known.args.issued_ends whole
+      known.requires.drives.0
+  , drives_carried_stays known.args.accessing_ends whole known.requires.drives.1
+  , drives_access_stays known.args.access_ends whole known.requires.drives.2
+  , drives_carried_stays known.args.retiring_ends whole known.requires.drives.3
+  )
+
+pub pipeline-wiring_reads-wiring_values-requires-clause-words {𝓁} : needs.pipeline-wiring_reads-wiring_values-requires-clause-words-goal {𝓁}
+pipeline-wiring_reads-wiring_values-requires-clause-words known =
+  let whole = extends_trans known.read_now-first.ensures.grows
+    (extends_trans known.read_now-second.ensures.grows
+      (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows)) in
+  ( has_stays known.read_now-first.result 32
+      (extends_trans known.read_now-second.ensures.grows
+        (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows))
+      known.read_now-first.ensures.at
+  , has_stays known.read_now-second.result 32
+      (extends_trans known.forwarded-a.ensures.grows known.forwarded-b.ensures.grows)
+      known.read_now-second.ensures.at
+  , has_stays known.forwarded-a.result 32 known.forwarded-b.ensures.grows known.forwarded-a.ensures.at
+  , known.forwarded-b.ensures.at
+  )
+
+pub pipeline-deep_wiring-wiring_reads-requires-clause-deep {𝓁} : needs.pipeline-deep_wiring-wiring_reads-requires-clause-deep-goal {𝓁}
+pipeline-deep_wiring-wiring_reads-requires-clause-deep known =
+  let whole = extends_trans known.fields_of-df.ensures.grows
+    (extends_trans known.fields_of-xf.ensures.grows
+      (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows)) in
+  deep_stays known.args.d known.args.places whole known.requires.deep
+
+pub pipeline-deep_wiring-wiring_reads-requires-clause-fields {𝓁} :
+    needs.pipeline-deep_wiring-wiring_reads-requires-clause-fields-goal {𝓁}
+pipeline-deep_wiring-wiring_reads-requires-clause-fields known =
+  ( fields_stay known.fields_of-df.result
+      (extends_trans known.fields_of-xf.ensures.grows
+        (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows))
+      known.fields_of-df.ensures.at
+  , fields_stay known.fields_of-xf.result
+      (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows)
+      known.fields_of-xf.ensures.at
+  , kinds_stay known.kinds-xk.result known.fields_of-mf.ensures.grows known.kinds-xk.ensures.at
+  , known.fields_of-mf.ensures.at
+  )
+
+pub pipeline-deep_wiring-wiring_reads-requires-clause-drives {𝓁} :
+    needs.pipeline-deep_wiring-wiring_reads-requires-clause-drives-goal {𝓁}
+pipeline-deep_wiring-wiring_reads-requires-clause-drives known =
+  let whole = extends_trans known.fields_of-df.ensures.grows
+    (extends_trans known.fields_of-xf.ensures.grows
+      (extends_trans known.kinds-xk.ensures.grows known.fields_of-mf.ensures.grows)) in
+  let drives = known.requires.drives in
+  ( record {
+      pc = still_register_on whole drives.pc;
+      d_pc = still_register_on whole drives.d_pc;
+      d_ir = still_register_on whole drives.d_ir;
+      d_valid = still_register_on whole drives.d_valid;
+      x_pc = still_register_on whole drives.x_pc;
+      x_ir = still_register_on whole drives.x_ir;
+      x_valid = still_register_on whole drives.x_valid;
+      x_first = still_register_on whole drives.x_first;
+      x_second = still_register_on whole drives.x_second;
+    }
+  , drives_carried_stays known.args.ends.accessing whole drives.accessing
+  , drives_access_stays known.args.ends.access whole drives.access
+  , drives_carried_stays known.args.ends.retiring whole drives.retiring
+  )
+
+pub pipeline-deep_wiring-fields_of-mf-requires-clause-ir {𝓁} : needs.pipeline-deep_wiring-fields_of-mf-requires-clause-ir-goal {𝓁}
+pipeline-deep_wiring-fields_of-mf-requires-clause-ir known =
+  let whole = extends_trans known.fields_of-df.ensures.grows
+    (extends_trans known.fields_of-xf.ensures.grows known.kinds-xk.ensures.grows) in
+  (still_signal whole known.requires.deep.accessing.ir.0, known.requires.deep.accessing.ir.1)
+
+-- And what the memories hold when the circuit is made, once the wiring is there as well.
+pub pipeline-deep-returns-clause-made {𝓁} : needs.pipeline-deep-returns-clause-made-goal {𝓁}
+pipeline-deep-returns-clause-made known = λ now made.
+  known.deep_state-d.ensures.made now (still_made known.deep_wiring.ensures.grows made)
+
+-- The fields, said as the record: `decode::fields` gives twenty-two equalities in a row and `HasFields` wants them
+-- in eleven pairs.
+pub pipeline-fields_of-returns-clause-at {𝓁} : needs.pipeline-fields_of-returns-clause-at-goal {𝓁}
+pipeline-fields_of-returns-clause-at known =
+  let at = known.fields.ensures.at in
+  record {
+    opcode = (at.0, at.1);
+    rd = (at.2, at.3);
+    funct3 = (at.4, at.5);
+    rs1 = (at.6, at.7);
+    rs2 = (at.8, at.9);
+    alt = (at.10, at.11);
+    imm_i = (at.12, at.13);
+    imm_s = (at.14, at.15);
+    imm_b = (at.16, at.17);
+    imm_u = (at.18, at.19);
+    imm_j = (at.20, at.21);
+  }
+
+-- What the interlock and the edge are handed, once execute's own wires are in the circuit.
+pub pipeline-wiring_controls-stall_of-stall-requires-clause-flags {𝓁} :
+    needs.pipeline-wiring_controls-stall_of-stall-requires-clause-flags-goal {𝓁}
+pipeline-wiring_controls-stall_of-stall-requires-clause-flags known =
+  let whole = extends_trans known.away_and_to-away.ensures.grows
+    (extends_trans known.writes_one-any.ensures.grows known.both-writes.ensures.grows) in
+  ( known.both-writes.ensures.at
+  , (still_signal whole known.requires.deep.fetched.valid.0, known.requires.deep.fetched.valid.1)
+  )
+
+pub pipeline-wiring_controls-wiring_edges-requires-clause-flags {𝓁} :
+    needs.pipeline-wiring_controls-wiring_edges-requires-clause-flags-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-flags known =
+  let after = extends_trans known.writes_one-any.ensures.grows
+    (extends_trans known.both-writes.ensures.grows known.stall_of-stall.ensures.grows) in
+  let whole = extends_trans known.away_and_to-away.ensures.grows after in
+  let kinds = kinds_stay known.args.xk whole known.requires.fields.2 in
+  ( known.stall_of-stall.ensures.at
+  , (still_signal after known.away_and_to-away.ensures.at.0.0, known.away_and_to-away.ensures.at.0.1)
+  , (still_signal after known.away_and_to-away.ensures.at.1.0, known.away_and_to-away.ensures.at.1.1)
+  , kinds.load
+  , kinds.store
+  )
+
+-- The two stages that can forward are still the circuit's when the second operand asks for them.
+pub pipeline-wiring_reads-forwarded-b-requires-clause-stages {𝓁} :
+    needs.pipeline-wiring_reads-forwarded-b-requires-clause-stages-goal {𝓁}
+pipeline-wiring_reads-forwarded-b-requires-clause-stages known =
+  let whole = extends_trans known.read_now-first.ensures.grows
+    (extends_trans known.read_now-second.ensures.grows known.forwarded-a.ensures.grows) in
+  ( carried_stays known.args.d.accessing whole known.requires.deep.accessing
+  , carried_stays known.args.d.retiring whole known.requires.deep.retiring
+  )

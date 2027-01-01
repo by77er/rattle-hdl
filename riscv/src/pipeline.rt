@@ -13,8 +13,8 @@
 use crate::core::{Kinds, kinds};
 use crate::decode::{Fields, arith, branches, fields};
 use hdl::circuit::{Circuit, Memory, Next, Port, Signal};
-use hdl::connect::{bit, repeated, widened_signed};
-use hdl::expr::{and, equal, join, left, lit, mux, or, plus, right, slice};
+use hdl::connect::{bit, repeated, widened, widened_signed};
+use hdl::expr::{and, equal, join, left, lit, mux, or, plus, read, right, slice};
 
 ghost { from native.List use get_or };
 ghost { use Circuits.Circuit as logic };
@@ -359,6 +359,25 @@ pub fn deep_state(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> (Dee
     )
 }
 
+/// Two bits that must both be on. A wire of its own, so that its width is settled here and not at every caller.
+fn both(circuit: &mut Circuit, name: &str, a: Signal, b: Signal) -> Signal
+    requires bits { specs.Has circuit.old a 1 × specs.Has circuit.old b 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 1 }
+{
+    circuit.wire(name, and(a.get(), b.get()))
+}
+
+/// The fields of an instruction, said as the record the rest of this file asks for. `decode::fields` gives them as
+/// a run of twenty-two equalities instead, which every caller would otherwise have to put back together.
+fn fields_of(circuit: &mut Circuit, ir: Signal) -> Fields
+    requires ir { specs.Has circuit.old ir 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.HasFields circuit.new result }
+{
+    fields(circuit, ir)
+}
+
 /// Whether a stage that has not written yet holds a newer word for a register than the file does.
 fn hits(circuit: &mut Circuit, which: Signal, stage: Carried) -> Signal
     requires which { specs.Has circuit.old which 5 }
@@ -496,3 +515,888 @@ fn goes_to(circuit: &mut Circuit, pc: Signal, f: Fields, k: Kinds, address: Sign
     let even = circuit.wire("jump_even", join(slice(address.get(), 1, 31), lit(1, 0)));
     circuit.wire("goes_to", mux(k.jalr.get(), even.get(), target.get()))
 }
+
+/// The byte and the halfword the word from the memory holds at that address.
+fn aligned_parts(circuit: &mut Circuit, address: Signal, held: Signal) -> (Signal, Signal)
+    requires words { specs.Has circuit.old address 32 × specs.Has circuit.old held 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 8 × specs.Has circuit.new result.1 16 }
+{
+    let amount = circuit.wire("byte_place", join(slice(address.get(), 0, 2), lit(3, 0)));
+    let lined = circuit.wire("lined_up", right(held.get(), amount.get()));
+    let byte = circuit.wire("load_byte", slice(lined.get(), 0, 8));
+    let half = circuit.wire("load_half", slice(lined.get(), 0, 16));
+    (byte, half)
+}
+
+/// Which reading of it the load asks for: a byte or a halfword, with or without its sign carried up, or the word.
+fn load_choice(circuit: &mut Circuit, f: Fields, held: Signal, byte: Signal, half: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires words {
+        specs.Has circuit.old held 32 × specs.Has circuit.old byte 8 × specs.Has circuit.old half 16
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let wide_byte = circuit.wire("signed_byte", widened_signed(byte, 32));
+    let wide_half = circuit.wire("signed_half", widened_signed(half, 32));
+    let unsigned_half = circuit.wire("plain_half", widened(half.get(), 32));
+    let unsigned_byte = circuit.wire("plain_byte", widened(byte.get(), 32));
+    load_picked(circuit, f, held, unsigned_byte, unsigned_half, wide_byte, wide_half)
+}
+
+/// The five readings, by the three bits that say which.
+fn load_picked(
+    circuit: &mut Circuit,
+    f: Fields,
+    held: Signal,
+    plain_byte: Signal,
+    plain_half: Signal,
+    wide_byte: Signal,
+    wide_half: Signal,
+) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires words {
+        specs.Has circuit.old held 32 × specs.Has circuit.old plain_byte 32
+        × specs.Has circuit.old plain_half 32 × specs.Has circuit.old wide_byte 32
+        × specs.Has circuit.old wide_half 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let or_word = circuit.wire(
+        "or_word",
+        mux(equal(f.funct3.get(), lit(3, 5)), plain_half.get(), held.get()),
+    );
+    let or_half = circuit.wire(
+        "or_half",
+        mux(equal(f.funct3.get(), lit(3, 4)), plain_byte.get(), or_word.get()),
+    );
+    let or_byte = circuit.wire(
+        "or_byte",
+        mux(equal(f.funct3.get(), lit(3, 1)), wide_half.get(), or_half.get()),
+    );
+    circuit.wire(
+        "landed",
+        mux(equal(f.funct3.get(), lit(3, 0)), wide_byte.get(), or_byte.get()),
+    )
+}
+
+/// The word a load takes out of the word the memory gave back.
+fn loaded_word(circuit: &mut Circuit, f: Fields, address: Signal, held: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires words { specs.Has circuit.old address 32 × specs.Has circuit.old held 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let (byte, half) = aligned_parts(circuit, address, held);
+    load_choice(circuit, f, held, byte, half)
+}
+
+/// The word a store offers the memory, with its byte or halfword repeated so that the strobe alone says where it
+/// lands, and which bytes of the word it writes.
+fn store_parts(circuit: &mut Circuit, f: Fields, address: Signal, second: Signal) -> (Signal, Signal)
+    requires fields { specs.HasFields circuit.old f }
+    requires words { specs.Has circuit.old address 32 × specs.Has circuit.old second 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 4 × specs.Has circuit.new result.1 32 }
+{
+    let byte = circuit.wire("store_byte", slice(second.get(), 0, 8));
+    let half = circuit.wire("store_half", slice(second.get(), 0, 16));
+    let strobe = store_strobe(circuit, f, address);
+    let word = store_word(circuit, f, byte, half, second);
+    (strobe, word)
+}
+
+/// Which bytes of the word a store writes.
+fn store_strobe(circuit: &mut Circuit, f: Fields, address: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires address { specs.Has circuit.old address 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 4 }
+{
+    let one = circuit.wire("strobe_byte", left(lit(4, 1), slice(address.get(), 0, 2)));
+    let two = circuit.wire("strobe_half", left(lit(4, 3), slice(address.get(), 0, 2)));
+    let or_word = circuit.wire("strobe_or_word", mux(equal(f.funct3.get(), lit(3, 1)), two.get(), lit(4, 15)));
+    circuit.wire("strobe", mux(equal(f.funct3.get(), lit(3, 0)), one.get(), or_word.get()))
+}
+
+/// The word it offers, the byte or the halfword repeated across it.
+fn store_word(circuit: &mut Circuit, f: Fields, byte: Signal, half: Signal, second: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f }
+    requires words {
+        specs.Has circuit.old byte 8 × specs.Has circuit.old half 16 × specs.Has circuit.old second 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let fours = circuit.wire("store_fours", repeated(byte, 4));
+    let twos = circuit.wire("store_twos", repeated(half, 2));
+    let or_word = circuit.wire("store_or_word", mux(equal(f.funct3.get(), lit(3, 1)), twos.get(), second.get()));
+    circuit.wire("store_offered", mux(equal(f.funct3.get(), lit(3, 0)), fours.get(), or_word.get()))
+}
+
+/// The word that goes back to the memory: the bytes the strobe asks for from the store, the rest as they were.
+fn store_merged(circuit: &mut Circuit, strobe: Signal, word: Signal, held: Signal) -> Signal
+    requires words {
+        specs.Has circuit.old strobe 4 × specs.Has circuit.old word 32 × specs.Has circuit.old held 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let high = circuit.wire(
+        "merge_high",
+        join(
+            mux(bit(strobe.get(), 3), slice(word.get(), 24, 8), slice(held.get(), 24, 8)),
+            mux(bit(strobe.get(), 2), slice(word.get(), 16, 8), slice(held.get(), 16, 8)),
+        ),
+    );
+    let low = circuit.wire(
+        "merge_low",
+        join(
+            mux(bit(strobe.get(), 1), slice(word.get(), 8, 8), slice(held.get(), 8, 8)),
+            mux(bit(strobe.get(), 0), slice(word.get(), 0, 8), slice(held.get(), 0, 8)),
+        ),
+    );
+    circuit.wire("merged", join(high.get(), low.get()))
+}
+
+/// Whether the front of the core is held back for a clock: execute holds a load, and decode holds an instruction
+/// that wants the register it is loading into. One bubble is enough, since the word is in the writeback stage by
+/// the time that instruction reaches execute.
+fn holds_back(circuit: &mut Circuit, loading: Signal, x_rd: Signal, d_valid: Signal, rs1: Signal, rs2: Signal)
+    -> Signal
+    requires flags { specs.Has circuit.old loading 1 × specs.Has circuit.old d_valid 1 }
+    requires names {
+        specs.Has circuit.old x_rd 5 × specs.Has circuit.old rs1 5 × specs.Has circuit.old rs2 5
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 1 }
+{
+    let first = circuit.wire("wants_rs1", equal(x_rd.get(), rs1.get()));
+    let second = circuit.wire("wants_rs2", equal(x_rd.get(), rs2.get()));
+    let wanted = circuit.wire("wants_it", or(first.get(), second.get()));
+    let live = circuit.wire("load_ahead", and(loading.get(), d_valid.get()));
+    circuit.wire("holds_back", and(live.get(), wanted.get()))
+}
+
+/// Where the next instruction is read from on the next clock: the target of a jump or a taken branch, where it is
+/// held back the same place again, and four on otherwise.
+fn step_pc(circuit: &mut Circuit, pc: Signal, pc_end: Next, stall: Signal, away: Signal, to: Signal) -> ()
+    requires pc { specs.Has circuit.old pc 32 }
+    requires flags { specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 × specs.Has circuit.old to 32 }
+    requires ends { logic.IsRegisterOn circuit.old pc_end.index None 32 × pc_end.bits ≡ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let ahead = circuit.wire("pc_ahead", plus(pc.get(), lit(32, 4)));
+    let kept = circuit.wire("pc_kept", mux(stall.get(), pc.get(), ahead.get()));
+    circuit.drive(pc_end, mux(away.get(), to.get(), kept.get()));
+}
+
+/// What the fetch stage hands the decode stage on the next clock: the instruction at `pc`, or what it held where
+/// the core is held back, or a bubble where a jump has thrown it away.
+fn step_fetched(
+    circuit: &mut Circuit,
+    pc: Signal,
+    ram: Memory,
+    fetched: Fetched,
+    ends: FetchedEnds,
+    stall: Signal,
+    away: Signal,
+    places: u32,
+) -> ()
+    requires pc { specs.Has circuit.old pc 32 }
+    requires ram { logic.IsMemory circuit.old ram.index 32 places × ram.bits ≡ 32 × ram.places ≡ places }
+    requires fetched { specs.HasFetched circuit.old fetched }
+    requires flags { specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 }
+    requires ends {
+        logic.IsRegisterOn circuit.old ends.pc.index None 32 × ends.pc.bits ≡ 32
+        × logic.IsRegisterOn circuit.old ends.ir.index None 32 × ends.ir.bits ≡ 32
+        × logic.IsRegisterOn circuit.old ends.valid.index None 1 × ends.valid.bits ≡ 1
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let word = circuit.wire("fetched_word", read(32, ram.index, slice(pc.get(), 2, places)));
+    let on = circuit.wire("d_on", mux(away.get(), lit(1, 0), lit(1, 1)));
+    circuit.drive(ends.pc, mux(stall.get(), fetched.pc.get(), pc.get()));
+    circuit.drive(ends.ir, mux(stall.get(), fetched.ir.get(), word.get()));
+    circuit.drive(ends.valid, mux(stall.get(), fetched.valid.get(), on.get()));
+}
+
+/// What the decode stage hands execute of the instruction itself, or a bubble where the core is held back or a
+/// jump has thrown it away.
+fn step_issued(
+    circuit: &mut Circuit,
+    fetched: Fetched,
+    pc_end: Next,
+    ir_end: Next,
+    valid_end: Next,
+    stall: Signal,
+    away: Signal,
+) -> ()
+    requires fetched { specs.HasFetched circuit.old fetched }
+    requires flags { specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 }
+    requires ends {
+        logic.IsRegisterOn circuit.old pc_end.index None 32 × pc_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old ir_end.index None 32 × ir_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let bubble = circuit.wire("x_bubble", or(stall.get(), away.get()));
+    let on = circuit.wire("x_on", mux(bubble.get(), lit(1, 0), fetched.valid.get()));
+    circuit.drive(pc_end, fetched.pc.get());
+    circuit.drive(ir_end, fetched.ir.get());
+    circuit.drive(valid_end, on.get());
+}
+
+/// And the two words it read out of the register file.
+fn step_issued_words(circuit: &mut Circuit, first_end: Next, second_end: Next, first: Signal, second: Signal) -> ()
+    requires words { specs.Has circuit.old first 32 × specs.Has circuit.old second 32 }
+    requires ends {
+        logic.IsRegisterOn circuit.old first_end.index None 32 × first_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old second_end.index None 32 × second_end.bits ≡ 32
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(first_end, first.get());
+    circuit.drive(second_end, second.get());
+}
+
+/// What execute hands the memory stage of the instruction itself.
+fn step_accessing(
+    circuit: &mut Circuit,
+    issued: Issued,
+    pc_end: Next,
+    ir_end: Next,
+    valid_end: Next,
+    rd: Signal,
+) -> ()
+    requires issued { specs.HasIssued circuit.old issued }
+    requires rd { specs.Has circuit.old rd 5 }
+    requires ends {
+        logic.IsRegisterOn circuit.old pc_end.index None 32 × pc_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old ir_end.index None 32 × ir_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(pc_end, issued.pc.get());
+    circuit.drive(ir_end, issued.ir.get());
+    circuit.drive(valid_end, issued.valid.get());
+}
+
+/// And what it worked out: the word for the register, which register, and whether it writes one at all. Only a
+/// real instruction writes anything.
+fn step_accessing_value(
+    circuit: &mut Circuit,
+    value_end: Next,
+    rd_end: Next,
+    writes_end: Next,
+    value: Signal,
+    rd: Signal,
+    writes: Signal,
+) -> ()
+    requires words {
+        specs.Has circuit.old value 32 × specs.Has circuit.old rd 5 × specs.Has circuit.old writes 1
+    }
+    requires ends {
+        logic.IsRegisterOn circuit.old value_end.index None 32 × value_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old rd_end.index None 5 × rd_end.bits ≡ 5
+        × logic.IsRegisterOn circuit.old writes_end.index None 1 × writes_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(value_end, value.get());
+    circuit.drive(rd_end, rd.get());
+    circuit.drive(writes_end, writes.get());
+}
+
+/// And what the memory stage is to do: the address, the word a store offers and the bytes it writes.
+fn step_access(
+    circuit: &mut Circuit,
+    address_end: Next,
+    written_end: Next,
+    strobe_end: Next,
+    address: Signal,
+    written: Signal,
+    strobe: Signal,
+) -> ()
+    requires words {
+        specs.Has circuit.old address 32 × specs.Has circuit.old written 32 × specs.Has circuit.old strobe 4
+    }
+    requires ends {
+        logic.IsRegisterOn circuit.old address_end.index None 32 × address_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old written_end.index None 32 × written_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old strobe_end.index None 4 × strobe_end.bits ≡ 4
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(address_end, address.get());
+    circuit.drive(written_end, written.get());
+    circuit.drive(strobe_end, strobe.get());
+}
+
+/// And whether it is a load or a store, which only a real instruction is.
+fn step_access_kind(
+    circuit: &mut Circuit,
+    loads_end: Next,
+    stores_end: Next,
+    valid: Signal,
+    loads: Signal,
+    stores: Signal,
+) -> ()
+    requires flags {
+        specs.Has circuit.old valid 1 × specs.Has circuit.old loads 1 × specs.Has circuit.old stores 1
+    }
+    requires ends {
+        logic.IsRegisterOn circuit.old loads_end.index None 1 × loads_end.bits ≡ 1
+        × logic.IsRegisterOn circuit.old stores_end.index None 1 × stores_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(loads_end, and(loads.get(), valid.get()));
+    circuit.drive(stores_end, and(stores.get(), valid.get()));
+}
+
+/// What the memory stage hands the writeback stage: the instruction, and the word for its register, which for a
+/// load is the word the memory gave back.
+fn step_retiring(
+    circuit: &mut Circuit,
+    accessing: Carried,
+    pc_end: Next,
+    ir_end: Next,
+    valid_end: Next,
+) -> ()
+    requires accessing { specs.HasCarried circuit.old accessing }
+    requires ends {
+        logic.IsRegisterOn circuit.old pc_end.index None 32 × pc_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old ir_end.index None 32 × ir_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(pc_end, accessing.pc.get());
+    circuit.drive(ir_end, accessing.ir.get());
+    circuit.drive(valid_end, accessing.valid.get());
+}
+
+/// And the word itself, with which register it goes to.
+fn step_retiring_value(
+    circuit: &mut Circuit,
+    accessing: Carried,
+    access: Access,
+    value_end: Next,
+    rd_end: Next,
+    writes_end: Next,
+    landed: Signal,
+) -> ()
+    requires accessing { specs.HasCarried circuit.old accessing × specs.HasAccess circuit.old access }
+    requires landed { specs.Has circuit.old landed 32 }
+    requires ends {
+        logic.IsRegisterOn circuit.old value_end.index None 32 × value_end.bits ≡ 32
+        × logic.IsRegisterOn circuit.old rd_end.index None 5 × rd_end.bits ≡ 5
+        × logic.IsRegisterOn circuit.old writes_end.index None 1 × writes_end.bits ≡ 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    circuit.drive(value_end, mux(access.loads.get(), landed.get(), accessing.value.get()));
+    circuit.drive(rd_end, accessing.rd.get());
+    circuit.drive(writes_end, accessing.writes.get());
+}
+
+/// What a store puts back into the memory, on the edge of the memory stage.
+fn step_ram(
+    circuit: &mut Circuit,
+    port: Port,
+    accessing: Carried,
+    access: Access,
+    merged: Signal,
+    places: u32,
+) -> ()
+    requires accessing { specs.HasCarried circuit.old accessing × specs.HasAccess circuit.old access }
+    requires merged { specs.Has circuit.old merged 32 }
+    requires port {
+        logic.IsMemoryOn circuit.old port.index None 32 places × port.bits ≡ 32 × port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let on = circuit.wire("ram_writing", and(access.stores.get(), accessing.valid.get()));
+    circuit.write(port, on.get(), slice(access.address.get(), 2, places), merged.get());
+}
+
+/// The register the instruction writes, on the edge of the writeback stage.
+fn step_regs(circuit: &mut Circuit, port: Port, retiring: Carried) -> ()
+    requires retiring { specs.HasCarried circuit.old retiring }
+    requires port { logic.IsMemoryOn circuit.old port.index None 32 5 × port.bits ≡ 32 × port.places ≡ 5 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let on = circuit.wire("reg_writing", and(retiring.writes.get(), retiring.valid.get()));
+    circuit.write(port, on.get(), retiring.rd.get(), retiring.value.get());
+}
+
+/// The address a load or a store lands at: the first register and the instruction's own immediate.
+fn address_of(circuit: &mut Circuit, f: Fields, k: Kinds, a: Signal) -> Signal
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires a { specs.Has circuit.old a 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 32 }
+{
+    let offset = circuit.wire("x_offset", mux(k.store.get(), f.imm_s.get(), f.imm_i.get()));
+    circuit.wire("x_address", plus(a.get(), offset.get()))
+}
+
+/// Whether this clock's execute sends the core somewhere else, and where. A bubble sends it nowhere.
+fn away_and_to(
+    circuit: &mut Circuit,
+    pc: Signal,
+    f: Fields,
+    k: Kinds,
+    a: Signal,
+    b: Signal,
+    address: Signal,
+    valid: Signal,
+) -> (Signal, Signal)
+    requires pc { specs.Has circuit.old pc 32 }
+    requires fields { specs.HasFields circuit.old f × specs.HasKinds circuit.old k }
+    requires words {
+        specs.Has circuit.old a 32 × specs.Has circuit.old b 32 × specs.Has circuit.old address 32
+        × specs.Has circuit.old valid 1
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 1 × specs.Has circuit.new result.1 32 }
+{
+    let any = goes_away(circuit, f, k, a, b);
+    let to = goes_to(circuit, pc, f, k, address);
+    let away = circuit.wire("away_now", and(any.get(), valid.get()));
+    (away, to)
+}
+
+/// Whether the front of the core waits a clock for a load's word.
+fn stall_of(
+    circuit: &mut Circuit,
+    k: Kinds,
+    x_rd: Signal,
+    writes: Signal,
+    d_valid: Signal,
+    rs1: Signal,
+    rs2: Signal,
+) -> Signal
+    requires kinds { specs.HasKinds circuit.old k }
+    requires flags { specs.Has circuit.old writes 1 × specs.Has circuit.old d_valid 1 }
+    requires names {
+        specs.Has circuit.old x_rd 5 × specs.Has circuit.old rs1 5 × specs.Has circuit.old rs2 5
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result 1 }
+{
+    let loading = circuit.wire("x_loading", and(k.load.get(), writes.get()));
+    holds_back(circuit, loading, x_rd, d_valid, rs1, rs2)
+}
+
+/// What the memory stage works out: the word a load takes, and the word a store puts back.
+fn memory_words(circuit: &mut Circuit, d: Deep, mf: Fields, places: u32) -> (Signal, Signal)
+    requires deep { specs.HasDeep circuit.old d places }
+    requires fields { specs.HasFields circuit.old mf }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.Has circuit.new result.0 32 × specs.Has circuit.new result.1 32 }
+{
+    let held = circuit.wire("m_word", read(32, d.ram.index, slice(d.access.address.get(), 2, places)));
+    let landed = loaded_word(circuit, mf, d.access.address, held);
+    let merged = store_merged(circuit, d.access.strobe, d.access.written, held);
+    (landed, merged)
+}
+
+/// What the clock's edge does to the front of the core.
+fn wiring_front(
+    circuit: &mut Circuit,
+    d: Deep,
+    pc_end: Next,
+    fetched_ends: FetchedEnds,
+    issued_ends: IssuedEnds,
+    first: Signal,
+    second: Signal,
+    stall: Signal,
+    away: Signal,
+    to: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires words { specs.Has circuit.old first 32 × specs.Has circuit.old second 32 }
+    requires flags {
+        specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 × specs.Has circuit.old to 32
+    }
+    requires ends { specs.EndsFrontParts d pc_end fetched_ends issued_ends }
+    requires drives { specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let IssuedEnds { pc: x_pc, ir: x_ir, valid: x_valid, first: x_first, second: x_second } = issued_ends;
+    step_pc(circuit, d.pc, pc_end, stall, away, to);
+    step_fetched(circuit, d.pc, d.ram, d.fetched, fetched_ends, stall, away, places);
+    step_issued(circuit, d.fetched, x_pc, x_ir, x_valid, stall, away);
+    step_issued_words(circuit, x_first, x_second, first, second);
+}
+
+/// And to what execute hands on.
+fn wiring_middle(
+    circuit: &mut Circuit,
+    d: Deep,
+    accessing_ends: CarriedEnds,
+    access_ends: AccessEnds,
+    value: Signal,
+    rd: Signal,
+    writes: Signal,
+    address: Signal,
+    written: Signal,
+    strobe: Signal,
+    loads: Signal,
+    stores: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires words {
+        specs.Has circuit.old value 32 × specs.Has circuit.old rd 5 × specs.Has circuit.old writes 1
+        × specs.Has circuit.old address 32 × specs.Has circuit.old written 32 × specs.Has circuit.old strobe 4
+        × specs.Has circuit.old loads 1 × specs.Has circuit.old stores 1
+    }
+    requires ends {
+        specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
+    }
+    requires drives {
+        specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
+    }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let CarriedEnds { pc, ir, valid, value: value_end, rd: rd_end, writes: writes_end } = accessing_ends;
+    let AccessEnds { address: address_end, written: written_end, strobe: strobe_end, loads: loads_end,
+        stores: stores_end } = access_ends;
+    step_accessing(circuit, d.issued, pc, ir, valid, rd);
+    step_accessing_value(circuit, value_end, rd_end, writes_end, value, rd, writes);
+    step_access(circuit, address_end, written_end, strobe_end, address, written, strobe);
+    step_access_kind(circuit, loads_end, stores_end, d.issued.valid, loads, stores);
+}
+
+/// And to what the memory stage hands on, the two memories with it.
+fn wiring_back(
+    circuit: &mut Circuit,
+    d: Deep,
+    retiring_ends: CarriedEnds,
+    regs_port: Port,
+    ram_port: Port,
+    landed: Signal,
+    merged: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires words { specs.Has circuit.old landed 32 × specs.Has circuit.old merged 32 }
+    requires ends { specs.EndsCarried d.retiring retiring_ends }
+    requires drives { specs.DrivesCarried circuit.old retiring_ends }
+    requires ports {
+        logic.IsMemoryOn circuit.old regs_port.index None 32 5 × regs_port.bits ≡ 32 × regs_port.places ≡ 5
+        × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
+        × ram_port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let CarriedEnds { pc, ir, valid, value: value_end, rd: rd_end, writes: writes_end } = retiring_ends;
+    step_retiring(circuit, d.accessing, pc, ir, valid);
+    step_retiring_value(circuit, d.accessing, d.access, value_end, rd_end, writes_end, landed);
+    step_ram(circuit, ram_port, d.accessing, d.access, merged, places);
+    step_regs(circuit, regs_port, d.retiring);
+}
+
+/// Everything the clock's edge does, once this clock's work is in hand.
+fn wiring_edges(
+    circuit: &mut Circuit,
+    d: Deep,
+    mf: Fields,
+    pc_end: Next,
+    fetched_ends: FetchedEnds,
+    issued_ends: IssuedEnds,
+    accessing_ends: CarriedEnds,
+    access_ends: AccessEnds,
+    retiring_ends: CarriedEnds,
+    regs_port: Port,
+    ram_port: Port,
+    first: Signal,
+    second: Signal,
+    value: Signal,
+    writes: Signal,
+    address: Signal,
+    written: Signal,
+    strobe: Signal,
+    stall: Signal,
+    away: Signal,
+    to: Signal,
+    rd: Signal,
+    loads: Signal,
+    stores: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires fields { specs.HasFields circuit.old mf }
+    requires words {
+        specs.Has circuit.old first 32 × specs.Has circuit.old second 32 × specs.Has circuit.old value 32
+        × specs.Has circuit.old writes 1 × specs.Has circuit.old address 32 × specs.Has circuit.old written 32
+        × specs.Has circuit.old strobe 4 × specs.Has circuit.old rd 5
+    }
+    requires flags {
+        specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 × specs.Has circuit.old to 32
+        × specs.Has circuit.old loads 1 × specs.Has circuit.old stores 1
+    }
+    requires ends {
+        specs.EndsFrontParts d pc_end fetched_ends issued_ends
+        × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
+        × specs.EndsCarried d.retiring retiring_ends
+    }
+    requires drives {
+        specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends
+        × specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
+        × specs.DrivesCarried circuit.old retiring_ends
+    }
+    requires ports {
+        logic.IsMemoryOn circuit.old regs_port.index None 32 5 × regs_port.bits ≡ 32 × regs_port.places ≡ 5
+        × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
+        × ram_port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let (landed, merged) = memory_words(circuit, d, mf, places);
+    wiring_front(circuit, d, pc_end, fetched_ends, issued_ends, first, second, stall, away, to, places);
+    wiring_middle(
+        circuit, d, accessing_ends, access_ends, value, rd, writes, address, written, strobe, loads, stores,
+        places,
+    );
+    wiring_back(circuit, d, retiring_ends, regs_port, ram_port, landed, merged, places);
+}
+
+/// Where the core goes next and whether the front waits, and then the edge itself.
+fn wiring_controls(
+    circuit: &mut Circuit,
+    d: Deep,
+    df: Fields,
+    xf: Fields,
+    xk: Kinds,
+    mf: Fields,
+    pc_end: Next,
+    fetched_ends: FetchedEnds,
+    issued_ends: IssuedEnds,
+    accessing_ends: CarriedEnds,
+    access_ends: AccessEnds,
+    retiring_ends: CarriedEnds,
+    regs_port: Port,
+    ram_port: Port,
+    first: Signal,
+    second: Signal,
+    a: Signal,
+    b: Signal,
+    value: Signal,
+    address: Signal,
+    written: Signal,
+    strobe: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires fields {
+        specs.HasFields circuit.old df × specs.HasFields circuit.old xf × specs.HasKinds circuit.old xk
+        × specs.HasFields circuit.old mf
+    }
+    requires ends {
+        specs.EndsFrontParts d pc_end fetched_ends issued_ends
+        × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
+        × specs.EndsCarried d.retiring retiring_ends
+    }
+    requires drives {
+        specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends
+        × specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
+        × specs.DrivesCarried circuit.old retiring_ends
+    }
+    requires ports {
+        logic.IsMemoryOn circuit.old regs_port.index None 32 5 × regs_port.bits ≡ 32 × regs_port.places ≡ 5
+        × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
+        × ram_port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+    requires words {
+        specs.Has circuit.old first 32 × specs.Has circuit.old second 32 × specs.Has circuit.old a 32
+        × specs.Has circuit.old b 32 × specs.Has circuit.old value 32 × specs.Has circuit.old address 32
+        × specs.Has circuit.old written 32 × specs.Has circuit.old strobe 4
+    }
+{
+    let (away, to) = away_and_to(circuit, d.issued.pc, xf, xk, a, b, address, d.issued.valid);
+    let any = writes_one(circuit, xf, xk);
+    let writes = both(circuit, "x_writes", any, d.issued.valid);
+    let stall = stall_of(circuit, xk, xf.rd, writes, d.fetched.valid, df.rs1, df.rs2);
+    wiring_edges(
+        circuit, d, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends, retiring_ends,
+        regs_port, ram_port, first, second, value, writes, address, written, strobe, stall, away, to, xf.rd,
+        xk.load, xk.store, places,
+    );
+}
+
+/// What execute works out: the word for the register, the address, and what a store offers.
+fn wiring_values(
+    circuit: &mut Circuit,
+    d: Deep,
+    df: Fields,
+    xf: Fields,
+    xk: Kinds,
+    mf: Fields,
+    pc_end: Next,
+    fetched_ends: FetchedEnds,
+    issued_ends: IssuedEnds,
+    accessing_ends: CarriedEnds,
+    access_ends: AccessEnds,
+    retiring_ends: CarriedEnds,
+    regs_port: Port,
+    ram_port: Port,
+    first: Signal,
+    second: Signal,
+    a: Signal,
+    b: Signal,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires fields {
+        specs.HasFields circuit.old df × specs.HasFields circuit.old xf × specs.HasKinds circuit.old xk
+        × specs.HasFields circuit.old mf
+    }
+    requires ends {
+        specs.EndsFrontParts d pc_end fetched_ends issued_ends
+        × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
+        × specs.EndsCarried d.retiring retiring_ends
+    }
+    requires drives {
+        specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends
+        × specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
+        × specs.DrivesCarried circuit.old retiring_ends
+    }
+    requires ports {
+        logic.IsMemoryOn circuit.old regs_port.index None 32 5 × regs_port.bits ≡ 32 × regs_port.places ≡ 5
+        × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
+        × ram_port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+    requires words {
+        specs.Has circuit.old first 32 × specs.Has circuit.old second 32 × specs.Has circuit.old a 32
+        × specs.Has circuit.old b 32
+    }
+{
+    let value = worked_out(circuit, d.issued.pc, xf, xk, a, b);
+    let address = address_of(circuit, xf, xk, a);
+    let (strobe, written) = store_parts(circuit, xf, address, b);
+    wiring_controls(
+        circuit, d, df, xf, xk, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends,
+        retiring_ends, regs_port, ram_port,
+        first, second, a, b, value, address, written, strobe, places,
+    );
+}
+
+/// The words this clock reads: the register file for decode, and the newest word each stage holds for execute.
+fn wiring_reads(
+    circuit: &mut Circuit,
+    d: Deep,
+    df: Fields,
+    xf: Fields,
+    xk: Kinds,
+    mf: Fields,
+    pc_end: Next,
+    fetched_ends: FetchedEnds,
+    issued_ends: IssuedEnds,
+    accessing_ends: CarriedEnds,
+    access_ends: AccessEnds,
+    retiring_ends: CarriedEnds,
+    regs_port: Port,
+    ram_port: Port,
+    places: u32,
+) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires fields {
+        specs.HasFields circuit.old df × specs.HasFields circuit.old xf × specs.HasKinds circuit.old xk
+        × specs.HasFields circuit.old mf
+    }
+    requires ends {
+        specs.EndsFrontParts d pc_end fetched_ends issued_ends
+        × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
+        × specs.EndsCarried d.retiring retiring_ends
+    }
+    requires drives {
+        specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends
+        × specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
+        × specs.DrivesCarried circuit.old retiring_ends
+    }
+    requires ports {
+        logic.IsMemoryOn circuit.old regs_port.index None 32 5 × regs_port.bits ≡ 32 × regs_port.places ≡ 5
+        × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
+        × ram_port.places ≡ places
+    }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let first = read_now(circuit, d.regs, df.rs1, d.retiring);
+    let second = read_now(circuit, d.regs, df.rs2, d.retiring);
+    let a = forwarded(circuit, xf.rs1, d.issued.first, d.accessing, d.retiring);
+    let b = forwarded(circuit, xf.rs2, d.issued.second, d.accessing, d.retiring);
+    wiring_values(
+        circuit, d, df, xf, xk, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends,
+        retiring_ends, regs_port, ram_port,
+        first, second, a, b, places,
+    );
+}
+
+/// Fills in everything the state was left lacking: what each stage hands the next, what the memories are written
+/// with, and where the next instruction comes from.
+pub fn deep_wiring(circuit: &mut Circuit, d: Deep, ends: DeepEnds, places: u32) -> ()
+    requires deep { specs.HasDeep circuit.old d places }
+    requires ends { specs.EndsDeep d ends places }
+    requires drives { specs.DrivesDeep circuit.old ends places }
+    requires places { 0 < places × places ≤ 30 }
+    ensures grows { Extends circuit.old circuit.new }
+{
+    let DeepEnds { pc: pc_end, fetched: fetched_ends, issued: issued_ends, access: access_ends,
+        accessing: accessing_ends, retiring: retiring_ends, regs: regs_port, ram: ram_port } = ends;
+    let df = fields_of(circuit, d.fetched.ir);
+    let xf = fields_of(circuit, d.issued.ir);
+    let xk = kinds(circuit, xf.opcode);
+    let mf = fields_of(circuit, d.accessing.ir);
+    wiring_reads(
+        circuit, d, df, xf, xk, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends,
+        retiring_ends, regs_port, ram_port,
+        places,
+    );
+}
+
+/// The whole of the deeper core: the state it keeps and everything the clock does to it.
+///
+/// `places` is how many bits of word address the memory has, and `program` the words it holds when the circuit is
+/// made. The core starts at 0 with an empty register file and four bubbles in it.
+pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
+    requires places { 0 < places × places ≤ 30 }
+    requires words { (place : ℕ) → get_or program place 0 < 2 ^ 32 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at { specs.HasDeep circuit.new result places }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.pc.index ≡ 0) × (now.value result.fetched.valid.index ≡ 0)
+        × (now.value result.issued.valid.index ≡ 0) × (now.value result.accessing.valid.index ≡ 0)
+        × (now.value result.retiring.valid.index ≡ 0)
+    }
+    ensures made {
+        (now : expr.Moment) → logic.Made circuit.new now →
+        ((place : ℕ) → now.word result.ram.index place ≡ get_or program place 0)
+        × ((place : ℕ) → now.word result.regs.index place ≡ 0)
+    }
+{
+    let (d, ends) = deep_state(circuit, places, program);
+    deep_wiring(circuit, d, ends, places);
+    d
+}
+
