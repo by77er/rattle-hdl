@@ -1,7 +1,7 @@
 //! Circuits of nothing but gates, flops of one bit, and ports.
 
 use hdl::circuit::{Circuit, Next, Signal};
-use hdl::expr::{Expr, and, lit, not, or, slice, xor};
+use hdl::expr::{Expr, and, join, lit, not, or, slice, xor};
 use std::marker::Model;
 
 ghost { use Circuits.Circuit as logic };
@@ -116,5 +116,88 @@ impl Netlist {
         }
     {
         self.circuit.wire("xor", xor(at(a), at(b))).index
+    }
+
+    /// A port of many bits that the outside sets. Gives its place, which isn't that of a bit.
+    pub fn port(&mut self, name: &str, size: u32) -> usize
+        requires { logic.IsWidth size }
+        ensures { self.new ≡ self.old ++ [ logic.input name.now size ] }
+        ensures grows { Extends self.old self.new }
+        ensures at { result ≡ length self.old }
+        ensures fits { logic.signal_bits self.new result ≡ Some size }
+    {
+        self.circuit.input(name, size).index
+    }
+
+    /// One bit of a port.
+    pub fn part(&mut self, port: usize, size: u32, place: u32) -> usize
+        requires { logic.signal_bits self.old port ≡ Some size × place < size }
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled self.new now →
+            gates.level now result ≡ eqb (now.value port / 2 ^ place % 2) 1
+        }
+    {
+        let whole = Signal { bits: size, index: port };
+        self.circuit.wire("bit", slice(whole.get(), place, 1)).index
+    }
+
+    /// The bits of a word side by side, for a port.
+    pub fn bundle(&self, word: &[usize]) -> Expr
+        requires { gates.AreBits self.now word.now × 0 < length word.now × length word.now ≤ 65536 }
+        ensures fits { logic.Fits self.now result × gates.IsBundle result }
+        ensures meaning {
+            (now : expr.Moment) → logic.Settled self.now now →
+            expr.meaning now result ≡ bits.number (gates.levels now word.now)
+        }
+    {
+        let circuit = self.circuit();
+        let mut k = word.len() - 1;
+        let mut out = at(word[k]);
+        while k > 0 {
+            k -= 1;
+            out = join(out, at(word[k]));
+        }
+        out
+    }
+
+    /// A port that the outside sees.
+    pub fn output(&mut self, name: &str, value: Expr)
+        requires { logic.Fits self.old value × gates.IsBundle value }
+        ensures { self.new ≡ self.old ++ [ logic.output name.now value ] }
+        ensures grows { Extends self.old self.new }
+    {
+        self.circuit.output(name, value);
+    }
+
+    /// A flop. It has to be driven once, or the circuit isn't complete.
+    pub fn flop(&mut self, name: &str, first: Option<bool>) -> usize
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures flop { logic.IsRegister self.new result 1 }
+        ensures starts {
+            (b : Bool) → first ≡ Some b → (now : expr.Moment) → logic.Starts self.new now → gates.level now result ≡ b
+        }
+    {
+        let first = match first {
+            Some(true) => Some(1),
+            Some(false) => Some(0),
+            None => None,
+        };
+        let (signal, next) = self.circuit.register(name, 1, first);
+        let Next { bits: _, index: _ } = next;
+        signal.index
+    }
+
+    /// Says what a flop holds next.
+    pub fn drive(&mut self, flop: usize, value: usize)
+        requires { logic.IsRegister self.old flop 1 × gates.IsBit self.old value }
+        ensures grows { Extends self.old self.new }
+        ensures moves {
+            (now next : expr.Moment) → logic.Follows self.new now next → gates.level next flop ≡ gates.level now value
+        }
+    {
+        self.circuit.drive(Next { bits: 1, index: flop }, at(value));
     }
 }

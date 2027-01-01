@@ -1,10 +1,10 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Words ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bits use any, any-differs, at_least, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
+from Circuits.Bits use any, any-differs, at_least, binary, half_more, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
-from Circuits.Gates use AreBits, AreWords, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
-from Circuits.Growth use extends_refl, extends_trans, still_settled
+from Circuits.Gates use AreBits, AreWords, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
+from Circuits.Growth use at_last, extends_refl, extends_trans, last_settled, still_at, still_follows, still_register, still_settled, still_signal, still_starts
 use Rattle.gates.crate.needs as needs
 from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from native.Bool use eqb, ltb
@@ -15,7 +15,7 @@ from std.Logic use inl, inr, ◌⊎◌
 from Rattle.gates.crate.invariants use Farther
 from native.Nat use mul-zero, zero-mod
 from std.Option use some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Path use ap, ap₂, refl, subst, sym, ◌∙◌, ◌≡◌
 
 number_below : (now : Moment) (a : List ℕ) → number (levels now a) < 2 ^ length a
 number_below now a = subst (λ n. number (levels now a) < 2 ^ n) (length-levels now a) (number_fits (levels now a))
@@ -464,3 +464,100 @@ words-pick-returns-clause-width known =
   let high : length known.pick-high.result ≡ length (nth known.args.words.now 0)
     = known.pick-high.ensures.width ∙ rw (d) ((high_words _ _ any few known.requires.words.0).1) in
   known.choose.ensures.width ∙ ap length (known.deref-2.ensures.value) ∙ high
+
+-- ---- input and output
+
+pub words-input-loop-i-init {𝓁} : needs.words-input-loop-i-init-goal {𝓁}
+words-input-loop-i-init known =
+  rw (known.new-out.ensures.value) (omega, rw (known.port-port.ensures.value) (extends_refl _), refl, known.port-port.ensures.fits,
+    part_from (λ m _. ap₂ binary whole (by_one (m.value known.port-port.result))))
+  where
+    whole : known.args.size ≡ known.args.size - 0
+    whole = omega
+    by_one : (v : ℕ) → v ≡ v / 2 ^ 0
+    by_one v = omega
+
+pub words-input-loop-i-preserved {𝓁} : needs.words-input-loop-i-preserved-goal {𝓁}
+words-input-loop-i-preserved known =
+  let (_, grown, size, fits, part) = known.loop-i.invariant in
+  let made = known.part.ensures in
+  (omega (known.loop-i-test.is, known.i.is), extends_trans grown made.grows,
+   rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.part.result ] ∙ omega (size)),
+   still_signal made.grows fits,
+   rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit (λ now settled.
+     (let one_more : known.args.size - known.loop-i.i ≡ suc (known.args.size - (known.loop-i.i + 1)) = omega in
+       rw (one_more, made.level now settled) (ap (λ n. eqb (now.value known.port-port.result / 2 ^ known.loop-i.i % 2) 1 ∷ binary (known.args.size - (known.loop-i.i + 1)) n) (half_more (now.value known.port-port.result) known.loop-i.i))))))
+
+pub words-input-returns-clause-port {𝓁} : needs.words-input-returns-clause-port-goal {𝓁}
+words-input-returns-clause-port known = rw (known.end-g) (still_at _ known.loop-i.invariant.1 (at_last known.args.g.old _))
+
+pub words-input-returns-clause-word {𝓁} : needs.words-input-returns-clause-word-goal {𝓁}
+words-input-returns-clause-word known =
+  let (_, grown, size, fits, part) = known.loop-i.invariant in
+  let at : known.port-port.result ≡ length known.args.g.old = known.port-port.ensures.at in
+  rw (known.end-g) (reads_word (part_last part (λ now. (let none : known.args.size - known.loop-i.i ≡ 0 = omega in rw none refl))) (omega (size))
+    (λ now settled. rw (at) (number-binary known.args.size (now.value (length known.args.g.old))
+      (last_settled _ _ (still_settled grown settled)))))
+
+pub words-output-returns-clause-port {𝓁} : needs.words-output-returns-clause-port-goal {𝓁}
+words-output-returns-clause-port known =
+  (known.bundle-value.result, rw (known.output.ensures.value) (at_last known.args.g.old _),
+   λ now settled. known.bundle-value.ensures.meaning now (still_settled known.output.ensures.grows settled))
+
+-- ---- hold and feed
+
+pub words-hold-loop-i-init {𝓁} : needs.words-hold-loop-i-init-goal {𝓁}
+words-hold-loop-i-init known = rw (known.new-out.ensures.value) (omega, extends_refl _, refl, tt, tt, λ v is.
+  (rw (known.is_some-known.ensures.value, is) refl, λ m _. ap₂ binary whole (given v is)))
+  where
+    whole : known.args.size - 0 ≡ known.args.size
+    whole = omega
+    given : (v : ℕ) → known.args.first ≡ some v → known.match-first.rest ≡ v
+    given v is = grind
+
+pub words-hold-loop-i-preserved {𝓁} : needs.words-hold-loop-i-preserved-goal {𝓁}
+words-hold-loop-i-preserved known =
+  let (_, grown, size, bits, flops, starts) = known.loop-i.invariant in
+  let made = known.flop.ensures in
+  (omega (known.loop-i-test.is, known.i.is), extends_trans grown made.grows,
+   rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.flop.result ] ∙ omega (size)),
+   rw (known.push.ensures.value) (bits-append _ [ known.flop.result ] (still_bits made.grows bits) (made.bit, tt)),
+   rw (known.push.ensures.value) (flops-append _ [ known.flop.result ] (still_flops _ made.grows flops) (made.flop, tt)),
+   λ v is. ((starts v is).0, λ m starting.
+    let one_more : known.args.size - known.loop-i.i ≡ suc (known.args.size - (known.loop-i.i + 1)) = omega in
+    let this : known.if-known.value ≡ some (eqb (known.loop-i.rest % 2) 1) = given (starts v is).0 in
+    let before = (starts v is).1 m (still_starts made.grows starting) in
+    rw (known.push.ensures.value, known.i.is, known.rest.is, levels-append m known.loop-i.out [ known.flop.result ], made.starts _ this m starting)
+      (append_assoc (levels m known.loop-i.out) [ eqb (known.loop-i.rest % 2) 1 ] _ ∙ rw (one_more) at before)))
+  where
+    given : known.is_some-known.result ≡ true → known.if-known.value ≡ some (eqb (known.loop-i.rest % 2) 1)
+    given is = grind
+
+pub words-hold-returns-clause-starts {𝓁} : needs.words-hold-returns-clause-starts-goal {𝓁}
+words-hold-returns-clause-starts known v is few now starting =
+  let (_, grown, size, _, _, starts) = known.loop-i.invariant in
+  let none : known.args.size - known.loop-i.i ≡ 0 = omega (known.loop-i-test.is) in
+  ap number (sym (append-nil _) ∙ rw (none) at ((starts v is).1 now (rw (known.end-g) at starting))) ∙ number-binary known.args.size v few
+
+pub words-feed-loop-i-init {𝓁} : needs.words-feed-loop-i-init-goal {𝓁}
+words-feed-loop-i-init known = (omega, extends_refl _, λ m n _. refl)
+
+pub words-feed-drive-requires {𝓁} : needs.words-feed-drive-requires-goal {𝓁}
+words-feed-drive-requires known =
+  let (_, grown, _) = known.loop-i.invariant in
+  (still_register grown (flops-at known.args.flops.now known.loop-i.i _ known.requires.0 known.element-flops.is),
+   still_bit grown (bits-at known.args.values.now known.loop-i.i _ known.requires.1 known.element-values.is))
+
+pub words-feed-loop-i-preserved {𝓁} : needs.words-feed-loop-i-preserved-goal {𝓁}
+words-feed-loop-i-preserved known =
+  let (_, grown, moves) = known.loop-i.invariant in
+  let made = known.drive.ensures in
+  (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is), extends_trans grown made.grows,
+   λ m n follows. rw (known.i.is, levels-next n known.args.flops.now known.loop-i.i _ known.element-flops.is, levels-next m known.args.values.now known.loop-i.i _ known.element-values.is,
+     moves m n (still_follows made.grows follows), made.moves m n follows) refl)
+
+pub words-feed-returns-clause-moves {𝓁} : needs.words-feed-returns-clause-moves-goal {𝓁}
+words-feed-returns-clause-moves known now next follows =
+  let all = known.loop-i.invariant.2 now next (rw (known.end-g) at follows) in
+  rw (take_of_length-le known.args.flops.now (omega (known.loop-i-test.is, known.len.ensures.value)),
+    take_of_length-le known.args.values.now (omega (known.loop-i-test.is, known.len.ensures.value, known.requires.2))) at all

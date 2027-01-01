@@ -1,0 +1,88 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Ports ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Circuit use Circuit, IsRegister, Settled, Sound
+from Circuits.Expr use Moment
+from Circuits.Gates use IsBit, IsGates, bits-at, bundle-more, bundle-one, gates-append, level, still_bit
+from Circuits.Growth use Extends, still_settled
+use Rattle.gates.crate.needs as needs
+from Prim.Native.Nat use suc, ℕ, ◌+◌
+from std.Bool use Bool
+from native.List use get_elem?, length
+from std.Option use some
+from std.Path use refl, ◌≡◌
+
+still : {old new : Circuit} {i : ℕ} {b : Bool} → Extends old new → IsBit old i × ((now : Moment) → Settled old now → level now i ≡ b)
+  → IsBit new i × ((now : Moment) → Settled new now → level now i ≡ b)
+still grows (bit, is) = (still_bit grows bit, λ now settled. is now (still_settled grows settled))
+
+pub netlist-impl-Netlist-port-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-port-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-port-invariant_of-self known =
+  let made = known.input.ensures in
+  record {
+    holds = (made.sound, rw (made.value) (gates-append _ known.invariant_of-self.holds.1 tt));
+    zero_is = still made.grows known.invariant_of-self.zero_is;
+    one_is = still made.grows known.invariant_of-self.one_is }
+
+pub netlist-impl-Netlist-part-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-part-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-part-invariant_of-self known =
+  let made = known.wire.ensures in
+  record {
+    holds = (made.sound, rw (made.value, known.slice.ensures.value, known.get.ensures.value) (gates-append _ known.invariant_of-self.holds.1 refl));
+    zero_is = still made.grows known.invariant_of-self.zero_is;
+    one_is = still made.grows known.invariant_of-self.one_is }
+
+pub netlist-impl-Netlist-part-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-part-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-part-returns-clause-bit known = rw (known.end-self) (rw (known.slice.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-output-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-output-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-output-invariant_of-self known =
+  let made = known.output.ensures in
+  record {
+    holds = (made.sound, rw (made.value) (gates-append _ known.invariant_of-self.holds.1 known.requires.1));
+    zero_is = still made.grows known.invariant_of-self.zero_is;
+    one_is = still made.grows known.invariant_of-self.one_is }
+
+pub netlist-impl-Netlist-flop-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-flop-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-flop-invariant_of-self known =
+  let made = known.register-signal.ensures in
+  record {
+    holds = (made.sound, rw (made.value) (gates-append _ known.invariant_of-self.holds.1 refl));
+    zero_is = still made.grows known.invariant_of-self.zero_is;
+    one_is = still made.grows known.invariant_of-self.one_is }
+
+pub netlist-impl-Netlist-flop-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-flop-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-flop-returns-clause-bit known = rw (known.end-self) known.register-signal.ensures.fits
+
+pub netlist-impl-Netlist-drive-drive-requires {𝓁} : needs.netlist-impl-Netlist-drive-drive-requires-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-drive-drive-requires known = record { unnamed-1 = rw (known.at.ensures.value) (rw (known.fields_of-self.is) at known.requires.1); unnamed-2 = rw (known.at.ensures.value) (rw (known.fields_of-self.is) at known.requires.0) }
+
+pub netlist-impl-Netlist-drive-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-drive-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-drive-invariant_of-self known =
+  let made = known.drive.ensures in
+  record {
+    holds = (made.sound, rw (made.value, known.at.ensures.value) (gates-append _ known.invariant_of-self.holds.1 refl));
+    zero_is = still made.grows known.invariant_of-self.zero_is;
+    one_is = still made.grows known.invariant_of-self.one_is }
+
+pub netlist-impl-Netlist-bundle-loop-k-init {𝓁} : needs.netlist-impl-Netlist-bundle-loop-k-init-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-bundle-loop-k-init known =
+  let at : get_elem? known.args.word.now known.k.result ≡ some known.element-word.value = known.element-word.is in
+  let here = bits-at known.args.word.now known.k.result _ known.requires.0 at in
+  let last : suc known.k.result ≡ length known.args.word.now = omega (known.k.is, known.len.ensures.value, known.requires.1) in
+  rw (known.at-out.ensures.value)
+    (omega (last), here, refl, omega (last), bundle-one known.args.self.now known.args.word.now known.k.result _ known.circuit-circuit.ensures.gates.0 known.requires.0 at last)
+
+pub netlist-impl-Netlist-bundle-loop-k-preserved {𝓁} : needs.netlist-impl-Netlist-bundle-loop-k-preserved-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-bundle-loop-k-preserved known =
+  let (few, fits, wires, wide, is) = known.loop-k.invariant in
+  let at : get_elem? known.args.word.now known.k-2.result ≡ some known.element-word-2.value = known.element-word-2.is in
+  let next : suc known.k-2.result ≡ known.loop-k.k = omega (known.loop-k-test.is, known.k-2.is) in
+  rw (known.join-out.ensures.value, known.at.ensures.value)
+    (omega (few, next), (fits, bits-at known.args.word.now known.k-2.result _ known.requires.0 at, omega (wide, next, known.requires.2)), (wires, refl), omega (wide, next),
+     bundle-more known.args.self.now known.args.word.now known.k-2.result _ known.loop-k.out known.circuit-circuit.ensures.gates.0 known.requires.0 at (rw (next) is))

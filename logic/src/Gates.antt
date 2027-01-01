@@ -3,10 +3,10 @@
 from Circuits.Bits use bit, nothing, number, number-next, number_fits, slid, xor
 from Circuits.Bounds use signal_fits
 from Circuits.Circuit use
-    Circuit, Follows, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Follows, IsRegister, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
-    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, read, right, shift, signal, slice, test
-from Circuits.Growth use Extends, old_or_last, still_settled, still_signal
+    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
+from Circuits.Growth use Extends, old_or_last, still_register, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, length, length-take_of_le, take, take_of_length-le
@@ -414,3 +414,50 @@ high_words {c} half words any few h =
   where
     whole : half + 0 ≡ half
     whole = omega
+
+-- ---- Flops
+
+abbrev pub AreFlops : Circuit → List ℕ → Type 0
+AreFlops _ [] = Unit {0}
+AreFlops c (i ∷ rest) = IsRegister c i 1 × AreFlops c rest
+
+pub still_flops : {old new : Circuit} (ids : List ℕ) → Extends old new → AreFlops old ids → AreFlops new ids
+still_flops [] _ _ = tt
+still_flops (i ∷ rest) more (a, b) = (still_register more a, still_flops rest more b)
+
+pub flops-append : {c : Circuit} (a b : List ℕ) → AreFlops c a → AreFlops c b → AreFlops c (a ++ b)
+flops-append [] b _ h = h
+flops-append (i ∷ a) b (x, y) h = (x, flops-append a b y h)
+
+pub flops-at : {c : Circuit} (a : List ℕ) (k i : ℕ) → AreFlops c a → get_elem? a k ≡ some i → IsRegister c i 1
+flops-at [] k i _ e = absurd grind
+flops-at (_ ∷ _) zero i (first, _) e = subst (λ x. IsRegister _ x 1) (some-injective _ _ e) first
+flops-at (_ ∷ a) (suc k) i (_, others) e = flops-at a k i others e
+
+-- One more bit at the top of a bundle of wires.
+pub bundle-more : (c : Circuit) (word : List ℕ) (k i : ℕ) (high : Expr) → Sound c → AreBits c word → get_elem? word k ≡ some i
+  → ((now : Moment) → Settled c now → meaning now high ≡ number (levels now (drop (suc k) word)))
+  → (now : Moment) → Settled c now → meaning now (join high (signal 1 i)) ≡ number (levels now (drop k word))
+bundle-more c word k i high sound bits at is now settled =
+  rw (is now settled, bit_value c sound settled (bits-at word k i bits at), drop_at word k i at) omega
+
+levels_suc : (now : Moment) (a : List ℕ) (k i : ℕ) → get_elem? a k ≡ some i → levels now (take (suc k) a) ≡ levels now (take k a) ++ [ level now i ]
+levels_suc now [] k i e = absurd grind
+levels_suc now (x ∷ a) zero i e = ap (λ y. [ level now y ]) (some-injective _ _ e)
+levels_suc now (x ∷ a) (suc k) i e = ap (λ l. level now x ∷ l) (levels_suc now a k i e)
+
+pub levels-next : (now : Moment) (a : List ℕ) (k i : ℕ) → get_elem? a k ≡ some i → levels now (take (k + 1) a) ≡ levels now (take k a) ++ [ level now i ]
+levels-next now a k i e = ap (λ n. levels now (take n a)) next ∙ levels_suc now a k i e
+  where
+    next : k + 1 ≡ suc k
+    next = omega
+
+pub part_from : {c : Circuit} {whole rest : Moment → List Bool} → ((now : Moment) → Settled c now → whole now ≡ rest now) → Part c [] whole rest
+unfolding Part
+part_from same = (tt, λ now settled. sym (same now settled))
+
+-- The highest bit alone.
+pub bundle-one : (c : Circuit) (word : List ℕ) (k i : ℕ) → Sound c → AreBits c word → get_elem? word k ≡ some i → suc k ≡ length word
+  → (now : Moment) → Settled c now → meaning now (signal 1 i) ≡ number (levels now (drop k word))
+bundle-one c word k i sound bits at last now settled =
+  rw (bit_value c sound settled (bits-at word k i bits at), drop_at word k i at, drop_all word (suc k) (omega (last))) omega

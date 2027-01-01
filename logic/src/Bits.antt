@@ -4,7 +4,7 @@ from Circuits.Expr use Math, Shift, add, both, compute, differ, either, left, mo
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and_step, bit_or_step, bit_xor_step, two-pow-pos
 from native.Bool use eqb, ltb
-from native.Nat use add-mod, add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-lt-mul_of_pos_right, mul-mod_left, mul_assoc, pow-add, pow-le-pow_right
+from native.Nat use div-div-eq-div-mul, add-mod, add-mul-mod_self_left, div-add-mod, div-div-eq-div-mul, div-eq_of_lt, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-lt-mul_of_pos_right, mul-mod_left, mul_assoc, pow-add, pow-le-pow_right
 from native.List use get_elem?, length, length-append, length-drop, length-take, take, drop
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌++◌, ◌∷◌
@@ -368,3 +368,9 @@ multiply-step w m i b so_far a size size' few is =
         ∙ ap (λ x. (number so_far + x) % 2 ^ w) (number-slid left i a omega ∙ ap (λ n. number a * 2 ^ i % 2 ^ n) size'))
     ∙ ap (λ x. cond b ((x + number a * 2 ^ i % 2 ^ w) % 2 ^ w) x) is
     ∙ times-step w (number a) m i b
+
+pub half_more : (v i : ℕ) → v / 2 ^ i / 2 ≡ v / 2 ^ (i + 1)
+half_more v i = div-div-eq-div-mul v (2 ^ i) 2 ∙ ap (λ n. v / n) twice
+  where
+    twice : 2 ^ i * 2 ≡ 2 ^ (i + 1)
+    twice = omega

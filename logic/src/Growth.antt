@@ -185,3 +185,8 @@ set_by item rest i h later = go (sets item i) refl
 pub setter : (c : Circuit) (i : ℕ) → 0 < times_set c i → (j : ℕ) × (item : Item) × (get_elem? c j ≡ some item) × (sets item i ≡ true)
 setter [] _ h = absurd omega
 setter (item ∷ rest) i h = set_by item rest i h (setter rest i)
+
+-- The item that was added last stands at the old end.
+pub at_last : (c : Circuit) (item : Item) → get_elem? (c ++ [ item ]) (length c) ≡ some item
+at_last [] item = refl
+at_last (_ ∷ c) item = at_last c item

@@ -10,6 +10,7 @@ ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
 ghost { from Circuits.Growth use Extends };
+ghost { from native.List use get_elem? };
 
 /// Each bit turned over.
 pub fn invert(g: &mut Netlist, a: &[usize]) -> Vec<usize>
@@ -384,4 +385,74 @@ pub fn pick(g: &mut Netlist, words: &[Vec<usize>], address: &[usize]) -> Vec<usi
     let low = pick(g, &words[..half], &address[..top]);
     let high = pick(g, &words[half..], &address[..top]);
     choose(g, address[top], &high, &low)
+}
+
+/// A port that the outside sets, as its bits.
+pub fn input(g: &mut Netlist, name: &str, size: u32) -> Vec<usize>
+    requires { logic.IsWidth size }
+    ensures grows { Extends g.old g.new }
+    ensures port { get_elem? g.new (length g.old) ≡ Some (logic.input name.now size) }
+    ensures word { gates.IsWord g.new result size (λ now. now.value (length g.old)) }
+{
+    let port = g.port(name, size);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < size {
+        out.push(g.part(port, size, i));
+        i += 1;
+    }
+    out
+}
+
+/// A port that the outside sees, which shows a word.
+pub fn output(g: &mut Netlist, name: &str, word: &[usize])
+    requires { gates.AreBits g.old word.now × 0 < length word.now × length word.now ≤ 65536 }
+    ensures grows { Extends g.old g.new }
+    ensures port {
+        (value : expr.Expr) × (get_elem? g.new (length g.old) ≡ Some (logic.output name.now value))
+        × ((now : expr.Moment) → logic.Settled g.new now → expr.meaning now value ≡ bits.number (gates.levels now word.now))
+    }
+{
+    let value = g.bundle(word);
+    g.output(name, value);
+}
+
+/// Flops that hold a word, and with a first value, start as that.
+pub fn hold(g: &mut Netlist, name: &str, size: u32, first: Option<u64>) -> Vec<usize>
+    ensures grows { Extends g.old g.new }
+    ensures flops { gates.AreFlops g.new result }
+    ensures bits { gates.AreBits g.new result × length result ≡ size }
+    ensures starts {
+        (v : ℕ) → first ≡ Some v → v < 2 ^ size → (now : expr.Moment) → logic.Starts g.new now →
+        bits.number (gates.levels now result) ≡ v
+    }
+{
+    let mut rest = match first {
+        Some(value) => value,
+        None => 0,
+    };
+    let known = first.is_some();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < size {
+        out.push(g.flop(name, if known { Some(rest % 2 == 1) } else { None }));
+        rest = rest / 2;
+        i += 1;
+    }
+    out
+}
+
+/// Says what the flops of a word hold next.
+pub fn feed(g: &mut Netlist, flops: &[usize], values: &[usize])
+    requires { gates.AreFlops g.old flops.now × gates.AreBits g.old values.now × length flops.now ≡ length values.now }
+    ensures grows { Extends g.old g.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows g.new now next → gates.levels next flops.now ≡ gates.levels now values.now
+    }
+{
+    let mut i = 0;
+    while i < flops.len() {
+        g.drive(flops[i], values[i]);
+        i += 1;
+    }
 }

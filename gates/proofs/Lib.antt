@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 
 pub mod Netlists
+pub mod Ports
 pub mod Words
 
 from Circuits.Bounds use deeper, one_fits, zero_fits
