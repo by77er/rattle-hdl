@@ -1,0 +1,112 @@
+//! Circuits of nothing but gates, flops of one bit, and ports.
+
+use hdl::circuit::{Circuit, Next, Signal};
+use hdl::expr::{Expr, and, lit, not, or, slice, xor};
+use std::marker::Model;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Gates as gates };
+ghost { use Circuits.Bits as bits };
+ghost { from Circuits.Growth use Extends };
+
+/// A circuit of gates that only grows. Its signals have one bit each, and are given by their places.
+#[derive(Drop)]
+pub struct Netlist {
+    circuit: Circuit,
+    zero: usize,
+    one: usize,
+    ghost holds: { logic.Sound circuit × gates.IsGates circuit },
+    ghost zero_is: { gates.IsBit circuit zero × ((now : expr.Moment) → logic.Settled circuit now → gates.level now zero ≡ false) },
+    ghost one_is: { gates.IsBit circuit one × ((now : expr.Moment) → logic.Settled circuit now → gates.level now one ≡ true) },
+}
+
+impl Model for Netlist {
+    ghost Value = { logic.Circuit };
+    ghost Netlist = { λ circuit _ _. circuit };
+}
+
+/// The expression that reads a signal of one bit.
+fn at(index: usize) -> Expr
+    ensures { result ≡ expr.signal 1 index }
+{
+    Signal { bits: 1, index }.get()
+}
+
+impl Netlist {
+    pub fn new() -> Netlist {
+        let mut circuit = Circuit::new();
+        let zero = circuit.wire("zero", lit(1, 0));
+        let one = circuit.wire("one", lit(1, 1));
+        Netlist { circuit, zero: zero.index, one: one.index }
+    }
+
+    /// The circuit, for writing it out.
+    pub fn circuit(&self) -> &Circuit
+        ensures { result.now ≡ self.now }
+        ensures gates { logic.Sound self.now × gates.IsGates self.now }
+    {
+        &self.circuit
+    }
+
+    pub fn zero(&self) -> usize
+        ensures bit { gates.IsBit self.now result }
+        ensures level { (now : expr.Moment) → logic.Settled self.now now → gates.level now result ≡ false }
+    {
+        self.zero
+    }
+
+    pub fn one(&self) -> usize
+        ensures bit { gates.IsBit self.now result }
+        ensures level { (now : expr.Moment) → logic.Settled self.now now → gates.level now result ≡ true }
+    {
+        self.one
+    }
+
+    pub fn not(&mut self, a: usize) -> usize
+        requires { gates.IsBit self.old a }
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled self.new now → gates.level now result ≡ not (gates.level now a)
+        }
+    {
+        self.circuit.wire("not", not(at(a))).index
+    }
+
+    pub fn and(&mut self, a: usize, b: usize) -> usize
+        requires { gates.IsBit self.old a × gates.IsBit self.old b }
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled self.new now →
+            gates.level now result ≡ (gates.level now a && gates.level now b)
+        }
+    {
+        self.circuit.wire("and", and(at(a), at(b))).index
+    }
+
+    pub fn or(&mut self, a: usize, b: usize) -> usize
+        requires { gates.IsBit self.old a × gates.IsBit self.old b }
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled self.new now →
+            gates.level now result ≡ (gates.level now a || gates.level now b)
+        }
+    {
+        self.circuit.wire("or", or(at(a), at(b))).index
+    }
+
+    pub fn xor(&mut self, a: usize, b: usize) -> usize
+        requires { gates.IsBit self.old a × gates.IsBit self.old b }
+        ensures grows { Extends self.old self.new }
+        ensures bit { gates.IsBit self.new result }
+        ensures level {
+            (now : expr.Moment) → logic.Settled self.new now →
+            gates.level now result ≡ bits.xor (gates.level now a) (gates.level now b)
+        }
+    {
+        self.circuit.wire("xor", xor(at(a), at(b))).index
+    }
+}

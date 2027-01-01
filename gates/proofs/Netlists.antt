@@ -1,0 +1,125 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Netlists ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Circuit use Settled, Sound
+from Circuits.Gates use IsBit, IsGates, and_level, gates-append, gates_empty, level, level_is, not_level, or_level, still_bit, xor_level
+from Circuits.Growth use Extends, still_settled
+use Rattle.gates.crate.needs as needs
+from std.Bool use false, true
+from std.Path use refl
+
+pub netlist-impl-Netlist-and-wire-requires {𝓁} : needs.netlist-impl-Netlist-and-wire-requires-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-and-wire-requires known = rw (known.and.ensures.value, known.at.ensures.value, known.at-2.ensures.value) ((rw (known.fields_of-self.is) at known.requires.0), (rw (known.fields_of-self.is) at known.requires.1), refl)
+
+pub netlist-impl-Netlist-and-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-and-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-and-invariant_of-self known =
+  let (_, gates) = known.invariant_of-self.holds in
+  let (zero, zero_is) = known.invariant_of-self.zero_is in
+  let (one, one_is) = known.invariant_of-self.one_is in
+  let grows = known.wire.ensures.grows in
+  record {
+    holds = (known.wire.ensures.sound, rw (known.wire.ensures.value, known.and.ensures.value, known.at.ensures.value, known.at-2.ensures.value) (gates-append _ gates (refl, refl)));
+    zero_is = (still_bit grows zero, λ now settled. zero_is now (still_settled grows settled));
+    one_is = (still_bit grows one, λ now settled. one_is now (still_settled grows settled)) }
+
+pub netlist-impl-Netlist-and-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-and-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-and-returns-clause-bit known = rw (known.end-self) (rw (known.and.ensures.value, known.at.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-and-returns-clause-level {𝓁} : needs.netlist-impl-Netlist-and-returns-clause-level-goal {𝓁}
+netlist-impl-Netlist-and-returns-clause-level known now settled' =
+  let settled = rw (known.end-self) at settled' in
+  let grows = known.wire.ensures.grows in
+  and_level known.borrow-wire.new known.wire.ensures.sound settled (still_bit grows (rw (known.fields_of-self.is) at known.requires.0)) (still_bit grows (rw (known.fields_of-self.is) at known.requires.1))
+    (rw (known.and.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at (known.wire.ensures.holds now settled))
+
+pub netlist-impl-Netlist-or-wire-requires {𝓁} : needs.netlist-impl-Netlist-or-wire-requires-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-or-wire-requires known = rw (known.or.ensures.value, known.at.ensures.value, known.at-2.ensures.value) ((rw (known.fields_of-self.is) at known.requires.0), (rw (known.fields_of-self.is) at known.requires.1), refl)
+
+pub netlist-impl-Netlist-or-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-or-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-or-invariant_of-self known =
+  let (_, gates) = known.invariant_of-self.holds in
+  let (zero, zero_is) = known.invariant_of-self.zero_is in
+  let (one, one_is) = known.invariant_of-self.one_is in
+  let grows = known.wire.ensures.grows in
+  record {
+    holds = (known.wire.ensures.sound, rw (known.wire.ensures.value, known.or.ensures.value, known.at.ensures.value, known.at-2.ensures.value) (gates-append _ gates (refl, refl)));
+    zero_is = (still_bit grows zero, λ now settled. zero_is now (still_settled grows settled));
+    one_is = (still_bit grows one, λ now settled. one_is now (still_settled grows settled)) }
+
+pub netlist-impl-Netlist-or-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-or-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-or-returns-clause-bit known = rw (known.end-self) (rw (known.or.ensures.value, known.at.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-or-returns-clause-level {𝓁} : needs.netlist-impl-Netlist-or-returns-clause-level-goal {𝓁}
+netlist-impl-Netlist-or-returns-clause-level known now settled' =
+  let settled = rw (known.end-self) at settled' in
+  let grows = known.wire.ensures.grows in
+  or_level known.borrow-wire.new known.wire.ensures.sound settled (still_bit grows (rw (known.fields_of-self.is) at known.requires.0)) (still_bit grows (rw (known.fields_of-self.is) at known.requires.1))
+    (rw (known.or.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at (known.wire.ensures.holds now settled))
+
+pub netlist-impl-Netlist-xor-wire-requires {𝓁} : needs.netlist-impl-Netlist-xor-wire-requires-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-xor-wire-requires known = rw (known.xor.ensures.value, known.at.ensures.value, known.at-2.ensures.value) ((rw (known.fields_of-self.is) at known.requires.0), (rw (known.fields_of-self.is) at known.requires.1), refl)
+
+pub netlist-impl-Netlist-xor-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-xor-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-xor-invariant_of-self known =
+  let (_, gates) = known.invariant_of-self.holds in
+  let (zero, zero_is) = known.invariant_of-self.zero_is in
+  let (one, one_is) = known.invariant_of-self.one_is in
+  let grows = known.wire.ensures.grows in
+  record {
+    holds = (known.wire.ensures.sound, rw (known.wire.ensures.value, known.xor.ensures.value, known.at.ensures.value, known.at-2.ensures.value) (gates-append _ gates (refl, refl)));
+    zero_is = (still_bit grows zero, λ now settled. zero_is now (still_settled grows settled));
+    one_is = (still_bit grows one, λ now settled. one_is now (still_settled grows settled)) }
+
+pub netlist-impl-Netlist-xor-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-xor-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-xor-returns-clause-bit known = rw (known.end-self) (rw (known.xor.ensures.value, known.at.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-xor-returns-clause-level {𝓁} : needs.netlist-impl-Netlist-xor-returns-clause-level-goal {𝓁}
+netlist-impl-Netlist-xor-returns-clause-level known now settled' =
+  let settled = rw (known.end-self) at settled' in
+  let grows = known.wire.ensures.grows in
+  xor_level known.borrow-wire.new known.wire.ensures.sound settled (still_bit grows (rw (known.fields_of-self.is) at known.requires.0)) (still_bit grows (rw (known.fields_of-self.is) at known.requires.1))
+    (rw (known.xor.ensures.value, known.at.ensures.value, known.at-2.ensures.value) at (known.wire.ensures.holds now settled))
+
+pub netlist-impl-Netlist-not-wire-requires {𝓁} : needs.netlist-impl-Netlist-not-wire-requires-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-not-wire-requires known = rw (known.not.ensures.value, known.at.ensures.value) (rw (known.fields_of-self.is) at known.requires)
+
+pub netlist-impl-Netlist-not-invariant_of-self {𝓁} : needs.netlist-impl-Netlist-not-invariant_of-self-goal {𝓁}
+netlist-impl-Netlist-not-invariant_of-self known =
+  let (_, gates) = known.invariant_of-self.holds in
+  let (zero, zero_is) = known.invariant_of-self.zero_is in
+  let (one, one_is) = known.invariant_of-self.one_is in
+  let grows = known.wire.ensures.grows in
+  record {
+    holds = (known.wire.ensures.sound, rw (known.wire.ensures.value, known.not.ensures.value, known.at.ensures.value) (gates-append _ gates refl));
+    zero_is = (still_bit grows zero, λ now settled. zero_is now (still_settled grows settled));
+    one_is = (still_bit grows one, λ now settled. one_is now (still_settled grows settled)) }
+
+pub netlist-impl-Netlist-not-returns-clause-bit {𝓁} : needs.netlist-impl-Netlist-not-returns-clause-bit-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-not-returns-clause-bit known = rw (known.end-self) (rw (known.not.ensures.value, known.at.ensures.value) at known.wire.ensures.fits)
+
+pub netlist-impl-Netlist-not-returns-clause-level {𝓁} : needs.netlist-impl-Netlist-not-returns-clause-level-goal {𝓁}
+netlist-impl-Netlist-not-returns-clause-level known now settled' =
+  let settled = rw (known.end-self) at settled' in
+  let grows = known.wire.ensures.grows in
+  not_level known.borrow-wire.new known.wire.ensures.sound settled (still_bit grows (rw (known.fields_of-self.is) at known.requires))
+    (rw (known.not.ensures.value, known.at.ensures.value) at (known.wire.ensures.holds now settled))
+
+pub netlist-impl-Netlist-new-invariant_of-result {𝓁} : needs.netlist-impl-Netlist-new-invariant_of-result-goal {𝓁}
+unfolding IsBit
+netlist-impl-Netlist-new-invariant_of-result known =
+  let grows = known.wire-one.ensures.grows in
+  record {
+    holds = (known.wire-one.ensures.sound, rw (known.wire-one.ensures.value, known.lit-2.ensures.value)
+      (gates-append _ (rw (known.wire-zero.ensures.value, known.lit.ensures.value, known.new-circuit.ensures.value) (gates-append _ gates_empty refl)) refl));
+    zero_is = (still_bit grows (rw known.lit.ensures.value at known.wire-zero.ensures.fits),
+      λ now settled. level_is (now.value known.wire-zero.result.index) false (rw known.lit.ensures.value at (known.wire-zero.ensures.holds now (still_settled grows settled))));
+    one_is = (rw known.lit-2.ensures.value at known.wire-one.ensures.fits,
+      λ now settled. level_is (now.value known.wire-one.result.index) true (rw known.lit-2.ensures.value at (known.wire-one.ensures.holds now settled))) }

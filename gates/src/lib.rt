@@ -1,0 +1,6 @@
+//! Circuits as gates.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod netlist;

@@ -1,0 +1,201 @@
+-- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
+
+from Circuits.Bits use bit, number, xor
+from Circuits.Bounds use signal_fits
+from Circuits.Circuit use
+    Circuit, Follows, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
+from Circuits.Expr use
+    Expr, Math, Moment, Test, both, choose, differ, either, invert, join, literal, math, read, shift, signal, slice, test
+from Circuits.Growth use Extends, old_or_last, still_signal
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, take
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some, some-injective
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- What counts as a gate
+
+abbrev pub IsWireOfOne : Expr → Type 0
+IsWireOfOne (signal bits _) = bits ≡ 1
+IsWireOfOne _ = ⊥
+
+-- One gate, a constant, or one bit of an input.
+abbrev pub IsGate : Expr → Type 0
+IsGate (literal bits _) = bits ≡ 1
+IsGate (slice _ bits (signal _ _)) = bits ≡ 1
+IsGate (invert a) = IsWireOfOne a
+IsGate (math both a b) = IsWireOfOne a × IsWireOfOne b
+IsGate (math either a b) = IsWireOfOne a × IsWireOfOne b
+IsGate (math differ a b) = IsWireOfOne a × IsWireOfOne b
+IsGate _ = ⊥
+
+-- Wires side by side.
+abbrev pub IsBundle : Expr → Type 0
+IsBundle (signal bits _) = bits ≡ 1
+IsBundle (join high low) = IsBundle high × IsBundle low
+IsBundle _ = ⊥
+
+abbrev pub IsGateItem : Item → Type 0
+IsGateItem (input _ _) = Unit {0}
+IsGateItem (output _ value) = IsBundle value
+IsGateItem (wire _ value) = IsGate value
+IsGateItem (register _ bits _) = bits ≡ 1
+IsGateItem (memory _ _ _) = ⊥
+IsGateItem (drive _ value) = IsWireOfOne value
+IsGateItem (write _ _ _ _) = ⊥
+
+-- Nothing but gates, flops of one bit, and ports.
+unfoldable pub IsGates : Circuit → Type 0
+IsGates circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → IsGateItem item
+
+-- ---- Bits
+
+-- A signal of one bit.
+unfoldable pub IsBit : Circuit → ℕ → Type 0
+IsBit circuit i = signal_bits circuit i ≡ some 1
+
+abbrev pub AreBits : Circuit → List ℕ → Type 0
+AreBits _ [] = Unit {0}
+AreBits circuit (i ∷ rest) = IsBit circuit i × AreBits circuit rest
+
+abbrev pub level : Moment → ℕ → Bool
+level now i = eqb (now.value i) 1
+
+abbrev pub levels : Moment → List ℕ → List Bool
+levels now [] = []
+levels now (i ∷ rest) = level now i ∷ levels now rest
+
+-- ---- A circuit seen through its gates
+
+-- Where a circuit's items are among the gates: for a signal one list of its bits, the lowest first, and for a memory
+-- one such list for each of its words.
+abbrev pub Places : Type 0
+Places = List (List (List ℕ))
+
+abbrev pub row : Places → ℕ → List (List ℕ)
+row [] _ = []
+row (r ∷ _) zero = r
+row (_ ∷ rest) (suc i) = row rest i
+
+abbrev pub nth : List (List ℕ) → ℕ → List ℕ
+nth [] _ = []
+nth (w ∷ _) zero = w
+nth (_ ∷ rest) (suc p) = nth rest p
+
+abbrev pub seen : Places → Moment → Moment
+seen places now = record { value = λ i. number (levels now (nth (row places i) 0)); word = λ i p. number (levels now (nth (row places i) p)) }
+
+-- ---- What stays true as gates are added, and of parts of lists of bits
+
+pub still_bit : {old new : Circuit} {i : ℕ} → Extends old new → IsBit old i → IsBit new i
+unfolding IsBit
+still_bit more h = still_signal more h
+
+pub still_bits : {old new : Circuit} {ids : List ℕ} → Extends old new → AreBits old ids → AreBits new ids
+still_bits {ids = []} more _ = tt
+still_bits {ids = i ∷ rest} more (h, others) = (still_bit more h, still_bits more others)
+
+pub bits-append : {c : Circuit} (a b : List ℕ) → AreBits c a → AreBits c b → AreBits c (a ++ b)
+bits-append [] b _ h = h
+bits-append (_ ∷ a) b (first, others) h = (first, bits-append a b others h)
+
+pub bits-take : {c : Circuit} (n : ℕ) (a : List ℕ) → AreBits c a → AreBits c (take n a)
+bits-take zero _ _ = tt
+bits-take (suc n) [] _ = tt
+bits-take (suc n) (_ ∷ a) (first, others) = (first, bits-take n a others)
+
+pub bits-drop : {c : Circuit} (n : ℕ) (a : List ℕ) → AreBits c a → AreBits c (drop n a)
+bits-drop zero _ h = h
+bits-drop (suc n) [] _ = tt
+bits-drop (suc n) (_ ∷ a) (_, others) = bits-drop n a others
+
+pub bits-at : {c : Circuit} (a : List ℕ) (k i : ℕ) → AreBits c a → get_elem? a k ≡ some i → IsBit c i
+bits-at [] k i _ e = absurd grind
+bits-at (_ ∷ _) zero i (first, _) e = subst (λ x. IsBit _ x) (some-injective _ _ e) first
+bits-at (_ ∷ a) (suc k) i (_, others) e = bits-at a k i others e
+
+pub levels-append : (now : Moment) (a b : List ℕ) → levels now (a ++ b) ≡ levels now a ++ levels now b
+levels-append now [] b = refl
+levels-append now (i ∷ a) b = ap (λ l. level now i ∷ l) (levels-append now a b)
+
+pub length-levels : (now : Moment) (a : List ℕ) → length (levels now a) ≡ length a
+length-levels now [] = refl
+length-levels now (_ ∷ a) = ap suc (length-levels now a)
+
+pub levels-take : (now : Moment) (n : ℕ) (a : List ℕ) → levels now (take n a) ≡ take n (levels now a)
+levels-take now zero a = refl
+levels-take now (suc n) [] = refl
+levels-take now (suc n) (i ∷ a) = ap (λ l. level now i ∷ l) (levels-take now n a)
+
+pub levels-drop : (now : Moment) (n : ℕ) (a : List ℕ) → levels now (drop n a) ≡ drop n (levels now a)
+levels-drop now zero a = refl
+levels-drop now (suc n) [] = refl
+levels-drop now (suc n) (i ∷ a) = levels-drop now n a
+
+-- ---- One gate
+
+-- A signal of one bit is 0 or 1.
+pub bit_value : (c : Circuit) {now : Moment} {i : ℕ} → Sound c → Settled c now → IsBit c i → now.value i ≡ bit (level now i)
+unfolding IsBit
+bit_value c {now} {i} sound settled h = is (now.value i) (signal_fits c sound settled i 1 h)
+  where
+    is : (v : ℕ) → v < 2 ^ 1 → v ≡ bit (eqb v 1)
+    is zero _ = refl
+    is (suc zero) _ = refl
+    is (suc (suc _)) k = absurd omega
+
+pub level_is : (v : ℕ) (b : Bool) → v ≡ bit b → eqb v 1 ≡ b
+level_is v true is = rw is refl
+level_is v false is = rw is refl
+
+pub and_gate : (a b : Bool) → bit_and (bit a) (bit b) ≡ bit (a && b)
+and_gate true true = refl
+and_gate true false = refl
+and_gate false true = refl
+and_gate false false = refl
+
+pub or_gate : (a b : Bool) → bit_or (bit a) (bit b) ≡ bit (a || b)
+or_gate true true = refl
+or_gate true false = refl
+or_gate false true = refl
+or_gate false false = refl
+
+pub xor_gate : (a b : Bool) → bit_xor (bit a) (bit b) ≡ bit (xor a b)
+xor_gate true true = refl
+xor_gate true false = refl
+xor_gate false true = refl
+xor_gate false false = refl
+
+pub not_gate : (a : Bool) → 2 ^ 1 - 1 - bit a ≡ bit (not a)
+not_gate true = refl
+not_gate false = refl
+
+pub gates-append : {c : Circuit} (item : Item) → IsGates c → IsGateItem item → IsGates (c ++ [ item ])
+unfolding IsGates
+gates-append {c} item g h i other at = elim (old_or_last c item i at) as (λ _. IsGateItem other) [
+  | inl was ↦ g i other was
+  | inr last ↦ subst IsGateItem (sym last.1) h
+]
+
+pub and_level : (c : Circuit) {now : Moment} {a b r : ℕ} → Sound c → Settled c now → IsBit c a → IsBit c b
+  → now.value r ≡ bit_and (now.value a) (now.value b) → level now r ≡ (level now a && level now b)
+and_level c {now} {a} {b} {r} sound settled h k is = level_is (now.value r) _ (is ∙ ap (λ x. bit_and x (now.value b)) (bit_value c sound settled h) ∙ ap (bit_and (bit (level now a))) (bit_value c sound settled k) ∙ and_gate _ _)
+
+pub or_level : (c : Circuit) {now : Moment} {a b r : ℕ} → Sound c → Settled c now → IsBit c a → IsBit c b
+  → now.value r ≡ bit_or (now.value a) (now.value b) → level now r ≡ (level now a || level now b)
+or_level c {now} {a} {b} {r} sound settled h k is = level_is (now.value r) _ (is ∙ ap (λ x. bit_or x (now.value b)) (bit_value c sound settled h) ∙ ap (bit_or (bit (level now a))) (bit_value c sound settled k) ∙ or_gate _ _)
+
+pub xor_level : (c : Circuit) {now : Moment} {a b r : ℕ} → Sound c → Settled c now → IsBit c a → IsBit c b
+  → now.value r ≡ bit_xor (now.value a) (now.value b) → level now r ≡ xor (level now a) (level now b)
+xor_level c {now} {a} {b} {r} sound settled h k is = level_is (now.value r) _ (is ∙ ap (λ x. bit_xor x (now.value b)) (bit_value c sound settled h) ∙ ap (bit_xor (bit (level now a))) (bit_value c sound settled k) ∙ xor_gate _ _)
+
+pub not_level : (c : Circuit) {now : Moment} {a r : ℕ} → Sound c → Settled c now → IsBit c a
+  → now.value r ≡ 2 ^ 1 - 1 - now.value a → level now r ≡ not (level now a)
+not_level c {now} {a} {r} sound settled h is = level_is (now.value r) _ (is ∙ ap (λ x. 2 ^ 1 - 1 - x) (bit_value c sound settled h) ∙ not_gate _)
+
+pub gates_empty : IsGates []
+unfolding IsGates
+gates_empty i item at = absurd grind
