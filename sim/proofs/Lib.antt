@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Check
 pub mod Cycle
+pub mod Start
 pub mod State
 
 from Circuits.Bounds use deeper, one_fits, zero_fits

@@ -1,0 +1,56 @@
+//! The tables a circuit starts with.
+
+use hdl::circuit::{Circuit, Item};
+use std::vec::Vec;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Values as tables };
+ghost { use Circuits.Edges as edges };
+ghost { from native.List use get_or, length, take };
+
+/// A memory's row: the words it starts with, and zeros for the rest.
+pub fn first_row(first: &Option<Vec<u64>>, places: u32) -> Vec<u64>
+    requires { places ≤ 32 }
+    ensures room { 2 ^ places ≤ length result }
+    ensures words {
+        (place : ℕ) (bits : ℕ) → logic.FirstWords first.now bits → get_or result place 0 < 2 ^ bits }
+{
+    let mut row = Vec::new();
+    match first {
+        Some(words) => row.extend_from_copies(words.as_slice()),
+        None => {}
+    }
+    row.resize_with_copies(1usize << places, 0);
+    row
+}
+
+/// The tables from the i-th item on: zeros for the signals, and what the memories start with.
+pub fn start(circuit: &Circuit, values: &mut Vec<u64>, words: &mut Vec<Vec<u64>>, i: usize)
+    requires sound { logic.Sound circuit.now }
+    requires rows { length values.old ≡ i }
+    requires rows_words { length words.old ≡ i }
+    requires zeros { (j : ℕ) → get_or values.old j 0 ≡ 0 }
+    requires stocked { edges.Stocked (take i circuit.now) words.old }
+    requires within_bound { i ≤ length circuit.now }
+    ensures rows { length values.new ≡ length circuit.now }
+    ensures rows_words { length words.new ≡ length circuit.now }
+    ensures zeros { (j : ℕ) → get_or values.new j 0 ≡ 0 }
+    ensures stocked { edges.Stocked circuit.now words.new }
+{
+    if i == circuit.items().len() {
+    } else {
+        let row = match &circuit.items()[i] {
+            Item::Memory(_, _, _, places, first) => first_row(first, *places),
+            Item::Input(_, _) => Vec::new(),
+            Item::Clock(_) => Vec::new(),
+            Item::Output(_, _) => Vec::new(),
+            Item::Wire(_, _) => Vec::new(),
+            Item::Register(_, _, _, _) => Vec::new(),
+            Item::Drive(_, _, _) => Vec::new(),
+            Item::Write(_, _, _, _, _) => Vec::new(),
+        };
+        values.push(0);
+        words.push(row);
+        start(circuit, values, words, i + 1)
+    }
+}

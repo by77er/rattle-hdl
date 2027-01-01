@@ -55,3 +55,7 @@ check-once_from-size circuit _ i = length circuit.now - i
 
 abbrev pub check-complete_from-size : RefValue Circuit → ℕ → ℕ
 check-complete_from-size circuit i = length circuit.now - i
+
+-- Making the first tables, one item at a time.
+abbrev pub start-start-size : RefValue Circuit → MutValue (List ℕ) → MutValue (List (List ℕ)) → ℕ → ℕ
+start-start-size circuit _ _ i = length circuit.now - i

@@ -1,0 +1,159 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Start ⦃this_target : ThisTarget⦄ where
+
+use Rattle.sim.crate.needs as needs
+
+from Circuits.Circuit use Circuit, Clock, FirstWords, Item, Name, Sound, memory
+from Circuits.Growth use at_whole
+from Circuits.Growth use at_bound
+from Circuits.Edges use Stocked, one_row, row_at_end
+from Circuits.Values use below_or_past, beyond, got
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌^◌, ◌%◌, ◌*◌
+from native.Bits use two-pow-pos
+from native.List use
+    get_elem?, get_or, get_or-append, get_or-append_right, length, length-set, length-take, length-take_of_le,
+    get_or-replicate, get_or-take, length-append, length-replicate, replicate, take, take-length
+from native.Nat use mod-eq_of_lt, pow-le-pow_right, pow-suc
+from native.Numerals use add-one
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- A memory's first row
+
+-- How long the row is asked to be.
+pub long : (places : ℕ) → places ≤ 32 → (space : ℕ) → space ≡ 2 ^ 64 → (1 * 2 ^ places) % space ≡ 2 ^ places
+long places small space wide =
+  let under : 2 ^ places ≤ 2 ^ 63 = pow-le-pow_right {n = 2} omega {i = places} {j = 63} (omega small) in
+  let once : 1 * 2 ^ places ≡ 2 ^ places = omega in
+  rw (wide) (mod-eq_of_lt (omega (under, pow-suc 2 63, two-pow-pos 63)) ∙ once)
+
+-- The row has a place for every word of the memory.
+pub start-first_row-returns-clause-room {ᵍ} : needs.start-first_row-returns-clause-room-goal {ᵍ}
+start-first_row-returns-clause-room known =
+  let len = long known.args.places known.requires _ known.wide_words.address_space in
+  let is_row : known.borrow-resize_with_copies.new
+      ≡ take (2 ^ known.args.places) known.match-first.row
+        ++ replicate (2 ^ known.args.places - length known.match-first.row) 0
+    = rw (sym len) known.resize_with_copies.ensures.value in
+  let how_long : length known.borrow-resize_with_copies.new
+      ≡ length (take (2 ^ known.args.places) known.match-first.row)
+        + (2 ^ known.args.places - length known.match-first.row)
+    = ap length is_row
+      ∙ length-append (take (2 ^ known.args.places) known.match-first.row)
+          (replicate (2 ^ known.args.places - length known.match-first.row) 0)
+      ∙ ap (λ n. length (take (2 ^ known.args.places) known.match-first.row) + n)
+          (length-replicate (2 ^ known.args.places - length known.match-first.row) 0) in
+  omega (how_long, length-take (2 ^ known.args.places) known.match-first.row)
+
+-- Past the first words the row is all zeros.
+pub zero_or_zero : (n k : ℕ) → get_or (replicate n zero) k zero ≡ zero
+zero_or_zero n k = elim (below_or_past k n) [
+  | inl here ↦ get_or-replicate zero zero n here
+  | inr past ↦ beyond (replicate n zero) k zero (omega (length-replicate n zero, past))
+  ]
+
+-- Every word of the row is within the memory's width.
+pub start-first_row-returns-clause-words {ᵍ} : needs.start-first_row-returns-clause-words-goal {ᵍ}
+start-first_row-returns-clause-words known = λ place bits first_words.
+  let len = long known.args.places known.requires _ known.wide_words.address_space in
+  let is_row : known.borrow-resize_with_copies.new
+      ≡ take (2 ^ known.args.places) known.match-first.row
+        ++ replicate (2 ^ known.args.places - length known.match-first.row) 0
+    = rw (sym len) known.resize_with_copies.ensures.value in
+  let in_row : get_or known.match-first.row place 0 < 2 ^ bits
+    = elim known.match-first.branch [
+      | inl way ↦
+        let words = rw (way.in-Some.is) at first_words in
+        rw (way.row-is, way.extend_from_copies.ensures.value, known.new-row.ensures.value,
+            way.as_slice.ensures.value)
+          (words place)
+      | inr way ↦ rw (way.row-is, known.new-row.ensures.value) (two-pow-pos bits)
+      ] in
+  rw (is_row) (elim (below_or_past place
+      (length (take (2 ^ known.args.places) known.match-first.row))) [
+    | inl here ↦
+      rw (get_or-append (take (2 ^ known.args.places) known.match-first.row)
+            (replicate (2 ^ known.args.places - length known.match-first.row) 0) 0 place here,
+          get_or-take (2 ^ known.args.places) known.match-first.row place 0
+            (omega (here, length-take (2 ^ known.args.places) known.match-first.row)))
+        in_row
+    | inr past ↦
+      rw (get_or-append_right (take (2 ^ known.args.places) known.match-first.row)
+            (replicate (2 ^ known.args.places - length known.match-first.row) 0) 0 place past,
+          zero_or_zero (2 ^ known.args.places - length known.match-first.row)
+            (place - length (take (2 ^ known.args.places) known.match-first.row)))
+        (two-pow-pos bits)
+    ])
+
+-- ---- The walk over the items
+
+-- A memory is allowed only so many places.
+pub start-start-first_row-row-requires {ᵍ} : needs.start-start-first_row-row-requires-goal {ᵍ}
+unfolding Sound
+start-start-first_row-row-requires known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  (rw (known.in-Memory.is) at (known.requires.sound known.args.i _ at)).2
+
+-- A table of one zero is zero wherever it is read.
+pub one_zero : (k : ℕ) → get_or [ zero ] k zero ≡ zero
+unfolding replicate
+one_zero k = zero_or_zero 1 k
+
+-- One more zero keeps the table at zeros.
+pub still_zero : (values : List ℕ) → ((j : ℕ) → get_or values j zero ≡ zero)
+    → (j : ℕ) → get_or (values ++ [ zero ]) j zero ≡ zero
+still_zero values nothing j = elim (below_or_past j (length values)) [
+  | inl here ↦ get_or-append values [ zero ] zero j here ∙ nothing j
+  | inr past ↦ get_or-append_right values [ zero ] zero j past
+      ∙ one_zero (j - length values)
+  ]
+
+pub start-start-start-requires-clause-zeros {ᵍ} : needs.start-start-start-requires-clause-zeros-goal {ᵍ}
+start-start-start-requires-clause-zeros known =
+  rw (known.push.ensures.value) (still_zero known.args.values.old known.requires.zeros)
+
+-- One more row keeps the memories stocked.
+pub start-start-start-requires-clause-stocked {ᵍ} : needs.start-start-start-requires-clause-stocked-goal {ᵍ}
+unfolding Sound
+start-start-start-requires-clause-stocked known =
+  let at : get_elem? known.args.circuit.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let gives : (name : Name) (which : Clock) (bits places : ℕ) (first : Option (List ℕ))
+      → known.element-value.value ≡ memory name which bits places first
+      → (2 ^ places ≤ length known.match-items.row)
+        × ((place : ℕ) → get_or known.match-items.row place zero < 2 ^ bits)
+    = λ name which bits places first is. elim known.match-items.branch [
+      | inl way ↦
+        let says = rw (way.in-Memory.is) at (known.requires.sound known.args.i _ at) in
+        let same : memory way.in-Memory.field-0 way.in-Memory.field-1 way.in-Memory.field-2
+            way.in-Memory.field-3 way.in-Memory.field-4 ≡ memory name which bits places first
+          = sym way.in-Memory.is ∙ is in
+        let bits_same : way.in-Memory.field-2 ≡ bits = grind only (same) in
+        let places_same : way.in-Memory.field-3 ≡ places = grind only (same) in
+        (rw (way.row-is, sym places_same) way.first_row-row.ensures.room,
+         λ place. rw (way.row-is, sym bits_same)
+           (way.first_row-row.ensures.words place way.in-Memory.field-2 says.4))
+      | inr (inl way) ↦ absurd (cc (sym way.in-Input.is ∙ is))
+      | inr (inr (inl way)) ↦ absurd (cc (sym way.in-Clock.is ∙ is))
+      | inr (inr (inr (inl way))) ↦ absurd (cc (sym way.in-Output.is ∙ is))
+      | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym way.in-Wire.is ∙ is))
+      | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym way.in-Register.is ∙ is))
+      | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ absurd (cc (sym way.in-Drive.is ∙ is))
+      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ absurd (cc (sym way.in-Write.is ∙ is))
+      ] in
+  rw (add-one known.args.i, known.push-else-i-len.ensures.value)
+    (one_row known.args.circuit.now known.args.words.old known.args.i known.element-value.value
+      known.match-items.row at known.requires.rows_words known.requires.stocked gives)
+
+-- At the end of the items, the whole circuit's memories are stocked.
+pub start-start-returns-clause-stocked {ᵍ} : needs.start-start-returns-clause-stocked-goal {ᵍ}
+start-start-returns-clause-stocked known = elim known.if-i-len.branch [
+  | inl way ↦
+    let whole : take known.args.i known.args.circuit.now ≡ known.args.circuit.now
+      = rw (way.if-i-len.is, known.len.ensures.value, known.items.ensures.value)
+          (take-length known.args.circuit.now) in
+    rw (way.end-words) (rw (whole) at known.requires.stocked)
+  | inr way ↦ way.start.ensures.stocked
+  ]

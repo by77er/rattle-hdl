@@ -1,6 +1,6 @@
 -- The clock's edge, worked out into tables of numbers.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Circuit use
     Circuit, Clock, Complete, Fits, Holds, Item, Moves, Name, Settled, Sound, Steps, Follows, IsMemoryOn, IsRegisterOn,
     drive, clock, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
@@ -10,8 +10,9 @@ from Circuits.Gates use take_more
 from Circuits.Runs use at_least_once
 from Circuits.Values use Kept, Small, Within, moment, within_fits
 from native.Bool use eqb
+from native.Bits use two-pow-pos
 from native.List use
-    drop, take-length,
+    drop, take-length, get_or-append, get_or-append_right,
     get_elem?, get_or, get_or-set-ne, get_or-set_same, length, length-set, set-get_or, length-take, length-take_of_le, set, take,
     take-append-drop
 from std.Bool use Bool, cond, false, true, ◌&&◌
@@ -343,3 +344,58 @@ still_follows c now next values later sound follows kept i item at = ((follows i
     by (wire _ _) _ = tt
     by (register _ _ _ _) _ = tt
     by (memory _ _ _ _ _) _ = tt
+
+-- ---- The tables a circuit starts with
+
+-- What the memories of a part of a circuit hold: words within their widths, and room for them all.
+abbrev pub Stocked : Circuit → List (List ℕ) → Type 0
+Stocked c words =
+  ((i bits places : ℕ) (name : Name) (which : Clock) (first : Option (List ℕ))
+    → get_elem? c i ≡ some (memory name which bits places first)
+    → (place : ℕ) → get_or (get_or words i []) place 0 < 2 ^ bits)
+  × ((i bits places : ℕ) (name : Name) (which : Clock) (first : Option (List ℕ))
+      → get_elem? c i ≡ some (memory name which bits places first) → 2 ^ places ≤ length (get_or words i []))
+
+-- Tables of zeros, with the memories stocked, are within the circuit's widths.
+pub zeros_fit : (c : Circuit) (values : List ℕ) (words : List (List ℕ))
+    → ((j : ℕ) → get_or values j 0 ≡ 0) → Stocked c words → Within c values words
+zeros_fit c values words nothing stocked = (λ j bits _. rw (nothing j) (two-pow-pos bits), stocked.0)
+
+-- The last row of a table is the one that was added.
+pub row_at_end : (words : List (List ℕ)) (row : List ℕ) → get_or (words ++ [ row ]) (length words) [] ≡ row
+row_at_end words row =
+  let none : length words - length words ≡ 0 = omega in
+  get_or-append_right words [ row ] [] (length words) omega ∙ ap (λ k. get_or [ row ] k []) none
+
+-- One more row keeps the memories of the part stocked, and stocks this item's memory too.
+pub one_row : (c : Circuit) (words : List (List ℕ)) (i : ℕ) (item : Item) (row : List ℕ)
+    → get_elem? c i ≡ some item → length words ≡ i → Stocked (take i c) words
+    → ((name : Name) (which : Clock) (bits places : ℕ) (first : Option (List ℕ))
+        → item ≡ memory name which bits places first
+        → (2 ^ places ≤ length row) × ((place : ℕ) → get_or row place 0 < 2 ^ bits))
+    → Stocked (take (suc i) c) (words ++ [ row ])
+one_row c words i item row at rows stocked gives =
+  (λ m bits places name which first about place.
+    elim (old_or_last (take i c) item m (rw (take_more c i at) at about)) [
+    | inl was ↦
+      rw (get_or-append words [ row ] [] m
+          (omega (at_bound (take i c) m was, length-take_of_le i c (omega (at_bound c i at)), rows)))
+        (stocked.0 m bits places name which first was place)
+    | inr (where_ , which') ↦
+      let at_row : m ≡ length words
+        = where_ ∙ length-take_of_le i c (omega (at_bound c i at)) ∙ sym rows in
+      let its_row : get_or (words ++ [ row ]) m [] ≡ row = rw (at_row) (row_at_end words row) in
+      rw (its_row) ((gives name which bits places first (sym which')).1 place)
+    ],
+   λ m bits places name which first about.
+    elim (old_or_last (take i c) item m (rw (take_more c i at) at about)) [
+    | inl was ↦
+      rw (get_or-append words [ row ] [] m
+          (omega (at_bound (take i c) m was, length-take_of_le i c (omega (at_bound c i at)), rows)))
+        (stocked.1 m bits places name which first was)
+    | inr (where_ , which') ↦
+      let at_row : m ≡ length words
+        = where_ ∙ length-take_of_le i c (omega (at_bound c i at)) ∙ sym rows in
+      let its_row : get_or (words ++ [ row ]) m [] ≡ row = rw (at_row) (row_at_end words row) in
+      rw (its_row) ((gives name which bits places first (sym which')).0)
+    ])
