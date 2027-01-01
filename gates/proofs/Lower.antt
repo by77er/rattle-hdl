@@ -2,24 +2,26 @@ from RattleGenerated.Prelude use ThisTarget
 mod Lower ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bits use binary, not_bits, number, number-binary, number-not
-from Circuits.Bounds use signal_width
+from Circuits.Bounds use proper_item, signal_width, width_fits
 from Circuits.Circuit use Circuit, Fits, IsMemory, IsWidth, Settled, signal_bits
 from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Gates use
-    AreBits, AreFlops, AreWords, Covers, IsWord, levels, lowered_clock, still_flops, still_word, lowered_drive, lowered_input, lowered_output, lowered_register,
+    AreBits, AreFlops, AreWords, Covers, IsWord, Lowers, covers_nothing, drive_row, flops_nothing,
+    settled_nothing, settled_more, starts_nothing, starts_more, steps_nothing, steps_more, take_more, levels, lowered_clock, still_flops, still_word, lowered_drive, lowered_input, lowered_output, lowered_register,
     lowered_wire, word_bits, word_says, word_width, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
     covers_signal, is_word, length-levels, length_middle, level, level_head, levels, memory_there, nth, nth_is,
     number_cond, number_middle, number_sides, reads_middle, reads_word, row, row_filled, row_is, seen, signal_there,
     still_bits, still_covers, still_words, word_bits, word_one, word_says, word_width, words-nth
-from Circuits.Growth use Extends, extends_refl, extends_trans, still_settled
+from Circuits.Growth use allows_at, follows_settled, sound_take, register_on, register_whole, still_follows, still_starts, Extends, extends_refl, extends_trans, still_settled
 use Rattle.gates.crate.needs as needs
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use drop, get_elem?, length, length-append, length-drop, take
+from native.Numerals use add-one
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take-length
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
-from std.Option use some
+from std.Option use some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- ---- Where the row of a signal or a memory stands
@@ -405,3 +407,221 @@ lower-lower_drive-returns-clause-made known =
       (λ now next follows.
         rw (mine, sym known.deref-2.ensures.value, sym known.deref-3.ensures.value)
           (known.feed.ensures.moves now next follows)))
+
+-- ---- What each kind of item asks of the source
+
+pub lower-lower_item-lower_input-requires-clause-width {ᵍ}
+    : needs.lower-lower_item-lower_input-requires-clause-width-goal {ᵍ}
+lower-lower_item-lower_input-requires-clause-width known =
+  proper_item known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Input.is) at known.requires.mine)
+
+pub lower-lower_item-lower_output-requires-clause-fits {ᵍ}
+    : needs.lower-lower_item-lower_output-requires-clause-fits-goal {ᵍ}
+lower-lower_item-lower_output-requires-clause-fits known =
+  allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Output.is) at known.requires.mine)
+
+pub lower-lower_item-lower_output-requires-clause-wide {ᵍ}
+    : needs.lower-lower_item-lower_output-requires-clause-wide-goal {ᵍ}
+lower-lower_item-lower_output-requires-clause-wide known =
+  width_fits (take known.args.i known.args.source.now)
+    (sound_take known.args.source.now known.args.i known.requires.sound) known.in-Output.field-1
+    (allows_at known.args.source.now known.requires.sound known.args.i _
+      (rw (known.in-Output.is) at known.requires.mine))
+
+pub lower-lower_item-lower_wire-requires-clause-fits {ᵍ}
+    : needs.lower-lower_item-lower_wire-requires-clause-fits-goal {ᵍ}
+lower-lower_item-lower_wire-requires-clause-fits known =
+  allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Wire.is) at known.requires.mine)
+
+pub lower-lower_item-lower_register-requires-clause-first {ᵍ}
+    : needs.lower-lower_item-lower_register-requires-clause-first-goal {ᵍ}
+lower-lower_item-lower_register-requires-clause-first known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Register.is) at known.requires.mine)).1
+
+pub lower-lower_item-lower_drive-requires-clause-fits {ᵍ}
+    : needs.lower-lower_item-lower_drive-requires-clause-fits-goal {ᵍ}
+lower-lower_item-lower_drive-requires-clause-fits known =
+  (allows_at known.args.source.now known.requires.sound known.args.i _
+    (rw (known.in-Drive.is) at known.requires.mine)).0
+
+pub lower-lower_item-lower_drive-requires-clause-before {ᵍ}
+    : needs.lower-lower_item-lower_drive-requires-clause-before-goal {ᵍ}
+lower-lower_item-lower_drive-requires-clause-before known = omega (known.requires.took, (drive_row known.args.g.old known.args.places.now (take known.args.i known.args.source.now)
+      known.in-Drive.field-0 (width known.in-Drive.field-2)
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      known.requires.covers known.requires.flops
+      (register_on (allows_at known.args.source.now known.requires.sound known.args.i _
+        (rw (known.in-Drive.is) at known.requires.mine)).1)).0)
+
+pub lower-lower_item-lower_drive-requires-clause-flops_there {ᵍ}
+    : needs.lower-lower_item-lower_drive-requires-clause-flops_there-goal {ᵍ}
+lower-lower_item-lower_drive-requires-clause-flops_there known = (drive_row known.args.g.old known.args.places.now (take known.args.i known.args.source.now)
+      known.in-Drive.field-0 (width known.in-Drive.field-2)
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      known.requires.covers known.requires.flops
+      (register_on (allows_at known.args.source.now known.requires.sound known.args.i _
+        (rw (known.in-Drive.is) at known.requires.mine)).1)).1
+
+pub lower-lower_item-lower_drive-requires-clause-row_there {ᵍ}
+    : needs.lower-lower_item-lower_drive-requires-clause-row_there-goal {ᵍ}
+lower-lower_item-lower_drive-requires-clause-row_there known = (drive_row known.args.g.old known.args.places.now (take known.args.i known.args.source.now)
+      known.in-Drive.field-0 (width known.in-Drive.field-2)
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      known.requires.covers known.requires.flops
+      (register_on (allows_at known.args.source.now known.requires.sound known.args.i _
+        (rw (known.in-Drive.is) at known.requires.mine)).1)).2
+
+pub lower-lower_item-lower_drive-requires-clause-width {ᵍ}
+    : needs.lower-lower_item-lower_drive-requires-clause-width-goal {ᵍ}
+lower-lower_item-lower_drive-requires-clause-width known = (drive_row known.args.g.old known.args.places.now (take known.args.i known.args.source.now)
+      known.in-Drive.field-0 (width known.in-Drive.field-2)
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      known.requires.covers known.requires.flops
+      (register_on (allows_at known.args.source.now known.requires.sound known.args.i _
+        (rw (known.in-Drive.is) at known.requires.mine)).1)).3
+
+pub lower-lower_item-returns-clause-grows {ᵍ} : needs.lower-lower_item-returns-clause-grows-goal {ᵍ}
+lower-lower_item-returns-clause-grows known = elim known.match-item.branch [
+  | inl way ↦ way.lower_input.ensures.grows
+  | inr (inl way) ↦ way.lower_clock.ensures.grows
+  | inr (inr (inl way)) ↦ way.lower_output.ensures.grows
+  | inr (inr (inr (inl way))) ↦ way.lower_wire.ensures.grows
+  | inr (inr (inr (inr (inl way)))) ↦ elim way.match-which.branch [
+    | inl one ↦ one.lower_register.ensures.grows
+    | inr one ↦ rw (one.end-g) (extends_refl _)
+    ]
+  | inr (inr (inr (inr (inr (inl way))))) ↦ elim way.match-which-in-Drive.branch [
+    | inl one ↦ one.lower_drive.ensures.grows
+    | inr one ↦ rw (one.end-g) (extends_refl _)
+    ]
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.end-g) (extends_refl _)
+  | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.end-g) (extends_refl _)
+]
+
+-- ---- Starting with no rows at all
+
+pub lower-lower-lower_rows-requires-clause-covers {ᵍ} : needs.lower-lower-lower_rows-requires-clause-covers-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-covers known =
+  rw (known.new-places.ensures.value) (covers_nothing _)
+
+pub lower-lower-lower_rows-requires-clause-flops {ᵍ} : needs.lower-lower-lower_rows-requires-clause-flops-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-flops known =
+  rw (known.new-places.ensures.value) (flops_nothing _)
+
+pub lower-lower-lower_rows-requires-clause-settles {ᵍ}
+    : needs.lower-lower-lower_rows-requires-clause-settles-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-settles known = λ now _. settled_nothing _
+
+pub lower-lower-lower_rows-requires-clause-steps {ᵍ} : needs.lower-lower-lower_rows-requires-clause-steps-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-steps known = λ now next _. steps_nothing _ _ _
+
+pub lower-lower-lower_rows-requires-clause-starts {ᵍ} : needs.lower-lower-lower_rows-requires-clause-starts-goal {ᵍ}
+lower-lower-lower_rows-requires-clause-starts known = λ now _. starts_nothing _
+
+pub lower-lower-returns-clause-made {ᵍ} : needs.lower-lower-returns-clause-made-goal {ᵍ}
+lower-lower-returns-clause-made known = elim known.if-lower_rows.branch [
+  | inl way ↦ λ g same.
+      subst (λ c. Lowers c known.args.source.now) (some-injective _ _ (sym way.value-is ∙ same))
+        (record {
+          places = known.borrow-lower_rows-2.new;
+          settles = (known.lower_rows.ensures.made way.if-lower_rows.is).0;
+          steps = (known.lower_rows.ensures.made way.if-lower_rows.is).1;
+          starts = (known.lower_rows.ensures.made way.if-lower_rows.is).2;
+        })
+  | inr way ↦ λ g same. absurd (cc (sym way.value-is ∙ same))
+]
+
+-- ---- Going through the items, from one to the next
+
+pub lower-lower_rows-lower_rows-requires-clause-covers {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-covers-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-covers known =
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let made = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.made known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value, take_more known.args.source.now known.args.i at) made.0
+
+pub lower-lower_rows-lower_rows-requires-clause-flops {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-flops-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-flops known =
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let made = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.made known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value, take_more known.args.source.now known.args.i at) made.1
+
+pub lower-lower_rows-lower_rows-requires-clause-settles {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-settles-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-settles known = λ now settled.
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let made = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.made known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value)
+    (settled_more known.args.places.old known.lower_item-good.result.1 known.args.source.now known.args.i
+      known.element-value.value now at took known.requires.rows
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      (known.requires.settles now (still_settled known.lower_item-good.ensures.grows settled))
+      (made.2 now settled))
+
+pub lower-lower_rows-lower_rows-requires-clause-steps {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-steps-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-steps known = λ now next follows.
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let made = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.made known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value)
+    (steps_more known.args.places.old known.lower_item-good.result.1 known.args.source.now known.args.i
+      known.element-value.value now next at took known.requires.rows
+      (sound_take known.args.source.now known.args.i known.requires.sound)
+      (known.requires.steps now next (still_follows known.lower_item-good.ensures.grows follows))
+      (made.2 now (follows_settled follows)) (made.3 now next follows))
+
+pub lower-lower_rows-lower_rows-requires-clause-starts {ᵍ}
+    : needs.lower-lower_rows-lower_rows-requires-clause-starts-goal {ᵍ}
+lower-lower_rows-lower_rows-requires-clause-starts known = λ now starts.
+  let at : get_elem? known.args.source.now known.args.i ≡ some known.element-value.value
+    = rw (known.items-else-i-len.ensures.value) at known.element-value.is in
+  let took : length (take known.args.i known.args.source.now) ≡ known.args.i
+    = length-take_of_le known.args.i known.args.source.now known.requires.within in
+  let made = rw (known.deref.ensures.value) at (known.lower_item-good.ensures.made known.if-good.is) in
+  rw (add-one known.args.i, known.push.ensures.value)
+    (starts_more known.args.places.old known.lower_item-good.result.1 known.args.source.now known.args.i
+      known.element-value.value now at took known.requires.rows
+      (known.requires.starts now (still_starts known.lower_item-good.ensures.grows starts))
+      (made.4 now starts))
+
+pub lower-lower_rows-returns-clause-grows {ᵍ} : needs.lower-lower_rows-returns-clause-grows-goal {ᵍ}
+lower-lower_rows-returns-clause-grows known = elim known.if-i-len.branch [
+  | inl way ↦ rw (way.end-g) (extends_refl _)
+  | inr way ↦ elim way.if-good.branch [
+    | inl one ↦ extends_trans way.lower_item-good.ensures.grows one.lower_rows.ensures.grows
+    | inr one ↦ rw (one.end-g) way.lower_item-good.ensures.grows
+    ]
+]
+
+pub lower-lower_rows-returns-clause-made {ᵍ} : needs.lower-lower_rows-returns-clause-made-goal {ᵍ}
+lower-lower_rows-returns-clause-made known = elim known.if-i-len.branch [
+  | inl way ↦ λ _.
+    (let whole : take known.args.i known.args.source.now ≡ known.args.source.now
+       = rw (way.if-i-len.is, known.len.ensures.value, known.items.ensures.value)
+           (take-length known.args.source.now) in
+     rw (way.end-g, way.end-places)
+       (λ now settled. rw (whole) at (known.requires.settles now settled),
+        λ now next follows. rw (whole) at (known.requires.steps now next follows),
+        λ now starts. rw (whole) at (known.requires.starts now starts)))
+  | inr way ↦ elim way.if-good.branch [
+    | inl one ↦ λ same. one.lower_rows.ensures.made (sym (way.value-is ∙ one.value-is) ∙ same)
+    | inr one ↦ λ same. absurd (cc (sym (way.value-is ∙ one.value-is) ∙ same))
+    ]
+]

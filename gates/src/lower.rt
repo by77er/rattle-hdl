@@ -11,6 +11,7 @@ ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Gates as gates };
 ghost { from Circuits.Growth use Extends };
+ghost { from native.List use get_elem? };
 
 /// The gates of one of the source circuit's expressions, as the bits of its value, the lowest first. `places` says
 /// where the source's own items stand among the gates.
@@ -186,4 +187,90 @@ fn lower_drive(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i:
     let word = value(g, &source.items()[..i], places, e);
     feed(g, &places[r][0], &word);
     Vec::new()
+}
+
+/// The gates of one item of the source, or nothing when the gates cannot take it yet: an item on another clock,
+/// or a memory.
+fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: usize, item: &Item)
+    -> (bool, Vec<Vec<usize>>)
+    requires sound { logic.Sound source.now }
+    requires mine { get_elem? source.now i ≡ Some item.now }
+    requires rows { length places.now ≡ i }
+    requires took { length (take i source.now) ≡ i }
+    requires covers { gates.Covers g.old places.now (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.now (take i source.now) }
+    ensures grows { Extends g.old g.new }
+    ensures made { result.0 ≡ true → gates.Lowered g.new places.now source.now i item.now result.1 }
+{
+    match item {
+        Item::Input(name, bits) => (true, lower_input(g, source, places, i, name, *bits)),
+        Item::Clock(name) => (true, lower_clock(g, source, places, i, name)),
+        Item::Output(name, e) => (true, lower_output(g, source, places, i, name, e)),
+        Item::Wire(name, e) => (true, lower_wire(g, source, places, i, name, e)),
+        Item::Register(name, which, bits, first) => match which {
+            None => (true, lower_register(g, source, places, i, name, *bits, *first)),
+            Some(_) => (false, Vec::new()),
+        },
+        Item::Drive(r, which, e) => match which {
+            None => (true, lower_drive(g, source, places, i, *r, e)),
+            Some(_) => (false, Vec::new()),
+        },
+        Item::Memory(_, _, _, _, _) => (false, Vec::new()),
+        Item::Write(_, _, _, _, _) => (false, Vec::new()),
+    }
+}
+
+/// The rows of the source's items from `i` on, or false when the gates cannot take one of them.
+fn lower_rows(g: &mut Netlist, source: &Circuit, places: &mut Vec<Vec<Vec<usize>>>, i: usize) -> bool
+    requires sound { logic.Sound source.now }
+    requires rows { length places.old ≡ i }
+    requires within { i ≤ length source.now }
+    requires covers { gates.Covers g.old places.old (take i source.now) }
+    requires flops { gates.HaveFlops g.old places.old (take i source.now) }
+    requires settles {
+        (now : expr.Moment) → logic.Settled g.old now
+          → logic.Settled (take i source.now) (gates.seen places.old now)
+    }
+    requires steps {
+        (now next : expr.Moment) → logic.Follows g.old now next
+          → logic.Steps (take i source.now) (λ _. true) (gates.seen places.old now) (gates.seen places.old next)
+    }
+    requires starts {
+        (now : expr.Moment) → logic.Starts g.old now
+          → logic.Starts (take i source.now) (gates.seen places.old now)
+    }
+    ensures grows { Extends g.old g.new }
+    ensures made {
+        result ≡ true →
+        ((now : expr.Moment) → logic.Settled g.new now → logic.Settled source.now (gates.seen places.new now))
+        × ((now next : expr.Moment) → logic.Follows g.new now next
+            → logic.Steps source.now (λ _. true) (gates.seen places.new now) (gates.seen places.new next))
+        × ((now : expr.Moment) → logic.Starts g.new now → logic.Starts source.now (gates.seen places.new now))
+    }
+{
+    if i == source.items().len() {
+        true
+    } else {
+        let (good, row) = lower_item(g, source, places, i, &source.items()[i]);
+        if good {
+            places.push(row);
+            lower_rows(g, source, places, i + 1)
+        } else {
+            false
+        }
+    }
+}
+
+/// The gates of a whole source circuit, or nothing when it holds something the gates cannot take yet.
+pub fn lower(source: &Circuit) -> Option<Netlist>
+    requires sound { logic.Sound source.now }
+    ensures made { (g : logic.Circuit) → result ≡ Some g → gates.Lowers g source.now }
+{
+    let mut g = Netlist::new();
+    let mut places = Vec::new();
+    if lower_rows(&mut g, source, &mut places, 0) {
+        Some(g)
+    } else {
+        None
+    }
 }

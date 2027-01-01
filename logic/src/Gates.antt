@@ -1,9 +1,9 @@
 -- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
 
 from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
-from Circuits.Bounds use at_or_not, same_meaning, signal_bound, signal_fits
+from Circuits.Bounds use at_or_not, same_meaning, signal_width, signal_bound, signal_fits
 from Circuits.Circuit use
-    Circuit, Clock, FirstValue, Name, Fits, Follows, Holds, IsMemory, item_bits, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Clock, FirstValue, Name, Fits, Follows, Holds, IsMemory, IsWidth, item_bits, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test, width
 from Circuits.Growth use Extends, at_bound, follows_settled, at_end, at_front, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
@@ -1032,3 +1032,100 @@ lowered_drive {g} {g'} places source i r e word more covers have rows took befor
     last_one : get_elem? (take i source ++ [ drive r none e ]) i ≡ some (drive r none e)
     last_one = subst (λ j. get_elem? (take i source ++ [ drive r none e ]) j ≡ some (drive r none e)) took
       (at_end (take i source) (drive r none e))
+
+-- ---- One more item, and the whole of what the source says so far
+
+pub settled_more : (places : Places) (r : List (List ℕ)) (source : Circuit) (i : ℕ) (item : Item) (now : Moment)
+    → get_elem? source i ≡ some item → length (take i source) ≡ i → length places ≡ i
+    → Sound (take i source) → Settled (take i source) (seen places now)
+    → Holds item i (seen (places ++ [ r ]) now)
+    → Settled (take (suc i) source) (seen (places ++ [ r ]) now)
+unfolding Settled
+settled_more places r source i item now at took rows sound settled holds j it there =
+  elim (old_or_last (take i source) item j (rw (take_more source i at) at there)) [
+  | inl was ↦ settled_stays places [ r ] (take i source) now sound (omega (took, rows)) settled j it was
+  | inr (where_ , which) ↦ subst (λ x. Holds x j (seen (places ++ [ r ]) now)) (sym which)
+      (subst (λ k. Holds item k (seen (places ++ [ r ]) now)) (sym (where_ ∙ took)) holds)
+  ]
+
+pub steps_more : (places : Places) (r : List (List ℕ)) (source : Circuit) (i : ℕ) (item : Item) (now next : Moment)
+    → get_elem? source i ≡ some item → length (take i source) ≡ i → length places ≡ i
+    → Sound (take i source) → Steps (take i source) (λ _. true) (seen places now) (seen places next)
+    → Holds item i (seen (places ++ [ r ]) now)
+    → Moves item (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next)
+    → Steps (take (suc i) source) (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next)
+unfolding Steps
+steps_more places r source i item now next at took rows sound steps holds moves j it there =
+  elim (old_or_last (take i source) item j (rw (take_more source i at) at there)) [
+  | inl was ↦ steps_stays places [ r ] (take i source) (λ _. true) now next sound (omega (took, rows)) steps j it was
+  | inr (where_ , which) ↦
+      subst (λ x. Holds x j (seen (places ++ [ r ]) now)
+                 × Moves x (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next)) (sym which)
+        (subst (λ k. Holds item k (seen (places ++ [ r ]) now)
+                    × Moves item (λ _. true) (seen (places ++ [ r ]) now) (seen (places ++ [ r ]) next))
+          (sym (where_ ∙ took)) (holds, moves))
+  ]
+
+pub starts_more : (places : Places) (r : List (List ℕ)) (source : Circuit) (i : ℕ) (item : Item) (now : Moment)
+    → get_elem? source i ≡ some item → length (take i source) ≡ i → length places ≡ i
+    → Starts (take i source) (seen places now)
+    → StartsAt item i (seen (places ++ [ r ]) now)
+    → Starts (take (suc i) source) (seen (places ++ [ r ]) now)
+unfolding Starts
+starts_more places r source i item now at took rows starts begins j it there =
+  elim (old_or_last (take i source) item j (rw (take_more source i at) at there)) [
+  | inl was ↦ starts_stays places [ r ] (take i source) now (omega (took, rows)) starts j it was
+  | inr (where_ , which) ↦ subst (λ x. StartsAt x j (seen (places ++ [ r ]) now)) (sym which)
+      (subst (λ k. StartsAt item k (seen (places ++ [ r ]) now)) (sym (where_ ∙ took)) begins)
+  ]
+
+-- ---- What it means for gates to carry a whole source circuit
+
+-- The rows say where each item of the source stands among the gates, and through them every run of the gates is
+-- a run of the source.
+pub record Lowers (g : Circuit) (source : Circuit) : Type 0 where
+  pub places : Places
+  pub settles : (now : Moment) → Settled g now → Settled source (seen places now)
+  pub steps : (now next : Moment) → Follows g now next
+      → Steps source (λ _. true) (seen places now) (seen places next)
+  pub starts : (now : Moment) → Starts g now → Starts source (seen places now)
+
+-- What the gates hold for the register that a drive writes to.
+pub drive_row : (g : Circuit) (places : Places) (c : Circuit) (r bits : ℕ) → Sound c
+    → Covers g places c → HaveFlops g places c → IsRegister c r bits
+    → (r < length c) × AreFlops g (nth (row places r) 0) × (0 < length (row places r))
+      × (length (nth (row places r) 0) ≡ bits)
+unfolding IsRegister
+drive_row g places c r bits sound covers have is =
+  (at_bound c r is.3,
+   flops_register have r bits is,
+   row_filled (row places r) bits wide.0 (covers_signal covers r bits at).1,
+   (covers_signal covers r bits at).1)
+  where
+    at : signal_bits c r ≡ some bits
+    at = ap item_bits is.3
+
+    wide : IsWidth bits
+    wide = signal_width c sound r bits at
+
+-- ---- Nothing of the source yet, and the whole of it at the end
+
+pub covers_nothing : (g : Circuit) → Covers g [] []
+unfolding IsMemory
+covers_nothing g = covers_of omega (λ i bits at. absurd (cc at)) (λ i bits p is. absurd (cc is.3))
+
+pub flops_nothing : (g : Circuit) → HaveFlops g [] []
+unfolding IsRegister IsMemory
+flops_nothing g = flops_of (λ i bits is. absurd (cc is.3)) (λ i bits p is. absurd (cc is.3))
+
+pub settled_nothing : (now : Moment) → Settled [] now
+unfolding Settled
+settled_nothing now i item at = absurd (cc at)
+
+pub steps_nothing : (ticks : Clock → Bool) (now next : Moment) → Steps [] ticks now next
+unfolding Steps
+steps_nothing ticks now next i item at = absurd (cc at)
+
+pub starts_nothing : (now : Moment) → Starts [] now
+unfolding Starts
+starts_nothing now i item at = absurd (cc at)
