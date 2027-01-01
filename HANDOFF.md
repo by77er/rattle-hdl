@@ -220,7 +220,9 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
   have to be repeated. Without them AnTT's checker isn't built right.
 - If Bazel's registry can't be reached, clone `bazelbuild/bazel-central-registry` and write a `user.bazelrc`, which git ignores, with
   `common --registry=file:///path/to/it` and `common --lockfile_mode=off`. A `build --disk_cache=` line there is worth having too.
-- The first build takes some minutes, for AnTT and the libraries. After that, a build checks only what changed.
+- The first build takes some minutes, for AnTT and the libraries, and proves Rattle's own core library too. That one step needs much of the
+  16 GB, so build nothing else beside it: here the system killed it once when Cargo ran at the same time. After that, a build
+  checks only what changed.
 - A binary can't have the name of a library that it depends on. That is why the example is `serial` and not `uart`.
 - There is no `rat.toml` and no CI yet. `by77er/rattle-ci` is a GitHub action that checks Rattle projects, and
   `by77er/rattle-derive-args` shows its use.
