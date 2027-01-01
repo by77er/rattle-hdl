@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Sizes ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use log2, suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from native.Bits use lt-log2_self
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Numbers.Bits use LeadingZeros
+from Rattle.parts.crate.needs use size-bits_for-returns-clause-holds-goal
+
+fits : (n count : ℕ) → LeadingZeros 64 n count → (64 - count ≡ 0 → n < 2 ^ 1) × ((bits : ℕ) → bits ≡ 64 - count → (bits ≡ 0 → ⊥) → n < 2 ^ bits)
+fits zero count zeros = (λ _. omega, λ bits _ _. omega)
+fits (suc n) count zeros =
+  let sum = zeros.above_one omega in
+  (λ none. absurd omega, λ bits is _. (let all : bits ≡ suc (log2 (suc n)) = omega in subst (λ b. suc n < 2 ^ b) (sym all) (lt-log2_self (suc n))))
+
+pub size-bits_for-returns-clause-holds {𝓁} : size-bits_for-returns-clause-holds-goal {𝓁}
+size-bits_for-returns-clause-holds known =
+  let (none, some) = fits known.args.n known.leading_zeros.result known.leading_zeros.ensures.value in
+  grind

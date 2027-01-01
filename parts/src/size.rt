@@ -1,0 +1,10 @@
+//! How many bits a number needs.
+
+/// The fewest bits, and at least one, that hold `n`.
+pub fn bits_for(n: u64) -> u32
+    ensures holds { n < 2 ^ result }
+    ensures few { 0 < result × result ≤ 64 }
+{
+    let bits = 64 - n.leading_zeros();
+    if bits == 0 { 1 } else { bits }
+}
