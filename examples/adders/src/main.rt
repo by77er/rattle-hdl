@@ -21,7 +21,7 @@
 
 use budget::pick::{Adder, Plan, make_adder};
 use gates::netlist::Netlist;
-use gates::words::{input, output};
+use gates::words::{append, input, output};
 use hdl::circuit::{Circuit, Item};
 use hdl::expr::{Expr, Tree};
 use hdl::verilog;
@@ -257,36 +257,51 @@ fn trial(title: &str, bits: u32, span: u64, gates_allowed: usize, levels_allowed
     }
 }
 
+/// The adder that a budget of so many levels buys at eight bits, written out as SystemVerilog on standard output.
+///
+/// The word it writes is nine bits: the sum, with the carry out on top, so that nothing of the adder is left
+/// hanging for a tool to optimise away.
 #[unconfined]
-fn main() -> u8 {
-    let mut code = 0;
-    code = worse(code, trial("loose  ", 4, 16, 64, 32, 0));
-    code = worse(code, trial("tight  ", 4, 16, 64, 8, 0));
-    code = worse(code, trial("refused", 4, 16, 8, 4, 0));
-    code = worse(code, trial("loose  ", 8, 256, 64, 32, 400));
-    code = worse(code, trial("tight  ", 8, 256, 128, 12, 400));
-    code = worse(code, trial("refused", 8, 256, 30, 12, 400));
-    code = worse(code, trial("loose  ", 16, 65536, 128, 64, 400));
-    code = worse(code, trial("tight  ", 16, 65536, 256, 20, 400));
-    if code != 0 {
-        return code;
-    }
-    // The carry-select adder at eight bits, written out for a tool that knows nothing of any of this.
+fn written(levels_allowed: usize) -> u8 {
     let mut g = Netlist::new();
     let a = input(&mut g, "a", 8);
     let b = input(&mut g, "b", 8);
     let carry = g.root(false);
-    match make_adder(&mut g, &a, &b, carry, 0, 128, 12) {
+    match make_adder(&mut g, &a, &b, carry, 0, 128, levels_allowed) {
         None => 3,
         Some(adder) => {
-            output(&mut g, "sum", &adder.sum);
-            match verilog::write(g.circuit(), "guessed_adder") {
+            let mut whole = Vec::new();
+            append(&mut whole, &adder.sum);
+            whole.push(adder.carry_out);
+            output(&mut g, "sum", &whole);
+            match verilog::write(g.circuit(), "adder") {
                 Err(_) => 2,
                 Ok(text) => match std::io::stdout().write_all(&text) {
                     Err(_) => 1,
                     Ok(()) => 0,
                 },
             }
+        }
+    }
+}
+
+#[unconfined]
+fn main() -> u8 {
+    // Asked for one adder by name, it writes that one out and says nothing else, so that a tool can be handed both.
+    match std::env::args().nth(1) {
+        Some(text) => if text.as_str() == "ripple" { written(32) } else { written(12) },
+        None => {
+            let mut code = 0;
+            code = worse(code, trial("loose  ", 4, 16, 64, 32, 0));
+            code = worse(code, trial("tight  ", 4, 16, 64, 8, 0));
+            code = worse(code, trial("refused", 4, 16, 8, 4, 0));
+            code = worse(code, trial("loose  ", 8, 256, 64, 32, 400));
+            code = worse(code, trial("tight  ", 8, 256, 128, 12, 400));
+            code = worse(code, trial("refused", 8, 256, 30, 12, 400));
+            code = worse(code, trial("loose  ", 16, 65536, 128, 64, 400));
+            code = worse(code, trial("tight  ", 16, 65536, 256, 20, 400));
+            if code != 0 { return code; }
+            written(12)
         }
     }
 }

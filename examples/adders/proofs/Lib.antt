@@ -3,30 +3,34 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bounds use one_fits, zero_fits
 from Circuits.Cost use still_deep_bits, still_within
-from Circuits.Gates use still_bit, still_bits, word_bits, word_width
+from Circuits.Gates use bits-append, still_bit, still_bits, word_bits, word_width
 from Circuits.Growth use
     extends_refl, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register,
     still_register_on, still_settled, still_signal, still_starts
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.budget.specs use Adds, Chosen
 use Rattle.adders.crate.needs as needs
-from native.List use length
+from native.List use length, length-append
 from Prim.Native.Nat use ℕ, ◌≤◌, ◌<◌
+from std.List use [], ◌++◌, ◌∷◌
 from std.Path use ap, ◌∙◌, ◌≡◌
 
 pub ruleset default_tactic = (auto, extends_trans, still_clock, still_fits, still_follows, still_memory_on,
     still_register, still_register_on, still_settled, still_signal, still_starts, one_fits, zero_fits,
     still_bit, still_bits, still_deep_bits, still_within, word_bits, word_width)
 
--- The word the selector handed back is a word of the netlist, and it is eight bits wide, which is what writing it
--- out as a port asks for. Both come from the one clause the selector gives: `Chosen`, read at `Some`.
-pub main-output-requires {𝓁} : needs.main-output-requires-goal {𝓁}
+-- The nine-bit word that is written out — the sum with the carry out on top — is a word of the netlist, and nine
+-- bits is a width a port may have. Both come from the one clause the selector gives: `Chosen`, read at `Some`.
+pub written-output-requires {𝓁} : needs.written-output-requires-goal {𝓁}
 unfolding Chosen Adds
-main-output-requires known =
+written-output-requires known =
   let chosen = rw (known.in-Some.is) at known.make_adder.ensures.chosen in
-  let word : known.deref-in-Some.result.now ≡ known.in-Some.field-0.sum = grind in
+  let shape : known.deref-in-Some-2.result.now
+        ≡ known.in-Some.field-0.sum ++ [ known.in-Some.field-0.carry_out ]
+    = grind in
   let first : known.deref.result.now ≡ known.input-a.result = grind in
   let wide : length known.input-a.result ≡ 8 = word_width known.input-a.ensures.word in
-  let eight : length known.in-Some.field-0.sum ≡ 8
-    = chosen.0.2 ∙ ap (λ l. length l) first ∙ wide in
-  rw (word) (chosen.0.0, omega eight, omega eight)
+  let eight : length known.in-Some.field-0.sum ≡ 8 = chosen.0.2 ∙ ap (λ l. length l) first ∙ wide in
+  let nine : length (known.in-Some.field-0.sum ++ [ known.in-Some.field-0.carry_out ]) ≡ 9
+    = length-append known.in-Some.field-0.sum [ known.in-Some.field-0.carry_out ] ∙ omega eight in
+  rw (shape) (bits-append _ _ chosen.0.0 (chosen.0.1, tt), omega nine, omega nine)
