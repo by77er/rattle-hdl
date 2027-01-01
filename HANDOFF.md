@@ -371,6 +371,19 @@ are, and leans on a load being no jump, so `waits_stays` shows a stall and a flu
 the front away and the place read next is the one execute worked out. Otherwise the front moves on by four. A bubble in
 execute is the quiet case, where `after_x` is `after_m` and nothing is claimed of what the stage carries.
 
+- That it is the program in the memory being run, and not merely the instructions the core once fetched:
+  `DeepValues` ties each instruction in flight to the word the memory held where it was fetched from, and
+  `deep_by_the_program` turns `after_m` into `step` of the machine itself. `deep` ensures it as `program`. This is
+  what made `DeepFits.apart` too narrow: it excluded the one word the pc is about to read, which in the two-stage
+  core is everything in flight, since the fetch and the store fall on the same clock. Three instructions are in
+  flight here, so `apart_fetched` and `apart_issued` exclude the other two places. The depth of the pipeline is now
+  written into the assumption, which is honest -- a program that writes itself must wait for the writes to be seen,
+  and that is what RV32I leaves to FENCE.I.
+- Progress with a number, not "eventually": `deep_busy` says that within three clocks of any moment the memory stage
+  holds a real instruction, with no hypothesis at all, so a core that stalls for ever or fetches nothing cannot
+  satisfy it. `deep` ensures it as `moves`. Three is small because a stall and a flush both ask for an instruction in
+  execute, and an instruction in execute is already about to retire; the only way to be idle is to have nothing in
+  flight, and `deep_quiet` says a bubble in execute lets the front through untouched.
 - Over a whole run: `deep_always` carries the invariant along a `Circuits.Time` run from the start, and `deep_run`
   hands back the retirement theorem at every clock of it. `deep` ensures that as `over_a_run`. `Run` and `always` were
   already there -- they are what the UART's proofs over runs are built on -- so the induction cost four lines once the
