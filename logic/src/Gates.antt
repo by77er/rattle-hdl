@@ -1,9 +1,9 @@
 -- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
 
 from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
-from Circuits.Bounds use at_or_not, signal_fits
+from Circuits.Bounds use at_or_not, same_meaning, signal_bound, signal_fits
 from Circuits.Circuit use
-    Circuit, Follows, IsMemory, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Fits, Follows, IsMemory, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
 from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_register_on, still_settled, still_signal
@@ -560,3 +560,32 @@ row_is (x ∷ rest) (suc i) r e = row_is rest i r e
 pub row_filled : (r : List (List ℕ)) (bits : ℕ) → 0 < bits → length (nth r 0) ≡ bits → 0 < length r
 row_filled [] bits h e = absurd omega
 row_filled (w ∷ rest) bits h e = omega
+
+-- ---- Rows that are added later
+
+-- A row added at the end changes nothing that the rows before it say.
+pub row_stays : (places more : Places) (i : ℕ) → i < length places → row (places ++ more) i ≡ row places i
+row_stays [] _ _ h = absurd omega
+row_stays (r ∷ _) _ zero _ = refl
+row_stays (_ ∷ rest) more (suc i) h = row_stays rest more i omega
+
+-- So an expression of the source means the same through the longer rows, as long as the source's own items have rows.
+pub seen_stays : (places more : Places) (source : Circuit) (now : Moment) (e : Expr)
+    → length source ≤ length places → Fits source e
+    → meaning (seen places now) e ≡ meaning (seen (places ++ more) now) e
+unfolding IsMemory
+seen_stays places more source now e len f =
+  same_meaning source (seen places now) (seen (places ++ more) now) values words e f
+  where
+    same_row : (i : ℕ) → i < length source → row (places ++ more) i ≡ row places i
+    same_row i h = row_stays places more i omega
+
+    values : (i bits : ℕ) → signal_bits source i ≡ some bits
+        → (seen places now).value i ≡ (seen (places ++ more) now).value i
+    values i bits at =
+      ap (λ r. number (levels now (nth r 0))) (sym (same_row i (signal_bound source i bits at)))
+
+    words : (i bits places' : ℕ) → IsMemory source i bits places' → (p : ℕ)
+        → (seen places now).word i p ≡ (seen (places ++ more) now).word i p
+    words i bits places' m p =
+      ap (λ r. number (levels now (nth r p))) (sym (same_row i (at_bound source i m.3)))

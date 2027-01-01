@@ -242,6 +242,13 @@ impl Circuit {
         (Memory { bits, places, index }, Port { bits, places, index })
     }
 
+    /// The items, for a library that turns a circuit into something else.
+    pub fn items(&self) -> &[Item]
+        ensures { result.now ≡ self.now }
+    {
+        &self.items
+    }
+
     /// Adds a memory that holds those words, and 0 beyond them, when the circuit is made. A reset does not load it
     /// again.
     pub fn memory_with(&mut self, name: &str, bits: u32, places: u32, first: Vec<u64>) -> (Memory, Port)
