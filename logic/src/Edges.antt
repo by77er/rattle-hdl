@@ -3,7 +3,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Circuit use
     Circuit, Clock, Complete, Fits, Holds, Item, Moves, Name, Settled, Sound, Steps, Follows, IsMemoryOn, IsRegisterOn,
-    drive, clock, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
+    drive, clock, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, instance, write
 from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Growth use at_bound, at_end, at_whole, old_or_last, still_fits, take_extends
 from Circuits.Gates use take_more
@@ -192,6 +192,7 @@ one_edge c i now next next' later later' item sound complete roomy within bounds
               rw (to_next, get_or-set-ne next r r' (meaning now e) 0 apart) (edges.0 j _ was')
             go (write m' which' en' ad' va') was' = rw (to_later) (edges.0 j _ was')
             go (input _ _) _ = tt
+            go (instance _ _ _) _ = tt
             go (clock _) _ = tt
             go (output _ _) _ = tt
             go (wire _ _) _ = tt
@@ -275,6 +276,7 @@ one_edge c i now next next' later later' item sound complete roomy within bounds
                 omega (at_least_once (take i c) j m (write m' which' en' ad' va') was' (grind only (same)), none_set) in
               λ p. rw (to_later, get_or-set-ne later m m' _ [] apart) (edges.0 j _ was' p)
             go (input _ _) _ = tt
+            go (instance _ _ _) _ = tt
             go (clock _) _ = tt
             go (output _ _) _ = tt
             go (wire _ _) _ = tt
@@ -325,6 +327,7 @@ one_edge c i now next next' later later' item sound complete roomy within bounds
     by (wire a b) there (to_next, to_later) = quiet (wire a b) there to_next to_later tt
     by (register a b d f) there (to_next, to_later) = quiet (register a b d f) there to_next to_later tt
     by (memory a b d f g) there (to_next, to_later) = quiet (memory a b d f g) there to_next to_later tt
+    by (instance a b d) there (to_next, to_later) = quiet (instance a b d) there to_next to_later tt
 
 -- Settling the tables again keeps the edge that was taken.
 pub still_follows : (c : Circuit) (now : Moment) (next values : List ℕ) (later : List (List ℕ))
@@ -344,6 +347,7 @@ still_follows c now next values later sound follows kept i item at = ((follows i
     by (wire _ _) _ = tt
     by (register _ _ _ _) _ = tt
     by (memory _ _ _ _ _) _ = tt
+    by (instance _ _ _) _ = tt
 
 -- ---- The tables a circuit starts with
 

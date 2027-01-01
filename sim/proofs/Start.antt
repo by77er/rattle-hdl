@@ -141,7 +141,8 @@ start-start-start-requires-clause-stocked known =
       | inr (inr (inr (inr (inl way)))) ↦ absurd (cc (sym way.in-Wire.is ∙ is))
       | inr (inr (inr (inr (inr (inl way))))) ↦ absurd (cc (sym way.in-Register.is ∙ is))
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ absurd (cc (sym way.in-Drive.is ∙ is))
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ absurd (cc (sym way.in-Write.is ∙ is))
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ absurd (cc (sym way.in-Write.is ∙ is))
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ absurd (cc (sym way.in-Instance.is ∙ is))
       ] in
   rw (add-one known.args.i, known.push-else-i-len.ensures.value)
     (one_row known.args.circuit.now known.args.words.old known.args.i known.element-value.value

@@ -51,6 +51,7 @@ fn fill(circuit: &Circuit, old: &[u64], words: &[Vec<u64>], values: &mut Vec<u64
             Item::Memory(_, _, _, _, _) => 0,
             Item::Drive(_, _, _) => 0,
             Item::Write(_, _, _, _, _) => 0,
+            Item::Instance(_, _, _) => 0,
         };
         values.push(one);
         fill(circuit, old, words, values, i + 1)
@@ -138,6 +139,7 @@ fn edge(circuit: &Circuit, values: &[u64], words: &[Vec<u64>], next: &mut Vec<u6
             Item::Clock(_) => {}
             Item::Output(_, _) => {}
             Item::Memory(_, _, _, _, _) => {}
+            Item::Instance(_, _, _) => {}
         }
         edge(circuit, values, words, next, later, i + 1)
     }

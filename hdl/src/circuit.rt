@@ -19,6 +19,7 @@ pub enum Item {
     Memory(String, Option<usize>, u32, u32, Option<Vec<u64>>),
     Drive(usize, Option<usize>, Expr),
     Write(usize, Option<usize>, Expr, Expr, Expr),
+    Instance(String, String, usize),
 }
 
 impl Model for Item {
@@ -31,6 +32,7 @@ impl Model for Item {
     ghost Memory = { logic.memory };
     ghost Drive = { logic.drive };
     ghost Write = { logic.write };
+    ghost Instance = { logic.instance };
 }
 
 /// A clock that comes in from outside. Registers and memories may be put on it.
@@ -53,6 +55,13 @@ impl Signal {
     {
         signal(self.bits, self.index)
     }
+}
+
+/// Where a module starts. `Circuit::begin` gives one and `Circuit::end_module` takes it; it can't be dropped, so
+/// every module that is begun is ended.
+pub struct Start {
+    pub(crate) at: usize,
+    pub(crate) name: String,
 }
 
 /// What a register still lacks: what it holds next. It can't be dropped, so a register can't be forgotten, and it is
@@ -243,6 +252,29 @@ impl Circuit {
     }
 
     /// The items, for a library that turns a circuit into something else.
+    /// Begins a module. What is built until `end_module` becomes a module of its own in the SystemVerilog, and
+    /// every name in it has to begin with `name`.
+    pub fn begin(&self, name: &str) -> Start
+        ensures { (result.at ≡ length self.now) × (result.name ≡ name.now) }
+    {
+        Start { at: self.items.len(), name: String::from(name) }
+    }
+
+    /// Ends a module: what was built since `begin` is one use of `title`. A `Start` can't be dropped, so a module
+    /// that is begun is always ended.
+    pub fn end_module(&mut self, start: Start, title: &str)
+        requires { start.at < length self.old }
+        ensures {
+            self.new ≡ self.old ++ [ logic.instance start.name title.now (length self.old - start.at) ]
+        }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+    {
+        let count = self.items.len() - start.at;
+        let Start { at: _, name } = start;
+        self.items.push(Item::Instance(name, String::from(title), count));
+    }
+
     pub fn items(&self) -> &[Item]
         ensures { result.now ≡ self.now }
     {

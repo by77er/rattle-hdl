@@ -54,7 +54,8 @@ run-impl-Run-put-settle-settled-requires-clause-within known =
     | inr (inr (inr (inr (inl way)))) ↦ nowhere _ way.fits-is refl
     | inr (inr (inr (inr (inr (inl way))))) ↦ nowhere _ way.fits-is refl
     | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ nowhere _ way.fits-is refl
-    | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ nowhere _ way.fits-is refl
+    | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ nowhere _ way.fits-is refl
     ] in
   rw (cycle-settle-requires-within, known.as_slice.ensures.value,
       known.as_slice-then-fits.ensures.value, known.put.ensures.value) gives

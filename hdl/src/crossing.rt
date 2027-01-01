@@ -85,6 +85,7 @@ pub fn mark_of(marks: &[u64], item: &Item) -> u64
         Item::Memory(_, which, _, _, _) => clock_mark(*which),
         Item::Drive(_, _, _) => 0,
         Item::Write(_, _, _, _, _) => 0,
+        Item::Instance(_, _, _) => 0,
     }
 }
 
@@ -144,6 +145,7 @@ fn keeps(item: &Item) -> bool
         Item::Wire(_, _) => false,
         Item::Drive(_, _, _) => false,
         Item::Write(_, _, _, _, _) => false,
+        Item::Instance(_, _, _) => false,
     }
 }
 
@@ -206,6 +208,7 @@ fn crossed_from(circuit: &Circuit, marks: &[u64], i: usize) -> Option<usize>
             }
             Item::Input(_, _) => (),
             Item::Clock(_) => (),
+            Item::Instance(_, _, _) => (),
             Item::Output(_, _) => (),
             Item::Wire(_, _) => (),
             Item::Register(_, _, _, _) => (),

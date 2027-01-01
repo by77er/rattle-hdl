@@ -1,6 +1,6 @@
 -- Each name of a written module has the size of the item that declares it.
 
-from Circuits.Circuit use clock, Circuit, Item, drive, input, memory, output, register, wire, write
+from Circuits.Circuit use clock, Circuit, Item, drive, input, memory, output, register, wire, instance, write
 from Circuits.Expr use width
 from Circuits.Verilog use Name, Port, Statement, body_bits, port_bits, same, size_from, size_in
 use Circuits.Verilog as verilog
@@ -65,6 +65,7 @@ found_port (register n w a b ∷ rest) k x bits e = next_declares port_size (reg
 found_port (memory n w a b f ∷ rest) k x bits e = next_declares port_size (memory n w a b f) rest k x bits (found_port rest (suc k) x bits e)
 found_port (drive a _ b ∷ rest) k x bits e = next_declares port_size (drive a _ b) rest k x bits (found_port rest (suc k) x bits e)
 found_port (write a _ b c d ∷ rest) k x bits e = next_declares port_size (write a _ b c d) rest k x bits (found_port rest (suc k) x bits e)
+found_port (instance n t a ∷ rest) k x bits e = next_declares port_size (instance n t a) rest k x bits (found_port rest (suc k) x bits e)
 
 found_body : (c : Circuit) (list : List Item) (k : ℕ) (x : Name) (bits : ℕ) → body_bits (body_from c k list) x ≡ some bits
     → Declares body_size list k x bits
@@ -77,6 +78,7 @@ found_body c (register n w a b ∷ rest) k x bits e = step body_size (register n
 found_body c (memory n w a b f ∷ rest) k x bits e = step body_size (memory n w a b f) rest k x (numbered n k) a bits _ refl refl (found_body c rest (suc k) x bits) e
 found_body c (drive r _ a ∷ rest) k x bits e = next_declares body_size (drive r _ a) rest k x bits (found_body c rest (suc k) x bits e)
 found_body c (write a _ b d f ∷ rest) k x bits e = next_declares body_size (write a _ b d f) rest k x bits (found_body c rest (suc k) x bits e)
+found_body c (instance n t a ∷ rest) k x bits e = next_declares body_size (instance n t a) rest k x bits (found_body c rest (suc k) x bits e)
 
 -- A name that is declared is found.
 here : (b : ℕ) (more : Option ℕ) (n x : Name) → ((bits : ℕ) × (more ≡ some bits)) ⊎ (n ≡ x)
@@ -99,6 +101,7 @@ has_port (register _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is
 has_port (memory _ _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
 has_port (drive _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
 has_port (write _ _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
+has_port (instance _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
 has_port (input n k ∷ rest) (suc j) item b at is = here k _ n _ (inl (has_port rest j item b at is))
 has_port (clock n ∷ rest) (suc j) item b at is = here 1 _ n _ (inl (has_port rest j item b at is))
 has_port (output n a ∷ rest) (suc j) item b at is = here (width a) _ n _ (inl (has_port rest j item b at is))
@@ -107,6 +110,7 @@ has_port (register _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item
 has_port (memory _ _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
 has_port (drive _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
 has_port (write _ _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
+has_port (instance _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
 
 has_body : (c : Circuit) (list : List Item) (k j : ℕ) (item : Item) (b : ℕ) → get_elem? list j ≡ some item → body_size item ≡ some b
     → (i : ℕ) → i ≡ k + j → (bits : ℕ) × (body_bits (body_from c k list) (item_name i (some item)) ≡ some bits)
@@ -114,6 +118,7 @@ has_body _ [] _ _ _ _ at _ _ _ = absurd cc
 has_body _ (input _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body _ (clock _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body _ (output _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
+has_body _ (instance _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body c (wire n a ∷ rest) k zero item b at is i place = here (width a) _ (numbered n k) _ (inr (first place at))
   where
     first : {i : ℕ} → i ≡ k + 0 → some (wire n a) ≡ some item → numbered n k ≡ item_name i (some item)
@@ -128,6 +133,7 @@ has_body c (memory n w a r f ∷ rest) k zero item b at is i place = here a _ (n
     first {i} p q = ap (λ m. item_name m (some (memory n w a r f))) {x = k} {y = i} omega ∙ ap (item_name i) q
 has_body _ (drive _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body _ (write _ _ _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
+has_body c (instance _ _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 has_body c (input _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 has_body c (clock _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 has_body c (output _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
@@ -146,6 +152,7 @@ port_named (register _ _ _ _) _ _ = refl
 port_named (memory _ _ _ _ _) _ _ = refl
 port_named (drive _ _ _) _ e = absurd cc
 port_named (write _ _ _ _ _) _ e = absurd cc
+port_named (instance _ _ _) _ e = absurd cc
 
 body_named : (item : Item) (b : ℕ) → body_size item ≡ some b → named item ≡ true
 body_named (input _ _) _ _ = refl
@@ -155,6 +162,7 @@ body_named (wire _ _) _ _ = refl
 body_named (register _ _ _ _) _ _ = refl
 body_named (memory _ _ _ _ _) _ _ = refl
 body_named (drive _ _ _) _ e = absurd cc
+body_named (instance _ _ _) _ e = absurd cc
 body_named (write _ _ _ _ _) _ e = absurd cc
 
 -- No item is both.
@@ -167,6 +175,7 @@ not_both (register _ _ _ _) _ _ e _ = absurd cc
 not_both (memory _ _ _ _ _) _ _ e _ = absurd cc
 not_both (drive _ _ _) _ _ e _ = absurd cc
 not_both (write _ _ _ _ _) _ _ e _ = absurd cc
+not_both (instance _ _ _) _ _ e _ = absurd cc
 
 -- A port's name doesn't depend on its place.
 anywhere : (item : Item) (b i j : ℕ) → port_size item ≡ some b → item_name i (some item) ≡ item_name j (some item)
@@ -178,6 +187,7 @@ anywhere (register _ _ _ _) _ _ _ e = absurd cc
 anywhere (memory _ _ _ _ _) _ _ _ e = absurd cc
 anywhere (drive _ _ _) _ _ _ e = absurd cc
 anywhere (write _ _ _ _ _) _ _ _ e = absurd cc
+anywhere (instance _ _ _) _ _ _ e = absurd cc
 
 -- The size of each declared name is that of its item.
 pub declared_size : (title : Name) (c : Circuit) → Distinct c → (i : ℕ) (item : Item) (b : ℕ) → get_elem? c i ≡ some item

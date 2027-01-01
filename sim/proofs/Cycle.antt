@@ -49,7 +49,8 @@ cycle-fill-fill-requires-clause-within known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) tt
       ] in
   let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
       known.args.i known.element-value.value known.match-items.one
@@ -73,7 +74,8 @@ cycle-fill-fill-requires-clause-settled known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) tt
       ] in
   let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
       known.args.i known.element-value.value known.match-items.one
@@ -97,7 +99,8 @@ cycle-fill-fill-requires-clause-kept known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Output.is) tt
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Memory.is) tt
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Drive.is) tt
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Write.is) tt
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) tt
       ] in
   let all = one_cycle known.args.circuit.now known.args.old.now known.args.values.old known.args.words.now
       known.args.i known.element-value.value known.match-items.one
@@ -263,7 +266,8 @@ cycle-edge-edge-requires-clause-edges known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) (way.next-is, way.later-is)
       ] in
   let all = one_edge known.args.circuit.now known.args.i
       (moment known.args.values.now known.args.words.now)
@@ -310,7 +314,8 @@ cycle-edge-edge-requires-clause-roomy known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) (way.next-is, way.later-is)
       ] in
   let all = one_edge known.args.circuit.now known.args.i
       (moment known.args.values.now known.args.words.now)
@@ -357,7 +362,8 @@ cycle-edge-edge-requires-clause-within known =
       | inr (inr (inr (inr (inl way)))) ↦ rw (way.in-Wire.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inl way))))) ↦ rw (way.in-Clock.is) (way.next-is, way.later-is)
       | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.in-Output.is) (way.next-is, way.later-is)
-      | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.in-Memory.is) (way.next-is, way.later-is)
+      | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.in-Instance.is) (way.next-is, way.later-is)
       ] in
   let all = one_edge known.args.circuit.now known.args.i
       (moment known.args.values.now known.args.words.now)

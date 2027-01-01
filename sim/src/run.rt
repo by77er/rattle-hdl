@@ -81,6 +81,7 @@ impl Run {
                 Item::Memory(_, _, _, _, _) => false,
                 Item::Drive(_, _, _) => false,
                 Item::Write(_, _, _, _, _) => false,
+                Item::Instance(_, _, _) => false,
             };
             if fits {
                 put(&mut self.values, index, value);

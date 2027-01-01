@@ -136,8 +136,10 @@ check-complete_from-returns known =
           let no : false ≡ true = rw (same, it.in-Wire.is) at keeps_it in absurd cc
         | inr (inr (inr (inr (inr (inr (inl it)))))) ↦
           let no : false ≡ true = rw (same, it.in-Drive.is) at keeps_it in absurd cc
-        | inr (inr (inr (inr (inr (inr (inr it)))))) ↦
+        | inr (inr (inr (inr (inr (inr (inr (inl it))))))) ↦
           let no : false ≡ true = rw (same, it.in-Write.is) at keeps_it in absurd cc
+        | inr (inr (inr (inr (inr (inr (inr (inr it))))))) ↦
+          let no : false ≡ true = rw (same, it.in-Instance.is) at keeps_it in absurd cc
         ]
       | inr apart ↦
         one.complete_from.ensures.value one.if-complete_from.is j item (omega (more, apart)) at keeps_it

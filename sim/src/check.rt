@@ -41,6 +41,7 @@ pub fn small_item(item: &Item) -> bool
         Item::Clock(_) => true,
         Item::Register(_, _, _, _) => true,
         Item::Memory(_, _, _, _, _) => true,
+        Item::Instance(_, _, _) => true,
     }
 }
 
@@ -78,6 +79,7 @@ pub fn sets(item: &Item, index: usize) -> bool
         Item::Wire(_, _) => false,
         Item::Register(_, _, _, _) => false,
         Item::Memory(_, _, _, _, _) => false,
+        Item::Instance(_, _, _) => false,
     }
 }
 
@@ -127,6 +129,7 @@ fn complete_from(circuit: &Circuit, i: usize) -> bool
             Item::Wire(_, _) => true,
             Item::Drive(_, _, _) => true,
             Item::Write(_, _, _, _, _) => true,
+            Item::Instance(_, _, _) => true,
         };
         here && complete_from(circuit, i + 1)
     }

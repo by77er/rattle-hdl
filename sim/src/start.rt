@@ -48,6 +48,7 @@ pub fn start(circuit: &Circuit, values: &mut Vec<u64>, words: &mut Vec<Vec<u64>>
             Item::Register(_, _, _, _) => Vec::new(),
             Item::Drive(_, _, _) => Vec::new(),
             Item::Write(_, _, _, _, _) => Vec::new(),
+            Item::Instance(_, _, _) => Vec::new(),
         };
         values.push(0);
         words.push(row);

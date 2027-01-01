@@ -1,7 +1,7 @@
 -- The SystemVerilog module that a circuit is written as.
 
 from Circuits.Crossing use Crossings
-from Circuits.Circuit use Circuit, Clock, Complete, Item, clock, drive, input, memory, output, register, wire, write
+from Circuits.Circuit use Circuit, Clock, Complete, Item, clock, drive, input, memory, output, register, wire, instance, write
 from Circuits.Expr use Expr, choose, invert, join, literal, math, read, right, shift, signal, slice, test, width
 from Circuits.Text use ascii, decimal
 from Circuits.Verilog use Code, Module, Name, Port, Statement
@@ -56,6 +56,7 @@ first_of _ = none
 abbrev pub statements_of : Circuit → ℕ → Item → List Statement
 statements_of _ _ (input _ _) = []
 statements_of _ _ (clock _) = []
+statements_of _ _ (instance _ _ _) = []
 statements_of c _ (output n e) = [ verilog.assign n (code_of c e) ]
 statements_of c i (wire n e) = [ verilog.declare (width e) (numbered n i), verilog.assign (numbered n i) (code_of c e) ]
 statements_of _ i (register n _ bits _) = [ verilog.declare bits (numbered n i) ]
@@ -92,6 +93,7 @@ named (output _ _) = true
 named (wire _ _) = true
 named (register _ _ _ _) = true
 named (memory _ _ _ _ _) = true
+named (instance _ _ _) = false
 
 -- No two items declare the same name.
 unfoldable pub Distinct : Circuit → Type 0

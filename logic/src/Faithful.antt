@@ -3,7 +3,7 @@
 from Circuits.Bounds use at_or_not, meaning_fits
 from Circuits.Circuit use
     IsMemory, IsMemoryOn, Allows, Circuit, Clock, Complete, Fits, Holds, Item, Moves, Settled, Sound, StartsAt, Starts, Steps, clock, drive,
-    input, item_bits, Made, MadeAt, memory, output, register, signal_bits, sets, wire, write, IsRegister, IsRegisterOn
+    input, item_bits, Made, MadeAt, memory, output, register, signal_bits, sets, wire, instance, write, IsRegister, IsRegisterOn
 from Circuits.Declared use body_size, declared_size, port_size
 from Circuits.Growth use at_whole, fits_whole, register_whole, setter
 from Circuits.Expr use
@@ -148,11 +148,13 @@ port_says (output _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (wire _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (register _ _ _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (memory _ _ _ _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (instance _ _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (drive _ _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (write _ _ _ _ _ ∷ _) zero _ _ _ at = absurd cc
 port_says (input _ _ ∷ rest) (suc j) n bits (_, all) at = port_says rest j n bits all at
 port_says (clock _ ∷ rest) (suc j) n bits (_, all) at = port_says rest j n bits all at
 port_says (output _ _ ∷ rest) (suc j) n bits (_, all) at = port_says rest j n bits all at
+port_says (instance _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
 port_says (wire _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
 port_says (register _ _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
 port_says (memory _ _ _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
@@ -202,6 +204,7 @@ made title c {now} sound filled i item at = by item at
         ∙ (begun _ at).0 p ∙ small (get_or first p 0) bits ((sound i _ at).4 p)
     by (memory _ _ _ _ none) _ = tt
     by (register _ _ _ _) _ = tt
+    by (instance _ _ _) _ = tt
     by (input _ _) _ = tt
     by (clock _) _ = tt
     by (output _ _) _ = tt
@@ -233,6 +236,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ti
       way (memory _ _ _ _ _) e = absurd cc
       way (drive _ _ _) e = absurd cc
       way (write _ _ _ _ _) e = absurd cc
+      way (instance _ _ _) e = absurd cc
 
   word_sizes : (i bits places : ℕ) (n : Name) (which : Clock) (first : Option (List ℕ))
       → get_elem? c i ≡ some (memory n which bits places first) → size_in (written title c) (name_at c i) ≡ bits
@@ -253,6 +257,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ti
       way (memory _ _ _ _ _) _ e = absurd cc
       way (drive _ _ _) _ e = absurd cc
       way (write _ _ _ _ _) _ e = absurd cc
+      way (instance _ _ _) _ e = absurd cc
 
   words_fit : (i bits places : ℕ) (n : Name) (which : Clock) (first : Option (List ℕ))
       → get_elem? c i ≡ some (memory n which bits places first) → (at : ℕ) → now.word (name_at c i) at < 2 ^ bits
@@ -285,6 +290,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ti
   holds_here i (memory n which bits places first) at = words_fit i bits places n which first at
   holds_here _ (clock _) _ = tt
   holds_here _ (drive _ _ _) _ = tt
+  holds_here _ (instance _ _ _) _ = tt
   holds_here _ (write _ _ _ _ _) _ = tt
 
   not_in_reset : (first : Option (ℕ × ℕ)) (k n : Name) (e : Expr) → now.value (ascii "reset") ≡ 0
@@ -302,6 +308,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ti
   moves_here _ _ (wire _ _) _ = tt
   moves_here _ _ (register _ _ _ _) _ = tt
   moves_here _ _ (memory _ _ _ _ _) _ = tt
+  moves_here _ _ (instance _ _ _) _ = tt
   moves_here off i (drive r which e) at =
     let (fits, (_, _, there)) = sound i _ at in
     let size = signal_sizes r (width e) (ap item_bits (at_whole c i r there)) in
@@ -358,6 +365,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) (ti
       by _ (wire _ _) _ is = absurd cc
       by _ (register _ _ _ _) _ is = absurd cc
       by _ (memory _ _ _ _ _) _ is = absurd cc
+      by _ (instance _ _ _) _ is = absurd cc
 
 -- One step of the written module, out of reset, is one step of the circuit, with the same clocks ticking.
 pub faithful : (title : Name) (c : Circuit) (ticks : Name → Bool) {now next : Nets} → Sound c → Distinct c
@@ -385,3 +393,4 @@ resets title c ticks {now} {next} sound distinct complete runs all_tick on i ite
     by (wire _ _) _ = tt
     by (drive _ _ _) _ = tt
     by (write _ _ _ _ _) _ = tt
+    by (instance _ _ _) _ = tt

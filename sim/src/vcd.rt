@@ -55,6 +55,7 @@ fn declare(circuit: &Circuit, out: &mut Vec<u8>, i: usize) {
             Item::Memory(_, _, _, _, _) => {}
             Item::Drive(_, _, _) => {}
             Item::Write(_, _, _, _, _) => {}
+            Item::Instance(_, _, _) => {}
         }
         declare(circuit, out, i + 1);
     }
@@ -105,6 +106,7 @@ fn values(run: &Run, out: &mut Vec<u8>, i: usize) {
             Item::Memory(_, _, _, _, _) => {}
             Item::Drive(_, _, _) => {}
             Item::Write(_, _, _, _, _) => {}
+            Item::Instance(_, _, _) => {}
         }
         values(run, out, i + 1);
     }

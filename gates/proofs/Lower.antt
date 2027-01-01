@@ -500,7 +500,8 @@ lower-lower_item-returns-clause-grows known = elim known.match-item.branch [
     | inr one ↦ rw (one.end-g) (extends_refl _)
     ]
   | inr (inr (inr (inr (inr (inr (inl way)))))) ↦ rw (way.end-g) (extends_refl _)
-  | inr (inr (inr (inr (inr (inr (inr way)))))) ↦ rw (way.end-g) (extends_refl _)
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦ rw (way.end-g) (extends_refl _)
+  | inr (inr (inr (inr (inr (inr (inr (inr way))))))) ↦ rw (way.end-g) (extends_refl _)
 ]
 
 -- ---- Starting with no rows at all

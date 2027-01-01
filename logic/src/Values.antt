@@ -4,7 +4,7 @@
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Circuits.Circuit use
     Circuit, Clock, Holds, Item, Name, Settled, Sound, Fits, IsMemory, clock, drive, input, memory, output, register,
-    item_bits, signal_bits, wire, write
+    item_bits, signal_bits, wire, instance, write
 from Circuits.Expr use
     Expr, Moment, compute, holds, join, invert, choose, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Bounds use meaning_fits
@@ -271,6 +271,7 @@ settled_grows c i values v words item sound len at settled holds j thing there =
         by : (thing : Item) → get_elem? (take i c) j ≡ some thing
             → Holds thing j (moment (values ++ [ v ]) words)
         by (input name bits) was = rw (kept_below values [ v ] j 0 (low j was)) (settled j _ was)
+        by (instance _ _ _) was = tt
         by (register name which bits first) was = rw (kept_below values [ v ] j 0 (low j was)) (settled j _ was)
         by (wire name e) was =
           rw (kept_below values [ v ] j 0 (low j was),
@@ -319,6 +320,7 @@ one_cycle c old values words i item v sound outside within len at settled kept w
         by (wire _ e) there is same = rw (is, sym (some-injective _ _ same))
           (within_fits c values words within e (still_fits e (take_extends c i) (sound i _ there)))
         by (clock _) _ _ same = absurd (cc same)
+        by (instance _ _ _) _ _ same = absurd (cc same)
         by (output _ _) _ _ same = absurd (cc same)
         by (memory _ _ _ _ _) _ _ same = absurd (cc same)
         by (drive _ _ _) _ _ same = absurd (cc same)
@@ -329,6 +331,7 @@ one_cycle c old values words i item v sound outside within len at settled kept w
       where
         by : (thing : Item) → get_elem? c i ≡ some thing → Works old values words i thing v
             → Holds thing i (moment (values ++ [ v ]) words)
+        by (instance _ _ _) there is = tt
         by (input _ bits) there is = rw (value_at) (fresh bits (ap item_bits there))
         by (register _ _ bits _) there is = rw (value_at) (fresh bits (ap item_bits there))
         by (wire _ e) there is =

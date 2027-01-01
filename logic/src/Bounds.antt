@@ -2,7 +2,7 @@
 
 from Circuits.Circuit use
     IsMemory, Allows, Circuit, Clock, Fits, Follows, IsWidth, Item, Settled, Sound, clock, input, item_bits, memory, output,
-    register, signal_bits, wire, write, drive
+    register, signal_bits, wire, instance, write, drive
 from Circuits.Expr use
     Expr, Math, Moment, Shift, Test, add, both, choose, compute, differ, either, equal, holds, invert, join, left, less,
     literal, math, meaning, moved, mul, read, right, shift, signal, slice, sub, test, width
@@ -113,6 +113,7 @@ signal_fits c {now} sound follows i bits is = below (suc i) i omega bits is
     place i (some (memory _ _ _ _ _)) _ _ bits e = absurd cc
     place i (some (drive _ _ _)) _ _ bits e = absurd cc
     place i (some (write _ _ _ _ _)) _ _ bits e = absurd cc
+    place i (some (instance _ _ _)) _ _ bits e = absurd cc
 
     below : (n i : ℕ) → i < n → (bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits
     below zero i h = absurd omega
@@ -165,6 +166,7 @@ signal_width c sound i bits is = below (suc i) i omega bits is
     place i (some (memory _ _ _ _ _)) _ _ bits e = absurd cc
     place i (some (drive _ _ _)) _ _ bits e = absurd cc
     place i (some (write _ _ _ _ _)) _ _ bits e = absurd cc
+    place i (some (instance _ _ _)) _ _ bits e = absurd cc
 
     below : (n i : ℕ) → i < n → (bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits
     below zero i h = absurd omega
@@ -190,6 +192,7 @@ IsProper (register _ _ bits _) = IsWidth bits
 IsProper (memory _ _ bits places _) = IsWidth bits × (places ≤ 32)
 IsProper (drive _ _ _) = Unit
 IsProper (write _ _ _ _ _) = Unit
+IsProper (instance _ _ _) = Unit
 
 pub proper_item : (c : Circuit) → Sound c → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → IsProper item
 unfolding Sound
@@ -201,6 +204,7 @@ proper_item c sound i (register _ _ _ _) at = (sound i _ at).0
 proper_item c sound i (memory _ _ _ _ _) at = let (w, _, within, _, _) = sound i _ at in (w, within)
 proper_item c sound i (drive _ _ _) at = tt
 proper_item c sound i (write _ _ _ _ _) at = tt
+proper_item c sound i (instance _ _ _) at = tt
 
 -- The same, for the top bit of a word of up to 64 bits.
 pub half_fits : (p : ℕ) → p < 64 → 1 * 2 ^ p % 2 ^ 64 ≡ 2 ^ p

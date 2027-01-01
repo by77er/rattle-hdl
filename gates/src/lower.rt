@@ -228,6 +228,7 @@ fn lower_item(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], i: 
         },
         Item::Memory(_, _, _, _, _) => (false, Vec::new()),
         Item::Write(_, _, _, _, _) => (false, Vec::new()),
+        Item::Instance(_, _, _) => (false, Vec::new()),
     }
 }
 

@@ -4,7 +4,7 @@
 from Circuits.Bounds use at_or_not, meaning_fits, signal_fits, value_fits
 from Circuits.Circuit use
     IsMemory, IsMemoryOn, Allows, Circuit, Clock, Complete, Fits, Holds, IsRegister, IsRegisterOn, Item, Moves, Settled, Sound, StartsAt,
-    Starts, Steps, clock, drive, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
+    Starts, Steps, clock, drive, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, instance, write
 from Circuits.Expr use
     Expr, Moment, choose, compute, holds, invert, join, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Growth use at_bound, at_whole, fits_whole, register_whole, setter
@@ -31,6 +31,7 @@ place (register _ _ _ _) _ now = now
 place (memory _ _ _ _ _) _ now = now
 place (drive _ _ _) _ now = now
 place (write _ _ _ _ _) _ now = now
+place (instance _ _ _) _ now = now
 
 -- Each wire gets its value, from the first to the last.
 abbrev pub fill : (rest : List Item) → (index : ℕ) → Moment → Moment
@@ -45,6 +46,7 @@ is_wire (output _ _) = false
 is_wire (register _ _ _ _) = false
 is_wire (memory _ _ _ _ _) = false
 is_wire (drive _ _ _) = false
+is_wire (instance _ _ _) = false
 is_wire (write _ _ _ _ _) = false
 
 other : (j i v w : ℕ) → j ≢ i → cond (eqb j i) v w ≡ w
@@ -60,6 +62,7 @@ place_words (input _ _) _ _ = refl
 place_words (output _ _) _ _ = refl
 place_words (register _ _ _ _) _ _ = refl
 place_words (memory _ _ _ _ _) _ _ = refl
+place_words (instance _ _ _) _ _ = refl
 place_words (drive _ _ _) _ _ = refl
 place_words (write _ _ _ _ _) _ _ = refl
 
@@ -71,6 +74,7 @@ place_other (output _ _) _ _ _ _ = refl
 place_other (register _ _ _ _) _ _ _ _ = refl
 place_other (memory _ _ _ _ _) _ _ _ _ = refl
 place_other (drive _ _ _) _ _ _ _ = refl
+place_other (instance _ _ _) _ _ _ _ = refl
 place_other (write _ _ _ _ _) _ _ _ _ = refl
 
 place_no_wire : (item : Item) (i : ℕ) (now : Moment) → is_wire item ≡ false → place item i now ≡ now
@@ -82,6 +86,7 @@ place_no_wire (register _ _ _ _) _ _ _ = refl
 place_no_wire (memory _ _ _ _ _) _ _ _ = refl
 place_no_wire (drive _ _ _) _ _ _ = refl
 place_no_wire (write _ _ _ _ _) _ _ _ = refl
+place_no_wire (instance _ _ _) _ _ _ = refl
 
 fill_words : (rest : List Item) (i : ℕ) (now : Moment) → (fill rest i now).word ≡ now.word
 fill_words [] _ _ = refl
@@ -165,6 +170,7 @@ settles c now sound given i item at = by item at
     by (memory _ _ bits _ _) at = λ p. subst (λ w. w i p < 2 ^ bits) (sym (fill_words c 0 now)) (given i _ at refl p)
     by (output _ _) _ = tt
     by (drive _ _ _) _ = tt
+    by (instance _ _ _) _ = tt
     by (write _ _ _ _ _) _ = tt
 
 -- ---- The clock's edge
@@ -192,6 +198,7 @@ edge (output _ _) _ _ next = next
 edge (wire _ _) _ _ next = next
 edge (register _ _ _ _) _ _ next = next
 edge (memory _ _ _ _ _) _ _ next = next
+edge (instance _ _ _) _ _ next = next
 
 abbrev pub after : List Item → (ticks : Clock → Bool) → (now outside : Moment) → Moment
 after [] _ _ outside = outside
@@ -207,6 +214,7 @@ edge_other (output _ _) _ _ _ _ _ = (refl, refl)
 edge_other (wire _ _) _ _ _ _ _ = (refl, refl)
 edge_other (register _ _ _ _) _ _ _ _ _ = (refl, refl)
 edge_other (memory _ _ _ _ _) _ _ _ _ _ = (refl, refl)
+edge_other (instance _ _ _) _ _ _ _ _ = (refl, refl)
 
 not_set : (item : Item) (rest : Circuit) (i : ℕ) → times_set (item ∷ rest) i ≡ 0 → (sets item i ≡ false) × (times_set rest i ≡ 0)
 not_set item rest i e = grind
@@ -274,6 +282,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
         absurd (grind only (at_whole c j m there, is, at, no_keeper))
       by _ (input _ _) _ is = absurd cc
       by _ (clock _) _ is = absurd cc
+      by _ (instance _ _ _) _ is = absurd cc
       by _ (output _ _) _ is = absurd cc
       by _ (wire _ _) _ is = absurd cc
       by _ (register _ _ _ _) _ is = absurd cc
@@ -310,6 +319,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
       by j (write m _ _ _ _) at' is =
         let (_, _, _, _, (_, _, there)) = sound j _ at' in
         absurd (grind only (at_whole c j m there, is, at))
+      by _ (instance _ _ _) _ is = absurd cc
       by _ (clock _) _ is = absurd cc
       by _ (input _ _) _ is = absurd cc
       by _ (output _ _) _ is = absurd cc
@@ -338,11 +348,13 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
       by _ _ (output _ _) _ is = absurd cc
       by _ _ (wire _ _) _ is = absurd cc
       by _ _ (register _ _ _ _) _ is = absurd cc
+      by _ _ (instance _ _ _) _ is = absurd cc
       by _ _ (memory _ _ _ _ _) _ is = absurd cc
   given_after _ _ (wire _ _) _ e = absurd cc
   given_after _ _ (output _ _) _ _ = tt
   given_after _ _ (drive _ _ _) _ _ = tt
   given_after _ _ (write _ _ _ _ _) _ _ = tt
+  given_after _ _ (instance _ _ _) _ _ = tt
 
 -- Where a run may begin: the registers and memories hold their first values, and all else is as the outside gives it.
 pub begins : (c : Circuit) (outside : Moment) → Sound c → Given c outside → Starts c outside
@@ -360,6 +372,7 @@ begins c outside sound given first = (settles c outside sound given, starts)
     starts _ (wire _ _) _ = tt
     starts _ (drive _ _ _) _ = tt
     starts _ (write _ _ _ _ _) _ = tt
+    starts _ (instance _ _ _) _ = tt
 
 -- From each cycle of a complete circuit there is a next one, with any inputs.
 pub goes_on : (c : Circuit) → Sound c → Complete c → (ticks : Clock → Bool) → (now outside : Moment) → Settled c now → Given c outside
@@ -385,6 +398,7 @@ goes_on c sound complete ticks now outside settled_now given =
     edge_says _ (clock _) _ = tt
     edge_says _ (output _ _) _ = tt
     edge_says _ (wire _ _) _ = tt
+    edge_says _ (instance _ _ _) _ = tt
     edge_says _ (register _ _ _ _) _ = tt
     edge_says _ (memory _ _ _ _ _) _ = tt
 

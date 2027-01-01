@@ -38,6 +38,10 @@ pub data Item : Type 0 where
   -- wants, is a register driven by a read: the read gives the word that the memory held at the edge, so a write of
   -- the same clock to the same place does not show.
   write : (memory : ℕ) → Clock → (enable address value : Expr) → Item
+  -- The `count` items before it are one use of the module `title`. It holds nothing, moves nothing and starts at
+  -- nothing: it is a mark for the writer, which writes those items once as a module of that title, with `name`
+  -- taken off the front of each of their names, and a use of it in their place. The model knows nothing of it.
+  instance : (name title : Name) → (count : ℕ) → Item
 
 abbrev pub Circuit : Type 0
 Circuit = List Item
@@ -52,6 +56,7 @@ Holds (clock _) _ _ = Unit
 Holds (output _ _) _ _ = Unit
 Holds (drive _ _ _) _ _ = Unit
 Holds (write _ _ _ _ _) _ _ = Unit
+Holds (instance _ _ _) _ _ = Unit
 
 -- What an item says of the clock's edge, between one cycle and the next. A register whose clock does not tick keeps
 -- what it has.
@@ -68,6 +73,7 @@ Moves (output _ _) _ _ _ = Unit
 Moves (wire _ _) _ _ _ = Unit
 Moves (register _ _ _ _) _ _ _ = Unit
 Moves (memory _ _ _ _ _) _ _ _ = Unit
+Moves (instance _ _ _) _ _ _ = Unit
 
 -- What an item says right after a reset.
 abbrev pub StartsAt : Item → (index : ℕ) → (now : Moment) → Type 0
@@ -82,6 +88,7 @@ StartsAt (output _ _) _ _ = Unit
 StartsAt (wire _ _) _ _ = Unit
 StartsAt (drive _ _ _) _ _ = Unit
 StartsAt (write _ _ _ _ _) _ _ = Unit
+StartsAt (instance _ _ _) _ _ = Unit
 
 -- What an item says of the moment in which the circuit is made, before any clock: a memory holds the words it starts
 -- with. A reset does not load a memory, so this is not in `StartsAt`.
@@ -95,6 +102,7 @@ MadeAt (wire _ _) _ _ = Unit
 MadeAt (register _ _ _ _) _ _ = Unit
 MadeAt (drive _ _ _) _ _ = Unit
 MadeAt (write _ _ _ _ _) _ _ = Unit
+MadeAt (instance _ _ _) _ _ = Unit
 
 -- Every item holds in a cycle.
 unfoldable pub Settled : Circuit → Moment → Type 0
@@ -196,6 +204,8 @@ Allows circuit (drive index which expr) =
 Allows circuit (write index which enable address value) =
   Fits circuit enable × Fits circuit address × Fits circuit value × (width enable ≡ 1)
   × IsMemoryOn circuit index which (width value) (width address)
+-- A use must have items of its own, and they must be items that are there.
+Allows circuit (instance _ _ count) = (0 < count) × (count ≤ length circuit)
 
 -- A sound circuit is one that was built by adding only what is allowed.
 unfoldable pub Sound : Circuit → Type 0
@@ -211,6 +221,7 @@ sets (output _ _) _ = false
 sets (wire _ _) _ = false
 sets (register _ _ _ _) _ = false
 sets (memory _ _ _ _ _) _ = false
+sets (instance _ _ _) _ = false
 
 abbrev pub times_set : Circuit → ℕ → ℕ
 times_set [] _ = 0
@@ -225,6 +236,7 @@ keeps (output _ _) = false
 keeps (wire _ _) = false
 keeps (drive _ _ _) = false
 keeps (write _ _ _ _ _) = false
+keeps (instance _ _ _) = false
 
 -- Each register is driven exactly once, and each memory is written by exactly one item.
 unfoldable pub Complete : Circuit → Type 0

@@ -8,7 +8,7 @@
 -- which is the sample into a synchroniser's first flop. The writer refuses anything else. That a second flop
 -- follows the sample is the writer's part, as metastability is.
 
-from Circuits.Circuit use Circuit, Clock, Item, clock, drive, input, keeps, memory, output, register, wire, write
+from Circuits.Circuit use Circuit, Clock, Item, clock, drive, input, keeps, memory, output, register, wire, instance, write
 from Circuits.Expr use Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use ℕ, ◌+◌
 from native.Bool use eqb, ltb
@@ -59,6 +59,7 @@ mark_of _ (register _ which _ _) = clock_mark which
 mark_of _ (memory _ which _ _ _) = clock_mark which
 mark_of _ (drive _ _ _) = 0
 mark_of _ (write _ _ _ _ _) = 0
+mark_of _ (instance _ _ _) = 0
 
 -- Marks that say, of every item, what its signal belongs to. An item reads only places before it, so the marks
 -- those places carry are already right when the mark here is worked out.
@@ -97,6 +98,7 @@ Crosses marks c (write _ which enable address value) =
 Crosses _ _ (input _ _) = Unit
 Crosses _ _ (clock _) = Unit
 Crosses _ _ (output _ _) = Unit
+Crosses _ _ (instance _ _ _) = Unit
 Crosses _ _ (wire _ _) = Unit
 Crosses _ _ (register _ _ _ _) = Unit
 Crosses _ _ (memory _ _ _ _ _) = Unit

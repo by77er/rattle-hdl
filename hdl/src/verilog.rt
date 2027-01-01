@@ -46,6 +46,7 @@ fn push_item_name(out: &mut Vec<u8>, i: usize, item: &Item)
         Item::Memory(name, _, _, _, _) => push_numbered(out, name.as_bytes(), i),
         Item::Drive(_, _, _) => {}
         Item::Write(_, _, _, _, _) => {}
+        Item::Instance(_, _, _) => {}
     }
 }
 
@@ -343,6 +344,7 @@ fn push_statements(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item)
     match item {
         Item::Input(_, _) => {}
         Item::Clock(_) => {}
+        Item::Instance(_, _, _) => {}
         Item::Output(_, e) => push_assign(out, circuit, i, item, e),
         Item::Wire(name, e) => {
             push_declare(out, e.width(), name.as_bytes(), i);
@@ -514,6 +516,7 @@ fn is_named(item: &Item) -> bool
     match item {
         Item::Drive(_, _, _) => false,
         Item::Write(_, _, _, _, _) => false,
+        Item::Instance(_, _, _) => false,
         _ => true,
     }
 }
@@ -534,6 +537,7 @@ fn sets(item: &Item, i: usize) -> bool
     match item {
         Item::Drive(r, _, _) => *r == i,
         Item::Write(m, _, _, _, _) => *m == i,
+        Item::Instance(_, _, _) => false,
         _ => false,
     }
 }
