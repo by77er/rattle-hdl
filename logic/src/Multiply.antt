@@ -1,0 +1,245 @@
+-- Multiplying by shifting and adding: the arithmetic of one step, and the machine that takes eight of them.
+--
+-- Nothing here mentions a circuit. This is the separation the UART follows: a theory of numbers moving through
+-- states, proved on its own, and then a builder whose registers are shown to move the same way. What is proved here
+-- is true of any implementation that steps the same numbers, and of none in particular.
+--
+-- **The numbers.** A multiplication of `a` by `b` into `w` bits is carried in three registers and a counter: an
+-- accumulator, the multiplicand shifted up by as many places as have been done, and what is left of the multiplier,
+-- shifted down by the same. The quantity `acc + shifted * rest`, taken modulo `2 ^ w`, is the same before and after
+-- a step, and at the start it is `a * b`; when `rest` has been shifted down to nothing the accumulator holds it.
+-- `2 ^ w` enters because every register is `w` bits wide and a `w`-bit adder wraps; the theorems say so rather than
+-- assuming the registers are wide enough.
+--
+-- **The clock.** The convention is the one `Circuits.Time.Run` fixes: a moment `t` is what the circuit shows while
+-- clock `t` is being given, and an edge carries it to moment `t + 1`. So a request offered and accepted in moment
+-- `t` is loaded by that edge and first worked on in moment `t + 1`. With `steps` steps of work, the result is held
+-- from moment `t + 1 + steps`. Nothing the consumer does changes that: the working states ignore both the offer and
+-- the acceptance, which is what makes availability a theorem and transfer a matter for the consumer.
+--
+-- **The state.** `(left, full, acc, shifted, rest)`. `left` is how many steps of work remain, so `0` is not
+-- working; `full` says a result is being held. Idle is `left ≡ 0` and `full ≡ false`, and that is the only state in
+-- which a request is taken. A result is held from the edge that finishes the work until the edge on which the
+-- consumer takes it, and the accumulator does not move while it is held.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use
+    add-mod-mod, div-eq_of_lt, div-div-eq-div-mul, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-add,
+    mul_assoc, pow-suc
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- One step, as numbers
+
+-- What the accumulator holds after a step: the shifted multiplicand, once if the lowest bit left is set and not at
+-- all otherwise, added into it in `w` bits. Written as a product by `rest % 2` rather than a choice, so that the
+-- algebra below needs no case analysis; `gathered_choice` says it is the choice a circuit makes.
+abbrev pub gathered : (w acc shifted rest : ℕ) → ℕ
+gathered w acc shifted rest = (acc + shifted * (rest % 2)) % 2 ^ w
+
+-- The multiplicand after a step: shifted up one place, in `w` bits.
+abbrev pub lifted : (w shifted : ℕ) → ℕ
+lifted w shifted = shifted * 2 % 2 ^ w
+
+-- A circuit adds or does not add, by the bit; that is the same number.
+pub gathered_choice : (w acc shifted rest : ℕ) (b : Bool) → acc < 2 ^ w → rest % 2 ≡ cond b 1 0
+    → cond b ((acc + shifted) % 2 ^ w) acc ≡ gathered w acc shifted rest
+gathered_choice w acc shifted rest true fits says =
+  let one : shifted * (rest % 2) ≡ shifted = rw (says) omega in
+  ap (λ n. (acc + n) % 2 ^ w) (sym one)
+gathered_choice w acc shifted rest false fits says =
+  let none : shifted * (rest % 2) ≡ 0 = rw (says) omega in
+  let alone : acc + 0 ≡ acc = omega in
+  sym (ap (λ n. (acc + n) % 2 ^ w) none ∙ ap (λ n. n % 2 ^ w) alone ∙ mod-eq_of_lt fits)
+
+-- The one fact the whole multiplication rests on: a step leaves `acc + shifted * rest` alone, in `w` bits.
+pub going_step : (w acc shifted rest goal : ℕ) → (acc + shifted * rest) % 2 ^ w ≡ goal
+    → (gathered w acc shifted rest + lifted w shifted * (rest / 2)) % 2 ^ w ≡ goal
+going_step w acc shifted rest goal before =
+  let split : rest % 2 + 2 * (rest / 2) ≡ rest = omega in
+  let spread : shifted * rest ≡ shifted * (rest % 2) + shifted * 2 * (rest / 2)
+    = ap (λ n. shifted * n) (sym split)
+      ∙ mul-add shifted (rest % 2) (2 * (rest / 2))
+      ∙ ap (λ n. shifted * (rest % 2) + n) (sym (mul_assoc shifted 2 (rest / 2))) in
+  let joined : acc + shifted * rest ≡ acc + shifted * (rest % 2) + shifted * 2 * (rest / 2) = omega spread in
+  let bridge : (acc + shifted * (rest % 2) + shifted * 2 % 2 ^ w * (rest / 2)) % 2 ^ w
+             ≡ (acc + shifted * (rest % 2) + shifted * 2 * (rest / 2)) % 2 ^ w
+    = sym (add-mod-mod (acc + shifted * (rest % 2)) (shifted * 2 % 2 ^ w * (rest / 2)) (2 ^ w))
+      ∙ ap (λ x. (acc + shifted * (rest % 2) + x) % 2 ^ w) (mod-mul-mod (shifted * 2) (rest / 2) (2 ^ w))
+      ∙ add-mod-mod (acc + shifted * (rest % 2)) (shifted * 2 * (rest / 2)) (2 ^ w) in
+  mod-add-mod (acc + shifted * (rest % 2)) (2 ^ w) (lifted w shifted * (rest / 2))
+    ∙ bridge
+    ∙ ap (λ x. x % 2 ^ w) (sym joined)
+    ∙ before
+
+-- ---- A run of steps
+
+-- The three numbers after `k` steps. The last step is on the outside, so that a clock of the machine below is one
+-- `after` of the one before it.
+unfoldable pub after : (w k acc shifted rest : ℕ) → ℕ × ℕ × ℕ
+after _ zero acc shifted rest = (acc, shifted, rest)
+after w (suc k) acc shifted rest =
+  let so_far = after w k acc shifted rest in
+  (gathered w so_far.0 so_far.1 so_far.2, lifted w so_far.1, so_far.2 / 2)
+
+-- Every step leaves the quantity alone, so all of them together do.
+pub after_goes : (w k acc shifted rest goal : ℕ) → (acc + shifted * rest) % 2 ^ w ≡ goal
+    → ((after w k acc shifted rest).0 + (after w k acc shifted rest).1 * (after w k acc shifted rest).2) % 2 ^ w ≡ goal
+unfolding after
+after_goes _ zero _ _ _ _ before = before
+after_goes w (suc k) acc shifted rest goal before =
+  let so_far = after w k acc shifted rest in
+  going_step w so_far.0 so_far.1 so_far.2 goal (after_goes w k acc shifted rest goal before)
+
+-- What is left of the multiplier after `k` steps: shifted down `k` places.
+pub after_rest : (w k acc shifted rest : ℕ) → (after w k acc shifted rest).2 ≡ rest / 2 ^ k
+unfolding after
+after_rest _ zero _ _ rest = sym omega
+after_rest w (suc k) acc shifted rest =
+  ap (λ n. n / 2) (after_rest w k acc shifted rest)
+    ∙ div-div-eq-div-mul rest (2 ^ k) 2
+    ∙ ap (λ n. rest / n) (sym (pow-suc 2 k))
+
+-- The accumulator is a `w`-bit number, either because a step made it one or because it started as one.
+pub after_fits : (w k acc shifted rest : ℕ) → acc < 2 ^ w → (after w k acc shifted rest).0 < 2 ^ w
+unfolding after
+after_fits _ zero _ _ _ fits = fits
+after_fits w (suc k) acc shifted rest _ =
+  let some : zero < 2 ^ w = omega in
+  let so_far = after w k acc shifted rest in
+  mod-lt (so_far.0 + so_far.1 * (so_far.2 % 2)) some
+
+-- Enough steps and the accumulator is the product. `bits` steps suffice for any multiplier of `bits` bits, whatever
+-- the accumulator's width: the width only says where the product is cut off.
+pub after_product : (w bits a b : ℕ) → b < 2 ^ bits → (after w bits 0 a b).0 ≡ a * b % 2 ^ w
+after_product w bits a b small =
+  let goal = a * b % 2 ^ w in
+  let none : 0 + a * b ≡ a * b = omega in
+  let some : zero < 2 ^ w = omega in
+  let goes = after_goes w bits 0 a b goal (ap (λ n. n % 2 ^ w) none) in
+  let gone : (after w bits 0 a b).2 ≡ 0 = after_rest w bits 0 a b ∙ div-eq_of_lt small in
+  let fits : (after w bits 0 a b).0 < 2 ^ w = after_fits w bits 0 a b some in
+  let alone : (after w bits 0 a b).0 + (after w bits 0 a b).1 * 0 ≡ (after w bits 0 a b).0 = omega in
+  let zeroed = rw (gone) at goes in
+  sym (mod-eq_of_lt fits) ∙ ap (λ x. x % 2 ^ w) (sym alone) ∙ zeroed
+
+-- ---- The machine through a run
+
+-- Where the machine starts after a reset: idle, holding nothing, all three numbers at zero. A reset that cuts work
+-- short leaves it here, which is why the progress theorems below are stated from a state and not from all time.
+abbrev pub start : ℕ × Bool × ℕ × ℕ × ℕ
+start = (0, false, 0, 0, 0)
+
+-- One clock. `steps` is how many steps of work a request takes, `offered` and `taken` what the producer and the
+-- consumer say in this moment, and `a` and `b` the operands offered. Idle takes a request and does nothing else;
+-- working ignores both the offer and the acceptance, which is what makes availability a theorem and not an
+-- assumption about the consumer; a held result waits for the consumer and moves nothing while it waits.
+abbrev pub next_state : (w steps : ℕ) (offered taken : Bool) (a b : ℕ) → ℕ × Bool × ℕ × ℕ × ℕ
+    → ℕ × Bool × ℕ × ℕ × ℕ
+next_state _ _ _ taken _ _ (zero, true, acc, shifted, rest) =
+  cond taken (0, false, acc, shifted, rest) (0, true, acc, shifted, rest)
+next_state _ steps offered _ a b (zero, false, acc, shifted, rest) =
+  cond offered (steps, false, 0, a, b) (0, false, acc, shifted, rest)
+next_state w _ _ _ _ _ (suc zero, _, acc, shifted, rest) =
+  (0, true, gathered w acc shifted rest, lifted w shifted, rest / 2)
+next_state w _ _ _ _ _ (suc (suc k), _, acc, shifted, rest) =
+  (suc k, false, gathered w acc shifted rest, lifted w shifted, rest / 2)
+
+-- The state at each clock of a run, from the reset on.
+abbrev pub machine : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) → ℕ → ℕ × Bool × ℕ × ℕ × ℕ
+machine _ _ _ _ _ _ zero = start
+machine w steps offer taken first second (suc t) =
+  next_state w steps (offer t) (taken t) (first t) (second t) (machine w steps offer taken first second t)
+
+-- While there is work left, the machine works: `j` clocks on it is `j` steps done, `j` fewer left, and no result
+-- held. This is both halves of "no output is invented": nothing is shown while the work is unfinished, and what
+-- the registers hold is exactly what `after` says.
+pub during : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t n j acc shifted rest : ℕ)
+    → machine w steps offer taken first second t ≡ (suc n, false, acc, shifted, rest) → j ≤ n
+    → machine w steps offer taken first second (t + j)
+      ≡ (suc (n - j), false, (after w j acc shifted rest).0, (after w j acc shifted rest).1,
+         (after w j acc shifted rest).2)
+unfolding after
+during w steps offer taken first second t n zero acc shifted rest is _ =
+  let same : t + zero ≡ t = omega in
+  let left : n - zero ≡ n = omega in
+  rw (same, left) is
+during w steps offer taken first second t n (suc j) acc shifted rest is few =
+  let before = during w steps offer taken first second t n j acc shifted rest is omega in
+  let more : n - j ≡ suc (n - suc j) = omega few in
+  let shown = rw (more) at before in
+  let moved = ap (λ s. next_state w steps (offer (t + j)) (taken (t + j)) (first (t + j)) (second (t + j)) s) shown in
+  let same : t + suc j ≡ suc (t + j) = omega in
+  rw (same) moved
+
+-- The last step hands the result over: from a state with `suc n` steps left, `suc n` clocks later a result is held
+-- and the three numbers are the ones `after` gives. Nothing about the producer or the consumer is assumed.
+pub works : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t n acc shifted rest : ℕ)
+    → machine w steps offer taken first second t ≡ (suc n, false, acc, shifted, rest)
+    → machine w steps offer taken first second (t + suc n)
+      ≡ (0, true, (after w (suc n) acc shifted rest).0, (after w (suc n) acc shifted rest).1,
+         (after w (suc n) acc shifted rest).2)
+unfolding after
+works w steps offer taken first second t n acc shifted rest is =
+  let last = during w steps offer taken first second t n n acc shifted rest is omega in
+  let one : n - n ≡ zero = omega in
+  let shown = rw (one) at last in
+  let moved = ap (λ s. next_state w steps (offer (t + n)) (taken (t + n)) (first (t + n)) (second (t + n)) s) shown in
+  let same : t + suc n ≡ suc (t + n) = omega in
+  rw (same) moved
+
+-- A held result does not move while the consumer does not take it.
+pub held : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t acc shifted rest : ℕ)
+    → machine w steps offer taken first second t ≡ (0, true, acc, shifted, rest) → taken t ≡ false
+    → machine w steps offer taken first second (suc t) ≡ (0, true, acc, shifted, rest)
+held w steps offer taken first second t acc shifted rest is not_yet =
+  ap (λ s. next_state w steps (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (0, false, acc, shifted, rest) (0, true, acc, shifted, rest)) not_yet
+
+-- So it is still there however long the consumer takes to come for it.
+pub waits : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t j acc shifted rest : ℕ)
+    → machine w steps offer taken first second t ≡ (0, true, acc, shifted, rest)
+    → ((i : ℕ) → i < j → taken (t + i) ≡ false)
+    → machine w steps offer taken first second (t + j) ≡ (0, true, acc, shifted, rest)
+waits w steps offer taken first second t zero acc shifted rest is _ =
+  let same : t + zero ≡ t = omega in
+  rw (same) is
+waits w steps offer taken first second t (suc j) acc shifted rest is quiet =
+  let before = waits w steps offer taken first second t j acc shifted rest is (λ i few. quiet i omega) in
+  let same : t + suc j ≡ suc (t + j) = omega in
+  rw (same) (held w steps offer taken first second (t + j) acc shifted rest before (quiet j omega))
+
+-- ---- What the machine promises
+
+-- A request taken in moment `t` has its product held one clock later plus one for each step, whatever the consumer
+-- does meanwhile. This is availability, and the only thing assumed of the environment is that the request was
+-- offered: one clock to load it, then one for each of the `suc m` steps.
+pub arrives : (w m : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t acc shifted rest : ℕ)
+    → machine w (suc m) offer taken first second t ≡ (0, false, acc, shifted, rest)
+    → offer t ≡ true → second t < 2 ^ suc m
+    → machine w (suc m) offer taken first second (suc t + suc m)
+      ≡ (0, true, first t * second t % 2 ^ w, (after w (suc m) 0 (first t) (second t)).1,
+         (after w (suc m) 0 (first t) (second t)).2)
+arrives w m offer taken first second t acc shifted rest is offered small =
+  let loaded = ap (λ s. next_state w (suc m) (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (suc m, false, 0, first t, second t) (0, false, acc, shifted, rest)) offered in
+  let done = works w (suc m) offer taken first second (suc t) m 0 (first t) (second t) loaded in
+  rw (after_product w (suc m) (first t) (second t) small) at done
+
+-- Under a producer that always offers and a consumer that always takes, a machine idle in moment `t` is idle again
+-- one clock after the result was there: one clock to load, one for each step, one for the handover. That spacing is
+-- the initiation interval, and it is the only claim here that assumes anything about the environment.
+pub again : (w m : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t acc shifted rest : ℕ)
+    → machine w (suc m) offer taken first second t ≡ (0, false, acc, shifted, rest)
+    → offer t ≡ true → taken (suc t + suc m) ≡ true
+    → machine w (suc m) offer taken first second (suc (suc t + suc m))
+      ≡ (0, false, (after w (suc m) 0 (first t) (second t)).0, (after w (suc m) 0 (first t) (second t)).1,
+         (after w (suc m) 0 (first t) (second t)).2)
+again w m offer taken first second t acc shifted rest is offered takes =
+  let loaded = ap (λ s. next_state w (suc m) (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (suc m, false, 0, first t, second t) (0, false, acc, shifted, rest)) offered in
+  let standing = works w (suc m) offer taken first second (suc t) m 0 (first t) (second t) loaded in
+  let numbers = after w (suc m) 0 (first t) (second t) in
+  let when = suc t + suc m in
+  ap (λ s. next_state w (suc m) (offer when) (taken when) (first when) (second when) s) standing
+    ∙ ap (λ x. cond x (0, false, numbers.0, numbers.1, numbers.2) (0, true, numbers.0, numbers.1, numbers.2)) takes

@@ -17,6 +17,7 @@ pub mod Bits
 pub mod Gates
 pub mod Cost
 pub mod Adders
+pub mod Multiply
 pub mod Text
 pub mod Verilog
 pub mod Crossing
