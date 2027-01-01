@@ -728,6 +728,12 @@ fn step_pc(circuit: &mut Circuit, pc: Signal, pc_end: Next, stall: Signal, away:
     requires flags { specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 × specs.Has circuit.old to 32 }
     requires ends { logic.IsRegisterOn circuit.old pc_end.index None 32 × pc_end.bits ≡ 32 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value pc_end.index
+          ≡ cond (eqb (now.value away.index) 1) (now.value to.index)
+            (cond (eqb (now.value stall.index) 1) (now.value pc.index) ((now.value pc.index + 4) % 2 ^ 32))
+    }
 {
     let ahead = circuit.wire("pc_ahead", plus(pc.get(), lit(32, 4)));
     let kept = circuit.wire("pc_kept", mux(stall.get(), pc.get(), ahead.get()));
@@ -757,6 +763,17 @@ fn step_fetched(
     }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value ends.pc.index
+          ≡ cond (eqb (now.value stall.index) 1) (now.value fetched.pc.index) (now.value pc.index))
+        × (next.value ends.ir.index
+          ≡ cond (eqb (now.value stall.index) 1) (now.value fetched.ir.index)
+            (now.word ram.index (now.value pc.index / 4 % 2 ^ places)))
+        × (next.value ends.valid.index
+          ≡ cond (eqb (now.value stall.index) 1) (now.value fetched.valid.index)
+            (cond (eqb (now.value away.index) 1) 0 1))
+    }
 {
     let word = circuit.wire("fetched_word", read(32, ram.index, slice(pc.get(), 2, places)));
     let on = circuit.wire("d_on", mux(away.get(), lit(1, 0), lit(1, 1)));
@@ -784,6 +801,14 @@ fn step_issued(
         × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value pc_end.index ≡ now.value fetched.pc.index)
+        × (next.value ir_end.index ≡ now.value fetched.ir.index)
+        × (next.value valid_end.index
+          ≡ cond (eqb (now.value stall.index) 1 || eqb (now.value away.index) 1) 0
+            (now.value fetched.valid.index))
+    }
 {
     let bubble = circuit.wire("x_bubble", or(stall.get(), away.get()));
     let on = circuit.wire("x_on", mux(bubble.get(), lit(1, 0), fetched.valid.get()));
@@ -800,6 +825,11 @@ fn step_issued_words(circuit: &mut Circuit, first_end: Next, second_end: Next, f
         × logic.IsRegisterOn circuit.old second_end.index None 32 × second_end.bits ≡ 32
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value first_end.index ≡ now.value first.index)
+        × (next.value second_end.index ≡ now.value second.index)
+    }
 {
     circuit.drive(first_end, first.get());
     circuit.drive(second_end, second.get());
@@ -822,6 +852,12 @@ fn step_accessing(
         × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value pc_end.index ≡ now.value issued.pc.index)
+        × (next.value ir_end.index ≡ now.value issued.ir.index)
+        × (next.value valid_end.index ≡ now.value issued.valid.index)
+    }
 {
     circuit.drive(pc_end, issued.pc.get());
     circuit.drive(ir_end, issued.ir.get());
@@ -848,6 +884,12 @@ fn step_accessing_value(
         × logic.IsRegisterOn circuit.old writes_end.index None 1 × writes_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value value_end.index ≡ now.value value.index)
+        × (next.value rd_end.index ≡ now.value rd.index)
+        × (next.value writes_end.index ≡ now.value writes.index)
+    }
 {
     circuit.drive(value_end, value.get());
     circuit.drive(rd_end, rd.get());
@@ -873,6 +915,12 @@ fn step_access(
         × logic.IsRegisterOn circuit.old strobe_end.index None 4 × strobe_end.bits ≡ 4
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value address_end.index ≡ now.value address.index)
+        × (next.value written_end.index ≡ now.value written.index)
+        × (next.value strobe_end.index ≡ now.value strobe.index)
+    }
 {
     circuit.drive(address_end, address.get());
     circuit.drive(written_end, written.get());
@@ -896,6 +944,13 @@ fn step_access_kind(
         × logic.IsRegisterOn circuit.old stores_end.index None 1 × stores_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value loads_end.index
+          ≡ cond (eqb (now.value loads.index) 1 && eqb (now.value valid.index) 1) 1 0)
+        × (next.value stores_end.index
+          ≡ cond (eqb (now.value stores.index) 1 && eqb (now.value valid.index) 1) 1 0)
+    }
 {
     circuit.drive(loads_end, and(loads.get(), valid.get()));
     circuit.drive(stores_end, and(stores.get(), valid.get()));
@@ -917,6 +972,12 @@ fn step_retiring(
         × logic.IsRegisterOn circuit.old valid_end.index None 1 × valid_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value pc_end.index ≡ now.value accessing.pc.index)
+        × (next.value ir_end.index ≡ now.value accessing.ir.index)
+        × (next.value valid_end.index ≡ now.value accessing.valid.index)
+    }
 {
     circuit.drive(pc_end, accessing.pc.get());
     circuit.drive(ir_end, accessing.ir.get());
@@ -941,6 +1002,14 @@ fn step_retiring_value(
         × logic.IsRegisterOn circuit.old writes_end.index None 1 × writes_end.bits ≡ 1
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value value_end.index
+          ≡ cond (eqb (now.value access.loads.index) 1) (now.value landed.index)
+            (now.value accessing.value.index))
+        × (next.value rd_end.index ≡ now.value accessing.rd.index)
+        × (next.value writes_end.index ≡ now.value accessing.writes.index)
+    }
 {
     circuit.drive(value_end, mux(access.loads.get(), landed.get(), accessing.value.get()));
     circuit.drive(rd_end, accessing.rd.get());
@@ -979,6 +1048,13 @@ fn step_ram(
     }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next → (a : ℕ) →
+        next.word port.index a
+          ≡ cond (eqb (now.value access.stores.index) 1 && eqb (now.value accessing.valid.index) 1
+              && eqb a (now.value access.address.index / 4 % 2 ^ places))
+            (now.value merged.index) (now.word port.index a)
+    }
 {
     let on = circuit.wire("ram_writing", and(access.stores.get(), accessing.valid.get()));
     circuit.write(port, on.get(), slice(access.address.get(), 2, places), merged.get());
@@ -986,6 +1062,14 @@ fn step_ram(
 
 /// The register the instruction writes, on the edge of the writeback stage.
 fn step_regs(circuit: &mut Circuit, port: Port, retiring: Carried) -> ()
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next → (i : ℕ) →
+        next.word port.index i
+          ≡ cond (not (eqb (now.value retiring.rd.index) 0)
+              && eqb (now.value retiring.writes.index) 1 && eqb (now.value retiring.valid.index) 1
+              && eqb i (now.value retiring.rd.index))
+            (now.value retiring.value.index) (now.word port.index i)
+    }
     requires retiring { specs.HasCarried circuit.old retiring }
     requires port { logic.IsMemoryOn circuit.old port.index None 32 5 × port.bits ≡ 32 × port.places ≡ 5 }
     ensures grows { Extends circuit.old circuit.new }
@@ -1093,6 +1177,10 @@ fn wiring_front(
     requires drives { specs.DrivesFrontParts circuit.old pc_end fetched_ends issued_ends }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.FrontMoved now next d first second stall away to places
+    }
 {
     let IssuedEnds { pc: x_pc, ir: x_ir, valid: x_valid, first: x_first, second: x_second } = issued_ends;
     step_pc(circuit, d.pc, pc_end, stall, away, to);
@@ -1130,6 +1218,10 @@ fn wiring_middle(
         specs.DrivesCarried circuit.old accessing_ends × specs.DrivesAccess circuit.old access_ends
     }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.MiddleMoved now next d value rd writes address written strobe loads stores
+    }
 {
     let CarriedEnds { pc, ir, valid, value: value_end, rd: rd_end, writes: writes_end } = accessing_ends;
     let AccessEnds { address: address_end, written: written_end, strobe: strobe_end, loads: loads_end,
@@ -1160,8 +1252,13 @@ fn wiring_back(
         × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
         × ram_port.places ≡ places
     }
+    requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.BackMoved now next d landed merged places
+    }
 {
     let CarriedEnds { pc, ir, valid, value: value_end, rd: rd_end, writes: writes_end } = retiring_ends;
     step_retiring(circuit, d.accessing, pc, ir, valid);
@@ -1204,6 +1301,7 @@ fn wiring_edges(
         × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
         × ram_port.places ≡ places
     }
+    requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
 {
@@ -1262,6 +1360,7 @@ fn wiring_controls(
         × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
         × ram_port.places ≡ places
     }
+    requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
     requires words {
@@ -1327,6 +1426,7 @@ fn wiring_values(
         × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
         × ram_port.places ≡ places
     }
+    requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
     requires words {
@@ -1382,6 +1482,7 @@ fn wiring_reads(
         × logic.IsMemoryOn circuit.old ram_port.index None 32 places × ram_port.bits ≡ 32
         × ram_port.places ≡ places
     }
+    requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
 {

@@ -1,7 +1,12 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Pipelines ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Bounds use one_fits, signal_fits, zero_fits
+from Circuits.Ring use and_bit, or_bit
+from Circuits.Plain use is_one
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use refl, ◌≡◌
 from Circuits.Growth use
     extends_refl, extends_trans, follows_settled, still_clock, still_fits, still_follows, still_made, still_memory,
     still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
@@ -383,4 +388,186 @@ pipeline-wiring_edges-wiring_back-requires-clause-words known =
   ( has_stays known.memory_words-landed.result.0 32 after known.memory_words-landed.ensures.at.0
   , has_stays known.memory_words-landed.result.1 32 after known.memory_words-landed.ensures.at.1
   )
+
+-- ---- What the edge leaves in the front of the core
+
+-- Where the fetch stage reads from next. The two wires are read at this clock, so each is settled here, and the
+-- drive says what the register takes from the mux over them.
+pub pipeline-step_pc-returns-clause-moves {𝓁} : needs.pipeline-step_pc-returns-clause-moves-goal {𝓁}
+pipeline-step_pc-returns-clause-moves known = λ now next follows.
+  let g2 = known.wire-kept.ensures.grows in
+  let g3 = known.drive.ensures.grows in
+  let ahead_is = rw (known.plus.ensures.value, known.get.ensures.value, known.lit.ensures.value,
+      known.requires.pc.1)
+    at (known.wire-ahead.ensures.holds now
+      (still_settled (extends_trans g2 g3) (follows_settled follows))) in
+  let kept_is = rw (known.mux.ensures.value, known.get-2.ensures.value, known.get-3.ensures.value,
+      known.get-4.ensures.value, ahead_is)
+    at (known.wire-kept.ensures.holds now (still_settled g3 (follows_settled follows))) in
+  rw (known.mux-2.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value,
+      known.get-7.ensures.value, kept_is)
+    at (known.drive.ensures.moves now next follows)
+
+-- What fetch hands decode: its own place, the word at that place, and whether it carries an instruction at all.
+pub pipeline-step_fetched-returns-clause-moves {𝓁} : needs.pipeline-step_fetched-returns-clause-moves-goal {𝓁}
+pipeline-step_fetched-returns-clause-moves known = λ now next follows.
+  let g2 = known.wire-on.ensures.grows in
+  let g3 = known.drive.ensures.grows in
+  let g4 = known.drive-2.ensures.grows in
+  let g5 = known.drive-3.ensures.grows in
+  let rest = extends_trans g3 (extends_trans g4 g5) in
+  let word_is = rw (known.read.ensures.value, known.slice.ensures.value, known.get.ensures.value)
+    at (known.wire-word.ensures.holds now
+      (still_settled (extends_trans g2 rest) (follows_settled follows))) in
+  let on_is = rw (known.mux.ensures.value, known.get-2.ensures.value, known.lit.ensures.value,
+      known.lit-2.ensures.value)
+    at (known.wire-on.ensures.holds now (still_settled rest (follows_settled follows))) in
+  ( rw (known.mux-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+        known.get-5.ensures.value)
+      at (known.drive.ensures.moves now next (still_follows (extends_trans g4 g5) follows))
+  , rw (known.mux-3.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value,
+        known.get-8.ensures.value, word_is)
+      at (known.drive-2.ensures.moves now next (still_follows g5 follows))
+  , rw (known.mux-4.ensures.value, known.get-9.ensures.value, known.get-10.ensures.value,
+        known.get-11.ensures.value, on_is)
+      at (known.drive-3.ensures.moves now next follows)
+  )
+
+-- What decode hands execute: the instruction itself, and a bubble instead where the front waits a clock or a jump
+-- has thrown this instruction away. Both flags are one bit wide, so their `or` is the `||` of the two.
+pub pipeline-step_issued-returns-clause-moves {𝓁} : needs.pipeline-step_issued-returns-clause-moves-goal {𝓁}
+pipeline-step_issued-returns-clause-moves known = λ now next follows.
+  let g2 = known.wire-on.ensures.grows in
+  let g3 = known.drive.ensures.grows in
+  let g4 = known.drive-2.ensures.grows in
+  let g5 = known.drive-3.ensures.grows in
+  let rest = extends_trans g3 (extends_trans g4 g5) in
+  let whole = extends_trans known.wire-bubble.ensures.grows (extends_trans g2 rest) in
+  let settled = follows_settled follows in
+  let sound = known.drive-3.ensures.sound in
+  let bubble_is = rw (known.or.ensures.value, known.get.ensures.value, known.get-2.ensures.value)
+    at (known.wire-bubble.ensures.holds now (still_settled (extends_trans g2 rest) settled)) in
+  let on_is = rw (known.mux.ensures.value, known.get-3.ensures.value, known.lit.ensures.value,
+      known.get-4.ensures.value, bubble_is,
+      or_bit (now.value known.args.stall.index) (now.value known.args.away.index)
+        (signal_fits _ sound settled known.args.stall.index 1
+          (still_signal whole known.requires.flags.0.0))
+        (signal_fits _ sound settled known.args.away.index 1
+          (still_signal whole known.requires.flags.1.0)),
+      is_one (eqb (now.value known.args.stall.index) 1 || eqb (now.value known.args.away.index) 1))
+    at (known.wire-on.ensures.holds now (still_settled rest settled)) in
+  ( rw (known.get-5.ensures.value)
+      at (known.drive.ensures.moves now next (still_follows (extends_trans g4 g5) follows))
+  , rw (known.get-6.ensures.value) at (known.drive-2.ensures.moves now next (still_follows g5 follows))
+  , rw (known.get-7.ensures.value, on_is) at (known.drive-3.ensures.moves now next follows)
+  )
+
+-- ---- What the edge leaves in the middle and at the back
+
+-- Whether the memory stage loads or stores: the instruction says so and the stage carries a real one. Both are
+-- one bit wide, so the gate between them is the `&&` of the two.
+pub pipeline-step_access_kind-returns-clause-moves {𝓁} :
+    needs.pipeline-step_access_kind-returns-clause-moves-goal {𝓁}
+pipeline-step_access_kind-returns-clause-moves known = λ now next follows.
+  let g2 = known.drive-2.ensures.grows in
+  let settled = follows_settled follows in
+  let sound = known.drive-2.ensures.sound in
+  let valid_fits = signal_fits _ sound settled known.args.valid.index 1
+    (still_signal (extends_trans known.drive.ensures.grows g2) known.requires.flags.0.0) in
+  ( rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+        and_bit (now.value known.args.loads.index) (now.value known.args.valid.index)
+          (signal_fits _ sound settled known.args.loads.index 1
+            (still_signal (extends_trans known.drive.ensures.grows g2) known.requires.flags.1.0))
+          valid_fits)
+      at (known.drive.ensures.moves now next (still_follows g2 follows))
+  , rw (known.and-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+        and_bit (now.value known.args.stores.index) (now.value known.args.valid.index)
+          (signal_fits _ sound settled known.args.stores.index 1
+            (still_signal (extends_trans known.drive.ensures.grows g2) known.requires.flags.2.0))
+          valid_fits)
+      at (known.drive-2.ensures.moves now next follows)
+  )
+
+-- What a store puts into the memory: the word a store offers, at the place its address picks out, and only where
+-- the stage carries a real store.
+pub pipeline-step_ram-returns-clause-moves {𝓁} : needs.pipeline-step_ram-returns-clause-moves-goal {𝓁}
+pipeline-step_ram-returns-clause-moves known = λ now next follows a.
+  let g2 = known.write.ensures.grows in
+  let settled = follows_settled follows in
+  let sound = known.write.ensures.sound in
+  let whole = extends_trans known.wire-on.ensures.grows g2 in
+  let on_is = rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      and_bit (now.value known.args.access.stores.index) (now.value known.args.accessing.valid.index)
+        (signal_fits _ sound settled known.args.access.stores.index 1
+          (still_signal whole known.requires.accessing.1.stores.0))
+        (signal_fits _ sound settled known.args.accessing.valid.index 1
+          (still_signal whole known.requires.accessing.0.valid.0)))
+    at (known.wire-on.ensures.holds now (still_settled g2 settled)) in
+  rw (known.get-3.ensures.value, known.slice.ensures.value, known.get-4.ensures.value,
+      known.get-5.ensures.value, on_is,
+      is_one (eqb (now.value known.args.access.stores.index) 1
+        && eqb (now.value known.args.accessing.valid.index) 1))
+    at (known.write.ensures.moves now next follows a)
+
+-- And what the instruction in writeback leaves in the register file: its word, in its own register, and never in
+-- register 0.
+pub pipeline-step_regs-returns-clause-moves {𝓁} : needs.pipeline-step_regs-returns-clause-moves-goal {𝓁}
+pipeline-step_regs-returns-clause-moves known = λ now next follows i.
+  let g4 = known.write.ensures.grows in
+  let settled = follows_settled follows in
+  let sound = known.write.ensures.sound in
+  let after_on = extends_trans known.wire-zero.ensures.grows (extends_trans known.wire-real.ensures.grows g4) in
+  let whole = extends_trans known.wire-on.ensures.grows after_on in
+  let on_is = rw (known.and.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      and_bit (now.value known.args.retiring.writes.index) (now.value known.args.retiring.valid.index)
+        (signal_fits _ sound settled known.args.retiring.writes.index 1
+          (still_signal whole known.requires.retiring.writes.0))
+        (signal_fits _ sound settled known.args.retiring.valid.index 1
+          (still_signal whole known.requires.retiring.valid.0)))
+    at (known.wire-on.ensures.holds now (still_settled after_on settled)) in
+  let zero_is = rw (known.equal.ensures.value, known.get-3.ensures.value, known.lit.ensures.value)
+    at (known.wire-zero.ensures.holds now
+      (still_settled (extends_trans known.wire-real.ensures.grows g4) settled)) in
+  let real_is = rw (known.mux.ensures.value, known.get-4.ensures.value, known.lit-2.ensures.value,
+      known.get-5.ensures.value, zero_is, on_is)
+    at (known.wire-real.ensures.holds now (still_settled g4 settled)) in
+  rw (known.get-6.ensures.value, known.get-7.ensures.value, known.get-8.ensures.value, real_is,
+      which_one (eqb (now.value known.args.retiring.rd.index) 0)
+        (eqb (now.value known.args.retiring.writes.index) 1)
+        (eqb (now.value known.args.retiring.valid.index) 1)
+        (eqb i (now.value known.args.retiring.rd.index)))
+    at (known.write.ensures.moves now next follows i)
+  where
+    -- A mux that gives 0 where the register is 0 and the enable otherwise: the write lands exactly where the
+    -- register is not 0, the instruction writes one, the stage carries a real one, and this is that register.
+    which_one : (z a b c : Bool)
+        → eqb (cond (eqb (cond z 1 0) 1) 0 (cond (a && b) 1 0)) 1 && c ≡ not z && a && b && c
+    which_one true a b c = refl
+    which_one false true true c = refl
+    which_one false true false c = refl
+    which_one false false b c = refl
+
+-- The four edges at the back, as one record. Each was driven at its own point in the circuit, so each clock of the
+-- whole is a clock of the part that drove it.
+pub pipeline-wiring_back-returns-clause-moves {𝓁} : needs.pipeline-wiring_back-returns-clause-moves-goal {𝓁}
+pipeline-wiring_back-returns-clause-moves known = λ now next follows.
+  let g2 = known.step_retiring_value.ensures.grows in
+  let g3 = known.step_ram.ensures.grows in
+  let g4 = known.step_regs.ensures.grows in
+  let retiring = known.step_retiring.ensures.moves now next
+    (still_follows (extends_trans g2 (extends_trans g3 g4)) follows) in
+  let value = known.step_retiring_value.ensures.moves now next
+    (still_follows (extends_trans g3 g4) follows) in
+  let ram = known.step_ram.ensures.moves now next (still_follows g4 follows) in
+  let ends = known.requires.ends in
+  record {
+    pc = rw (ends.pc.0) at retiring.0;
+    ir = rw (ends.ir.0) at retiring.1;
+    valid = rw (ends.valid.0) at retiring.2;
+    value = rw (ends.value.0) at value.0;
+    rd = rw (ends.rd.0) at value.1;
+    writes = rw (ends.writes.0) at value.2;
+    ram = λ a. rw (known.requires.tied.1) at (ram a);
+    regs = λ i. rw (known.requires.tied.0) at (known.step_regs.ensures.moves now next follows i);
+  }
 

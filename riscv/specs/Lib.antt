@@ -322,6 +322,75 @@ pub record Moved (now next : Moment) (b : core-Base) (f : decode-Fields) (k : co
           && eqb a (now.value w.address.index / 4 % 2 ^ places))
         (now.value w.written.index) (now.word b.ram.index a)
 
+-- ---- What a clock of the deeper core leaves behind
+
+-- Where the fetch stage reads from next: four on, where it was if the front waits a clock, or where a jump in
+-- execute sends it.
+abbrev pub deep_going : Moment → pipeline-Deep → (stall away to : circuit-Signal) → ℕ
+deep_going now d stall away to = cond (eqb (now.value away.index) 1) (now.value to.index)
+  (cond (eqb (now.value stall.index) 1) (now.value d.pc.index) ((now.value d.pc.index + 4) % 2 ^ 32))
+
+-- What the edge leaves in the front of the core: where it reads from, what fetch hands decode, and what decode
+-- hands execute. A stall holds the fetch stage where it is; a stall or a jump puts a bubble into execute.
+pub record FrontMoved (now next : Moment) (d : pipeline-Deep)
+    (first second stall away to : circuit-Signal) (places : ℕ) : Type 0 where
+  pub pc : next.value d.pc.index ≡ deep_going now d stall away to
+  pub fetched_pc : next.value d.fetched.pc.index
+      ≡ cond (eqb (now.value stall.index) 1) (now.value d.fetched.pc.index) (now.value d.pc.index)
+  pub fetched_ir : next.value d.fetched.ir.index
+      ≡ cond (eqb (now.value stall.index) 1) (now.value d.fetched.ir.index)
+        (now.word d.ram.index (now.value d.pc.index / 4 % 2 ^ places))
+  pub fetched_valid : next.value d.fetched.valid.index
+      ≡ cond (eqb (now.value stall.index) 1) (now.value d.fetched.valid.index)
+        (cond (eqb (now.value away.index) 1) 0 1)
+  pub issued_pc : next.value d.issued.pc.index ≡ now.value d.fetched.pc.index
+  pub issued_ir : next.value d.issued.ir.index ≡ now.value d.fetched.ir.index
+  pub issued_valid : next.value d.issued.valid.index
+      ≡ cond (eqb (now.value stall.index) 1 || eqb (now.value away.index) 1) 0
+        (now.value d.fetched.valid.index)
+  pub issued_first : next.value d.issued.first.index ≡ now.value first.index
+  pub issued_second : next.value d.issued.second.index ≡ now.value second.index
+
+-- What the edge leaves in the middle: what execute hands the memory stage of the instruction, of the word it
+-- worked out, and of the access itself. Only a real instruction loads or stores.
+pub record MiddleMoved (now next : Moment) (d : pipeline-Deep)
+    (word which any where_to offered bytes reads puts : circuit-Signal) : Type 0 where
+  pub pc : next.value d.accessing.pc.index ≡ now.value d.issued.pc.index
+  pub ir : next.value d.accessing.ir.index ≡ now.value d.issued.ir.index
+  pub valid : next.value d.accessing.valid.index ≡ now.value d.issued.valid.index
+  pub value : next.value d.accessing.value.index ≡ now.value word.index
+  pub rd : next.value d.accessing.rd.index ≡ now.value which.index
+  pub writes : next.value d.accessing.writes.index ≡ now.value any.index
+  pub address : next.value d.access.address.index ≡ now.value where_to.index
+  pub written : next.value d.access.written.index ≡ now.value offered.index
+  pub strobe : next.value d.access.strobe.index ≡ now.value bytes.index
+  pub loads : next.value d.access.loads.index
+      ≡ cond (eqb (now.value reads.index) 1 && eqb (now.value d.issued.valid.index) 1) 1 0
+  pub stores : next.value d.access.stores.index
+      ≡ cond (eqb (now.value puts.index) 1 && eqb (now.value d.issued.valid.index) 1) 1 0
+
+-- What the edge leaves at the back: what the memory stage hands writeback, the word a store puts into the memory,
+-- and the register the instruction in writeback writes. Register 0 is never written.
+pub record BackMoved (now next : Moment) (d : pipeline-Deep) (landed stored : circuit-Signal) (places : ℕ)
+    : Type 0 where
+  pub pc : next.value d.retiring.pc.index ≡ now.value d.accessing.pc.index
+  pub ir : next.value d.retiring.ir.index ≡ now.value d.accessing.ir.index
+  pub valid : next.value d.retiring.valid.index ≡ now.value d.accessing.valid.index
+  pub value : next.value d.retiring.value.index
+      ≡ cond (eqb (now.value d.access.loads.index) 1) (now.value landed.index)
+        (now.value d.accessing.value.index)
+  pub rd : next.value d.retiring.rd.index ≡ now.value d.accessing.rd.index
+  pub writes : next.value d.retiring.writes.index ≡ now.value d.accessing.writes.index
+  pub ram : (a : ℕ) → next.word d.ram.index a
+      ≡ cond (eqb (now.value d.access.stores.index) 1 && eqb (now.value d.accessing.valid.index) 1
+          && eqb a (now.value d.access.address.index / 4 % 2 ^ places))
+        (now.value stored.index) (now.word d.ram.index a)
+  pub regs : (i : ℕ) → next.word d.regs.index i
+      ≡ cond (not (eqb (now.value d.retiring.rd.index) 0)
+          && eqb (now.value d.retiring.writes.index) 1 && eqb (now.value d.retiring.valid.index) 1
+          && eqb i (now.value d.retiring.rd.index))
+        (now.value d.retiring.value.index) (now.word d.regs.index i)
+
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
   pub opcode : now.value f.opcode.index ≡ opcode w

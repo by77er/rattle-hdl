@@ -1,9 +1,9 @@
 -- A list that is kept in a ring: n places of a memory of some size, from one place on, and round its end.
 
-from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
 from native.List use drop, length
-from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
@@ -139,6 +139,15 @@ behind size front count h k = elim cases [
 pub ring-head : (word : ℕ → ℕ) (size front n : ℕ) {x : ℕ} {rest : List ℕ} → ring word size front n ≡ x ∷ rest → word front ≡ x
 ring-head _ _ _ zero e = absurd cc
 ring-head _ _ _ (suc n) e = cc
+
+pub or_bit : (a b : ℕ) → a < 2 ^ 1 → b < 2 ^ 1 → bit_or a b ≡ cond (eqb a 1 || eqb b 1) 1 0
+or_bit zero zero _ _ = refl
+or_bit zero (suc zero) _ _ = refl
+or_bit (suc zero) zero _ _ = refl
+or_bit (suc zero) (suc zero) _ _ = refl
+or_bit zero (suc (suc _)) _ h = absurd omega
+or_bit (suc zero) (suc (suc _)) _ h = absurd omega
+or_bit (suc (suc _)) _ h _ = absurd omega
 
 pub and_bit : (a b : ℕ) → a < 2 ^ 1 → b < 2 ^ 1 → bit_and a b ≡ cond (eqb a 1 && eqb b 1) 1 0
 and_bit zero zero _ _ = refl
