@@ -21,6 +21,8 @@ Done:
 - An expression of a source circuit as gates (`gates/src/lower.rt`): `value(g, source, places, e)`, proved to give a word
   whose value is the expression's at `seen places`. `Covers` in `logic/src/Gates.antt` says that `places` reaches a whole
   circuit.
+- Easier writing, the first half of section 2: the operators (`hdl/src/ops.rt`) and the connectives (`hdl/src/connect.rt`). An
+  expression now carries its width (`hdl/src/expr.rt`), which is what lets an operator make a literal as wide as the other side.
 
 In progress: **turning a whole circuit into gates.** What is left is going through the items, the whole theorem, and an
 example. See step 1 below, which is now only its later parts.
@@ -55,17 +57,23 @@ Turning expressions into gates hardly depends on that and can be done at any tim
 
 Settle this early, since everything after it is written in it.
 
-- Operators on signals and expressions: `count + 1` instead of `plus(count.get(), lit(4, 1))`. Rattle's operator traits have a ghost
-  `gives : Self → Other → Output → Type` that each `impl` sets, so a contract on the result is easy. They have no `requires`, so
-  work out where the demand that widths agree goes: most likely into `gives` and then `Fits`, which every use of an expression asks for.
-- A literal takes the width of the other operand.
+- ~~Operators on signals and expressions.~~ Done: `hdl/src/ops.rt`. Each of the eight takes an expression, a signal or a number
+  on either side, and all 50 impls proved themselves. The demand that the widths agree stayed in `Fits`: `gives` only says which
+  expression was built, which is what every other constructor's `ensures` says too. A macro writes the impls, so their `gives`
+  names the operation through `hdl/specs/Lib.antt`, since a macro's AnTT text may name only a number, a boolean, or a public item
+  of the crate's `specs/`.
+- ~~A literal takes the width of the other operand.~~ Done, in those impls.
 - Constants of any width. A literal and a register's first value hold a `u64` now. Plan: a `Number` of 64-bit limbs whose model is
   a natural number, and hexadecimal digits in the text, which need no long division.
 - Signed numbers as another reading of the same bits, in two's complement, with theorems in `ℤ`. Less-than, arithmetic right shift and
   widening can be built from what is there, with no new kind of expression.
 - Bundles: named groups of signals, as Rattle structs, with a trait that gives the width and packs and unpacks them. Look at what
   Rattle's derives can do.
-- Connectives that read well in hardware: bit, concat, repeat, reductions, one-hot and priority selection, `when`.
+- Connectives, half done: `hdl/src/connect.rt` has `bit`, `zeros`, `ones`, `widened`, `widened_signed`, `any_bit`, `all_bits`
+  and `first_of`, the priority selection, whose loop is carried by `chosen` and `chosen_last` in `logic/src/Expr.antt`. All-ones
+  is `invert` of zero, so it needs no number and has no width to fit in, and a reduction is a comparison with zero or with all
+  ones. Still to come: concat of many at once, repeat, one-hot selection. Repeat needs a word twice, and an expression is used up
+  where it is put, so it takes a signal, as `widened_signed` does. `when` is `mux`.
 
 ### 3. Modules
 
@@ -125,11 +133,18 @@ can't be a recursive record, since it would have no smallest case, but it can ho
 `Settled` and `Follows` hold `inside` it. So a theorem about a module, which holds of all moments, applies to each use as it is. That is
 how contracts carry over. In Rattle the item can hold an `Rc` of the module, whose contract sees just the value.
 
-- (?) Whether AnTT takes a datatype nested through a list (`Item` with a `List Item` in it), and recursion over it. `Settled` and
-  `Follows` now say "for each place and item", which isn't structural, so they would need a form that recurs over the list, and a
-  lemma that gives back the old form.
-- An alternative is a list of modules in which each uses only earlier ones. It avoids the nesting, but that list then shows in
-  every contract.
+- **Answered, and it works.** AnTT does not take a datatype nested through a list: `Item` with a `List Item` in it is refused,
+  "nested recursion is not supported". What it does take is better than the alternative below: declare `Item` and a copy of the
+  list of items, say `Inner` with `none_more` and `one_more`, together in one `mutual` block, and add `listed : Inner → List Item`
+  so that `Circuit = List Item` stays at the top and every list lemma keeps working. Tried in a scratch project, 14 declarations
+  admitted under `--no-cache`:
+  - A function into the nesting needs an `abbrev mutual` pair, one member for `Item` and one for `Inner`.
+  - A predicate into the nesting needs a mutual partner with its own clause for each constructor. Handing the predicate to a
+    generic fold is refused as not structural, and a member with no constructor to match has to be declared after the block.
+  - The place-wise form, `(i : ℕ) (item : Item) → get_elem? items i ≡ some item → p item i`, and the fold form over `Inner` are
+    interconvertible, and both ways were proved once and for all in `p`. So `Settled` and `Follows` can keep the form they have.
+  - A proof can recur into the nesting as well, by mutual recursion.
+- The alternative, a list of modules in which each uses only earlier ones, is not needed.
 - Inputs are connected by items of their own, `connect instance input expression`, each input exactly once, checked like `drive`.
   An output is read through an item `tap instance output`, which is a signal like any other, so expressions don't change. An output
   item gets a value, that of its expression.
@@ -246,3 +261,6 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
 - `grind` with everything in scope is slow on long circuits. `grind only (…)` with the few facts that matter is quick.
 - Shared caches are trusted. Use `--no-cache` for a last word on the logic.
 - Verilator 5.020 doesn't take `$urandom_range` inside a delay.
+- An operator renames the call in a proved body: `plus(a, b)` is `known.plus-3` and `a + b` is `known.add-3`, and the `get-N`
+  after it shift, since `.get()` is gone too. The counter had no proofs and was rewritten; the queue and the UART were left as
+  they were. Write new code with the operators, or be ready to renumber.
