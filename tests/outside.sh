@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/bus //examples/crossing //examples/machine
+bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/uart_as_gates //examples/bus //examples/crossing //examples/machine
 bazel-bin/examples/counter/counter > "$out/decade.sv"
 verilator --lint-only -Wall "$out/decade.sv"
 iverilog -g2012 -o "$out/decade" "$out/decade.sv" tests/verilog/decade_tb.sv
@@ -23,6 +23,27 @@ yosys -q -p "read_verilog -sv $out/decade.sv; prep -top decade; design -stash go
   miter -equiv -flatten -make_assert gold gate miter; prep -top miter; \
   sat -tempinduct -set-init-zero -prove-asserts -verify miter"
 echo "the counter and its gates hold the same values, by Yosys"
+
+# The UART as gates, which needs memories as flops: the same test bench drives both, word for word, and Yosys compares
+# them over every input for the first sixteen clocks, which is one bit on the line. Temporal induction, which settles
+# the counter for every run there is, does not come back on a circuit this size: 3346 cells and 256 flops of queue.
+bazel-bin/examples/uart_as_gates/uart_as_gates > "$out/uart_small.sv"
+bazel-bin/examples/uart_as_gates/uart_as_gates gates > "$out/uart_small_gates.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/uart_small_gates.sv"
+sed 's/uart_small/uart/g' "$out/uart_small.sv" > "$out/uart_items.sv"
+sed 's/uart_small_gates/uart/g' "$out/uart_small_gates.sv" > "$out/uart_gates.sv"
+iverilog -g2012 -o "$out/uart_items" "$out/uart_items.sv" tests/verilog/uart_tb.sv
+vvp "$out/uart_items" | tee "$out/uart_items.log"
+iverilog -g2012 -o "$out/uart_gates" "$out/uart_gates.sv" tests/verilog/uart_tb.sv
+vvp "$out/uart_gates" | tee "$out/uart_gates.log"
+diff "$out/uart_items.log" "$out/uart_gates.log"
+sed 's/uart_small_gates/uart_small/g' "$out/uart_small_gates.sv" > "$out/uart_gates_same.sv"
+yosys -q -p "read_verilog -sv $out/uart_small.sv; prep -top uart_small; memory_map; opt -fast; design -stash gold; \
+  read_verilog -sv $out/uart_gates_same.sv; prep -top uart_small; design -stash gate; \
+  design -copy-from gold -as gold uart_small; design -copy-from gate -as gate uart_small; \
+  miter -equiv -flatten -make_assert gold gate miter; prep -top miter; \
+  sat -seq 16 -set-init-zero -prove-asserts -verify miter"
+echo "the UART and its gates say the same, on the same bench and by Yosys for sixteen clocks"
 
 # A manager and a subordinate on one AXI4-Lite bus. Running it also writes four words and reads them back, in the
 # simulator, which is what the exit code says; the SystemVerilog goes to stdout.

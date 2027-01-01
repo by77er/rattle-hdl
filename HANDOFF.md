@@ -85,24 +85,36 @@ wherever: nothing waits on it.
    says that each signal of the source has its bits among the gates and each memory 2 ^ places words of them. The operations
    it builds on are in `gates/src/words.rt`: `input`, `output`, `hold`, `feed`, `math`, `test`, `choose`, `shift`, `slide`,
    `pick`, `invert`.
-2. ~~Items.~~ Done but for memories. Each kind of item has a `lowered_*` lemma in `logic/src/Gates.antt` that says what its row
+2. ~~Items.~~ Done, memories and all. Each kind of item has a `lowered_*` lemma in `logic/src/Gates.antt` that says what its row
    holds, and a small function in `gates/src/lower.rt` that builds it. `lower_item` dispatches; `lower_rows` recurs through the
    items, carrying `Covers`, `HaveFlops`, `Ports` and the three run facts for the part done so far, which `settled_more`,
-   `steps_more`, `starts_more` and `ports_more` extend by one item. **Left:** a memory as 2 ^ places words of flops, and a write
-   as, for each word, `matches(address, word) & enable` choosing between the value and the old word. Until then `lower` gives
-   nothing for a circuit with a memory, so the UART cannot be written as gates.
-   Write the two as recursive functions, not loops: a `while` in a function that holds a `Vec` of `Vec`s asks for a loop
+   `steps_more`, `starts_more` and `ports_more` extend by one item. A memory is 2 ^ places words of flops, from `hold_words`,
+   and a write is a mux on each of those words, from `feed_words`: the value where `matches(address, place)` and the enable
+   both say so, and what the word held otherwise. `lower` takes a memory only on the circuit's own clock and with nothing in
+   it to start, which is what `PlainItem` has always asked of one.
+   A memory with words in it to start is still refused. `PlainItem` has always asked for `first ≡ none`, and `hold` can
+   already start a flop as a given bit, so what is missing is only `MadeAt` in the lowering's proof and a row of first
+   values through `hold_words`. The ROM and the core's program memory are why that is worth doing.
+   Both are recursive functions, not loops: a `while` in a function that holds a `Vec` of `Vec`s asks for a loop
    invariant whose `given` takes a hidden reader that nothing here can pass, and the error is only `can't infer a level that is
    written as a blank`. A recursive function needs a `-size` in `proofs/Invariants.antt` and nothing else.
 3. ~~A public `items()` on `Circuit`.~~ Done.
 4. ~~The whole theorem.~~ Done: the record `Lowers` in `logic/src/Gates.antt`, which `lower` ensures. "Both circuits always have
    a next clock" was left out: the gates are sound and complete by `Netlist`'s own invariant, and the writer checks
    completeness, so nothing is added by saying it again.
-5. Done but for the UART, which waits on memories as flops. `examples/as_gates` writes the counter as gates, and
+5. ~~Done but for the UART.~~ Done. `examples/as_gates` writes the counter as gates, and
    `tests/outside.sh` lints it, runs the counter's own test bench against it, and has Yosys compare the two with a miter and
    `sat -tempinduct`, which proves them equal on every run there is, not only the first few clocks. Lowering leaves gates that
    nothing reads, so the lint of the gates has `-Wno-UNUSEDSIGNAL`; pruning them would mean taking items out of the netlist,
    which the row-by-row proof is not written for.
+   `examples/uart_as_gates` writes a UART of queues of sixteen both ways, items and gates, 109 lines of SystemVerilog
+   against 7573. `tests/outside.sh` drives both with the UART's own test bench and compares what they print, word for word,
+   and has Yosys compare them over every input for the first sixteen clocks, which is one bit on the line. Temporal
+   induction does not come back on a circuit that size: 3346 cells and 256 flops of queue. The bound is what costs: sixteen
+   clocks are proved in a second, sixty-four in twelve minutes (1.3 million variables, which has been run once by hand and
+   passed), and two hundred is a SAT problem of 4.2 million variables. Sixteen is what the script asks for. Two things to know if you take that further: the items side needs
+   `memory_map` before the miter, or the SAT database refuses its `$mem_v2` cell, and what the flops of a memory hold is
+   matched by the solver, not by name, so there is nothing to line up by hand.
 
 ### 2. Easier writing
 
