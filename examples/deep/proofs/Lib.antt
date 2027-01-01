@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.deep.crate.needs as needs
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, still_clock, still_fits, still_follows, still_memory_on, still_register,
+    still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+from native.List use get_or
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌, ◌^◌
+from std.List use List, [], ◌++◌, ◌∷◌
+
+pub ruleset default_tactic = (auto, extends_trans, still_clock, still_fits, still_follows, still_memory_on,
+    still_register, still_register_on, still_settled, still_signal, still_starts, one_fits, zero_fits)
+
+-- A word the memory can hold, put at the end of words it can hold, leaves words it can hold, whichever is asked
+-- for: one of those that were there, the new one, or one past the end, which reads as 0.
+pub pushed : (xs : List ℕ) (v : ℕ) → ((place : ℕ) → get_or xs place 0 < 2 ^ 32) → v < 2 ^ 32
+    → (place : ℕ) → get_or (xs ++ [ v ]) place 0 < 2 ^ 32
+pushed [] v _ small zero = small
+pushed [] v _ small (suc place) = omega
+pushed (x ∷ xs) v all small zero = all 0
+pushed (x ∷ xs) v all small (suc place) = pushed xs v (λ q. all (suc q)) small place
+
+pub note-returns-clause-small {𝓁} : needs.note-returns-clause-small-goal {𝓁}
+note-returns-clause-small known =
+  rw (known.push.ensures.value)
+  (pushed known.args.words.old known.args.value known.requires.small known.requires.value)
