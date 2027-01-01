@@ -9,8 +9,11 @@ Delete it when the work is done.
 `main` is green: `bazel build //...` checks every proof, and `tests/outside.sh` passes with Yosys 0.52, Verilator 5.032 and
 Icarus Verilog 12.0, the versions Debian 13 has (see the tools table at the end).
 
-Besides `main` there is `research/resource-bounded-costs`, which is green too: a cost model for gates and for depth, two adders
-that add the same thing for different prices, and a selector that builds only what a budget of gates and levels can pay for.
+Besides `main` there is `research/resource-bounded-costs`, which is green too, and holds both experiments the research brief
+asks for: a cost model for gates and for depth with two adders that add the same thing for different prices, and a word-level
+cost model of operator sites with two 8×8 multipliers that meet one transaction-level specification at one clock and at nine.
+Each has a selector that builds only what a budget can pay for, hands the circuit back with its certificate, and refuses
+without touching the circuit when neither candidate fits.
 [`research/resource-bounded-synthesis-report.md`](research/resource-bounded-synthesis-report.md) says what it proves, what it
 does not, and what the next experiment should change. Its outside checks were run with Yosys 0.33 and Verilator 5.020, the
 versions Ubuntu 24.04 has, rather than Debian 13's.
@@ -623,3 +626,30 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   `Netlist` had `circuit(&self) -> &Circuit` for writing it out but no way to hand the circuit over, so a netlist could not
   be given to `Run::new`, and `words::input` said what a port's bits mean but not that they stand at depth zero, which is
   where a depth budget is counted from. Both are one line and a clause; both were needed before anything could be tried.
+- **A definition recursing the wrong way makes an inductive step unprovable, and nothing says so.** `Circuits.Multiply.after`
+  iterates the shift-and-add step; written by recursion on the front of the step count it looks right and reads well, but the
+  machine steps at the *back*, so the inductive step of the run theorem has the two in opposite orders and simply does not
+  typecheck. The error is about a path whose ends differ somewhere deep in the term, not about the recursion. The fix is a
+  `let so_far = after w k … in` and three lemmas re-proved. The rule worth writing down: make the definition recurse the way
+  the thing it is about steps, and check that on the first lemma rather than the fifth.
+- **A comparison a builder writes does not reduce, so the machine must be defined on the shape the proof matches.**
+  `ltb 0 (suc (suc k))` becomes `is_le (compare 1 (suc (suc k)))` and no amount of matching on `k` opens it, so a machine
+  defined as `is_busy left = ltb 0 left` cannot be taken apart at all. Defining it by matching on `zero`, `suc zero` and
+  `suc (suc _)` and adding `busy_is : ltb 0 left ≡ is_busy left` costs two lines and makes the whole step function provable by
+  cases. The same went for `eqb left 1`. This is the single most reusable thing learned building the multipliers: *state the
+  theory on the shape the proof matches, and bridge to the circuit's comparison with a lemma.*
+- **A clause the default tactic proves cannot be reused by another clause of the same function.** A clause proved by hand is a
+  `pub` definition taking `known`, so another clause's proof can call it — which is how `Promised` reuses `Times` instead of
+  redoing eighty lines. A clause the tactic closed has no name, so the facts it was built from have to be re-derived from the
+  calls. The asymmetry is invisible until it bites, and it makes a hand proof *cheaper* than an automatic one when something
+  else will want it. A name for every discharged clause, whoever discharged it, would remove the trap.
+- **There is no way to weaken a count to a bound without writing the lemma.** `Circuits.Cost.Costs` has `costs_within`;
+  `Circuits.Sites.Uses`, written later, has nothing like it, and rather than add one the multiplier selector carries the four
+  exact counts as `u64` fields of what it returns and compares those with the budget. That turned out better than the
+  inequality — the example can print the figures the proof is about — but it means each number appears twice, once in the
+  proof and once in the struct, with the contract as the only thing tying them together.
+- **Widening a shared specification re-counts every tuple again, one level up.** `×` is flat for a tuple written out, but an
+  `abbrev` that expands to a pair counts as one component of the tuple that holds it, so `A × B × OneBit c s` is a triple and
+  not a four-tuple. Which it is cannot be read off the source; the checker says "this tuple has 7 components but its type has
+  10" and the arithmetic has to be done backwards from that. Three components were added to `Bought` and the count came out at
+  10 rather than the 13 a flat reading suggests.
