@@ -1,0 +1,30 @@
+//! Writes a memory that starts with known words as gates, to show the lowering takes one.
+
+#![targets("x86_64-linux")]
+
+use gates::lower::lower;
+use hdl::circuit::Circuit;
+use hdl::expr::read;
+use hdl::verilog;
+use std::io::Write;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut circuit = Circuit::new();
+    let address = circuit.input("address", 2);
+    let store = circuit.input("store", 1);
+    let word = circuit.input("word", 8);
+    let (rom, port) = circuit.memory_with("rom", 8, 2, vec![11, 22, 33, 44]);
+    circuit.write(port, store.get(), address.get(), word.get());
+    circuit.output("value", read(rom.bits, rom.index, address.get()));
+    match lower(&circuit) {
+        None => 3,
+        Some(netlist) => match verilog::write(netlist.circuit(), "rom_gates") {
+            Ok(text) => match std::io::stdout().write_all(&text) {
+                Ok(()) => 0,
+                Err(_) => 1,
+            },
+            Err(_) => 2,
+        },
+    }
+}

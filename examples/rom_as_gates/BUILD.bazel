@@ -1,0 +1,11 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "rom_as_gates",
+    logic = "//hdl:circuits",
+    deps = [
+        "//gates",
+        "//hdl",
+        "@rattle//library/std",
+    ],
+)

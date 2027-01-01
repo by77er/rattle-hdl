@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=$(mktemp -d)
-bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/uart_as_gates //examples/bus //examples/crossing //examples/machine
+bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/counter //examples/serial //examples/as_gates //examples/rom //examples/rom_as_gates //examples/uart_as_gates //examples/bus //examples/crossing //examples/machine
 bazel-bin/examples/counter/counter > "$out/decade.sv"
 verilator --lint-only -Wall "$out/decade.sv"
 iverilog -g2012 -o "$out/decade" "$out/decade.sv" tests/verilog/decade_tb.sv
@@ -23,6 +23,23 @@ yosys -q -p "read_verilog -sv $out/decade.sv; prep -top decade; design -stash go
   miter -equiv -flatten -make_assert gold gate miter; prep -top miter; \
   sat -tempinduct -set-init-zero -prove-asserts -verify miter"
 echo "the counter and its gates hold the same values, by Yosys"
+
+# A memory that starts with known words, as items and as gates. The items write the words with an `initial`, the
+# gates load them at the reset, so the same bench drives both: it holds the reset over one clock, reads the four
+# words, writes one over and reads the rest again.
+bazel-bin/examples/rom/rom > "$out/rom.sv"
+bazel-bin/examples/rom_as_gates/rom_as_gates > "$out/rom_gates.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/rom.sv"
+verilator --lint-only -Wall -Wno-UNUSEDSIGNAL "$out/rom_gates.sv"
+iverilog -g2012 -o "$out/rom" "$out/rom.sv" tests/verilog/rom_tb.sv
+vvp "$out/rom" | tee "$out/rom.log"
+sed 's/rom_gates/rom/g' "$out/rom_gates.sv" > "$out/rom2.sv"
+iverilog -g2012 -o "$out/rom_flops" "$out/rom2.sv" tests/verilog/rom_tb.sv
+vvp "$out/rom_flops" | tee "$out/rom_gates.log"
+diff "$out/rom.log" "$out/rom_gates.log"
+yosys -q -p "read_verilog -sv $out/rom_gates.sv; synth -top rom_gates; check -assert; tee -o $out/rom.stat stat"
+grep -E "SDFF_PP1" "$out/rom.stat"
+echo "the memory's gates start with its words, eleven flops set among them"
 
 # The UART as gates, which needs memories as flops: the same test bench drives both, word for word, and Yosys compares
 # them over every input for the first sixteen clocks, which is one bit on the line. Temporal induction, which settles

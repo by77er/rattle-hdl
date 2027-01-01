@@ -90,11 +90,15 @@ wherever: nothing waits on it.
    items, carrying `Covers`, `HaveFlops`, `Ports` and the three run facts for the part done so far, which `settled_more`,
    `steps_more`, `starts_more` and `ports_more` extend by one item. A memory is 2 ^ places words of flops, from `hold_words`,
    and a write is a mux on each of those words, from `feed_words`: the value where `matches(address, place)` and the enable
-   both say so, and what the word held otherwise. `lower` takes a memory only on the circuit's own clock and with nothing in
-   it to start, which is what `PlainItem` has always asked of one.
-   A memory with words in it to start is still refused. `PlainItem` has always asked for `first ≡ none`, and `hold` can
-   already start a flop as a given bit, so what is missing is only `MadeAt` in the lowering's proof and a row of first
-   values through `hold_words`. The ROM and the core's program memory are why that is worth doing.
+   both say so, and what the word held otherwise. `lower` takes a memory only on the circuit's own clock.
+   A memory that starts with words in it is taken too: `hold_words` passes each place's word to `hold`, which starts the
+   flop at that bit, and `Lowers` carries a `made` clause beside `starts` saying the netlist's start holds the words the
+   source asked for. `lowered_memory_first` in `logic/src/Gates.antt` is `lowered_memory` with that clause, and
+   `made_stays`, `made_more`, `made_nothing` extend it item by item as the other three are extended. One word of each
+   place means a list longer than the memory has nowhere to go, so `fits_memory` checks that and `lower` refuses a longer
+   one; `PlainItem` says that in place of the old `first ≡ none`. `examples/rom_as_gates` writes the ROM both ways and
+   `tests/outside.sh` drives both with `tests/verilog/rom_tb.sv`, which holds the reset over a clock, since the items'
+   memory starts at its `initial` and the gates' flops at the reset.
    Both are recursive functions, not loops: a `while` in a function that holds a `Vec` of `Vec`s asks for a loop
    invariant whose `given` takes a hidden reader that nothing here can pass, and the error is only `can't infer a level that is
    written as a blank`. A recursive function needs a `-size` in `proofs/Invariants.antt` and nothing else.

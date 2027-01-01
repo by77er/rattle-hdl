@@ -28,7 +28,7 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
 | [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
 | [`riscv/`](riscv/src) | An RV32I core, proved against what the instructions mean, with a bus and the UART around it |
-| [`examples/`](examples) | A decade counter, the UART, a small memory, the counter and the UART as gates and a flag sampled between two clocks, written out as SystemVerilog, and the counter and a bus run in the simulator |
+| [`examples/`](examples) | A decade counter, the UART, a small memory, the counter, that memory and the UART as gates and a flag sampled between two clocks, written out as SystemVerilog, and the counter and a bus run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -82,7 +82,7 @@ There are no Bazel tests: building a library checks its proofs.
 | The value change dump says what the run holds. | Neither proved nor tested. It is plain text written from the same tables |
 | A circuit and the same circuit as gates hold the same values on every run. | Proved for any circuit in [`Gates.antt`](logic/src/Gates.antt). Checked outside as well, by `tests/outside.sh`: Yosys proves the counter and its gates equal on every run there is, with a miter and `sat -tempinduct`, and for the UART, which is far larger, it proves them equal over every input for the first sixteen clocks, while the same test bench drives both through four hundred words and they print the same. Sixty-four clocks have been proved the same way, once, by hand |
 | A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
-| A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit on one clock whose memories start empty, which is all that `lower` accepts. A memory becomes a word of flops for each of its places, and a write a mux on each of those words |
+| A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit on one clock, which is all that `lower` accepts. A memory becomes a word of flops for each of its places, and a write a mux on each of those words; a memory that starts with words in it starts those flops at its bits, so `lower` takes one as long as the list of words fits in the memory |
 | The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
 | A comparison of two words read as signed numbers is the order on antt's own integers. | Proved in [`Signed.antt`](logic/src/Signed.antt) |
 | A stream holds its word until the other side takes it, on both sides of the AXI4-Lite bus, at every clock of a run. | Proved, as [`ObeysBus`](parts/specs/Lib.antt) over a run, from what each side promises one clock at a time |
