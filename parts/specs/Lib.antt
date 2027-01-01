@@ -61,3 +61,18 @@ both now a b = cond (eqb (now.value a.index) 1 && eqb (now.value b.index) 1) 1 0
 abbrev pub takes : Moment → flow-Flow → circuit-Signal → ℕ
 takes now held out_ready =
   cond (eqb (now.value held.valid.index) 0 || eqb (now.value out_ready.index) 1) 1 0
+
+-- 1 if the first of two streams is the one being served: it has a word, and either it is its turn or the other has none.
+abbrev pub serves : Moment → circuit-Signal → flow-Flow → flow-Flow → ℕ
+serves now turn first second =
+  cond (eqb (now.value first.valid.index) 1
+        && (eqb (now.value turn.index) 0 || eqb (now.value second.valid.index) 0)) 1 0
+
+-- A stream that keeps its word is served at one of any two transfers: if it is passed over at the first, it has the
+-- turn at the second. So neither stream can be shut out while the other is served again and again.
+pub waits_one : (now next : Moment) (turn : circuit-Signal) (first second : flow-Flow)
+    → now.value first.valid.index ≡ 1 → serves now turn first second ≡ 0
+    → next.value turn.index ≡ serves now turn first second
+    → next.value first.valid.index ≡ 1
+    → serves next turn first second ≡ 1
+waits_one now next turn first second has passed moved still = grind only (has, passed, moved, still)

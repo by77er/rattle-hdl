@@ -58,6 +58,32 @@ pub fn queue(circuit: &mut Circuit, name: &str, bits: u32, places: u32, depth: u
     )
 }
 
+/// Two places to hold words between two parts, so that neither reaches through to the other and nothing is lost when
+/// the consumer stops taking for a clock.
+///
+/// It is a queue of two words: `ready` is 1 while fewer than two are held, so the producer sees nothing of what the
+/// consumer does within the same clock, and the word out comes from the memory and not from the consumer's ready.
+/// `connect` finishes it, as for any queue.
+pub fn skid(circuit: &mut Circuit, name: &str, bits: u32) -> (Queue, Ends)
+    requires { logic.IsWidth bits }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasQueue circuit.new result.0 bits 1 }
+    ensures lacks { specs.LacksEnds circuit.new result.0 result.1 bits 1 }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        specs.QueueKeeps result.0 2 now × specs.contents result.0 now ≡ []
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → specs.QueueKeeps result.0 2 now →
+        (now.value result.0.ready.index ≡ cond (ltb (length (specs.contents result.0 now)) 2) 1 0)
+        × (now.value result.0.valid.index ≡ cond (eqb (length (specs.contents result.0 now)) 0) 0 1)
+        × ((x : ℕ) (rest : List ℕ) → specs.contents result.0 now ≡ x ∷ rest →
+            now.value result.0.data.index ≡ x)
+    }
+{
+    queue(circuit, name, bits, 1, 2)
+}
+
 /// Says what goes in, when `push` is 1 and the queue is ready, and that its oldest goes out, when `pop` is 1 and the
 /// queue holds something.
 pub fn connect(circuit: &mut Circuit, queue: Queue, ends: Ends, push: Expr, value: Expr, pop: Expr)

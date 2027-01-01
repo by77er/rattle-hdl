@@ -1,0 +1,302 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Shares ⦃this_target : ThisTarget⦄ where
+
+use Rattle.parts.crate.needs as needs
+use Rattle.parts.specs as specs
+
+from Circuits.Bounds use signal_fits
+from Circuits.Circuit use Circuit, Settled, Sound, signal_bits
+from Circuits.Expr use Moment, meaning
+from Circuits.Growth use extends_trans, still_register_on, follows_settled, still_follows, still_settled, still_signal, still_starts
+from Circuits.Plain use as_bit, either_bit, is_one, not_bit, one_bit
+from Circuits.Ring use and_bit
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌-◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use Bool, cond, ◌&&◌, ◌||◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The circuit grows by the register, the wires and the drive.
+pub flow-between-returns-clause-grows {ᵍ} : needs.flow-between-returns-clause-grows-goal {ᵍ}
+flow-between-returns-clause-grows known =
+  let to_wire_moving = known.drive.ensures.grows in
+  let to_wire_second_ready = extends_trans known.wire-moving.ensures.grows to_wire_moving in
+  let to_wire_first_ready = extends_trans known.wire-second_ready.ensures.grows to_wire_second_ready in
+  let to_wire_data = extends_trans known.wire-first_ready.ensures.grows to_wire_first_ready in
+  let to_wire_valid = extends_trans known.wire-data.ensures.grows to_wire_data in
+  let to_wire_take_second = extends_trans known.wire-valid.ensures.grows to_wire_valid in
+  let to_wire_take_first = extends_trans known.wire-take_second.ensures.grows to_wire_take_second in
+  let to_wire_mine = extends_trans known.wire-take_first.ensures.grows to_wire_take_first in
+  let to_register_turn = extends_trans known.wire-mine.ensures.grows to_wire_mine in
+  extends_trans known.register-turn.ensures.grows to_register_turn
+
+-- Where the arbiter's signals are, and how wide.
+pub flow-between-returns-clause-has {ᵍ} : needs.flow-between-returns-clause-has-goal {ᵍ}
+flow-between-returns-clause-has known =
+  let to_wire_moving = known.drive.ensures.grows in
+  let to_wire_second_ready = extends_trans known.wire-moving.ensures.grows to_wire_moving in
+  let to_wire_first_ready = extends_trans known.wire-second_ready.ensures.grows to_wire_second_ready in
+  let to_wire_data = extends_trans known.wire-first_ready.ensures.grows to_wire_first_ready in
+  let to_wire_valid = extends_trans known.wire-data.ensures.grows to_wire_data in
+  let to_wire_take_second = extends_trans known.wire-valid.ensures.grows to_wire_valid in
+  let to_wire_take_first = extends_trans known.wire-take_second.ensures.grows to_wire_take_second in
+  let to_wire_mine = extends_trans known.wire-take_first.ensures.grows to_wire_take_first in
+  let to_register_turn = extends_trans known.wire-mine.ensures.grows to_wire_mine in
+  let first_one = known.requires.first.1 in
+  let second_one = known.requires.second.1 in
+  let take_first_one =
+    (rw (known.and.ensures.value, known.get-4.ensures.value, known.get-3.ensures.value)
+      at known.wire-take_first.ensures.at).1 ∙ first_one in
+  let take_second_one =
+    (rw (known.and-2.ensures.value, known.not-3.ensures.value, known.get-6.ensures.value,
+         known.get-5.ensures.value) at known.wire-take_second.ensures.at).1 ∙ second_one in
+  let valid_fits = rw (known.or-2.ensures.value, known.get-8.ensures.value,
+      known.get-7.ensures.value, first_one) at known.wire-valid.ensures.fits in
+  let data_fits = rw (known.mux.ensures.value, known.get-10.ensures.value)
+      at known.wire-data.ensures.fits in
+  let first_ready_fits = rw (known.and-3.ensures.value, known.get-13.ensures.value,
+      known.get-12.ensures.value, take_first_one) at known.wire-first_ready.ensures.fits in
+  let second_ready_fits = rw (known.and-4.ensures.value, known.get-15.ensures.value,
+      known.get-14.ensures.value, take_second_one) at known.wire-second_ready.ensures.fits in
+  ( ( still_signal to_wire_valid valid_fits
+    , (rw (known.or-2.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value)
+        at known.wire-valid.ensures.at).1 ∙ first_one
+    , still_signal to_wire_data data_fits
+    , (rw (known.mux.ensures.value, known.get-10.ensures.value) at known.wire-data.ensures.at).1
+    )
+  , still_signal to_wire_first_ready first_ready_fits
+  , (rw (known.and-3.ensures.value, known.get-13.ensures.value, known.get-12.ensures.value)
+      at known.wire-first_ready.ensures.at).1 ∙ take_first_one
+  , still_signal to_wire_second_ready second_ready_fits
+  , (rw (known.and-4.ensures.value, known.get-15.ensures.value, known.get-14.ensures.value)
+      at known.wire-second_ready.ensures.at).1 ∙ take_second_one
+  , still_signal to_register_turn known.register-turn.ensures.fits
+  , known.register-turn.ensures.at.1
+  )
+
+-- Whose turn it is when the circuit is made.
+pub flow-between-returns-clause-starts {ᵍ} : needs.flow-between-returns-clause-starts-goal {ᵍ}
+flow-between-returns-clause-starts known = λ now starts.
+  let to_wire_moving = known.drive.ensures.grows in
+  let to_wire_second_ready = extends_trans known.wire-moving.ensures.grows to_wire_moving in
+  let to_wire_first_ready = extends_trans known.wire-second_ready.ensures.grows to_wire_second_ready in
+  let to_wire_data = extends_trans known.wire-first_ready.ensures.grows to_wire_first_ready in
+  let to_wire_valid = extends_trans known.wire-data.ensures.grows to_wire_data in
+  let to_wire_take_second = extends_trans known.wire-valid.ensures.grows to_wire_valid in
+  let to_wire_take_first = extends_trans known.wire-take_second.ensures.grows to_wire_take_second in
+  let to_wire_mine = extends_trans known.wire-take_first.ensures.grows to_wire_take_first in
+  let to_register_turn = extends_trans known.wire-mine.ensures.grows to_wire_mine in
+  known.register-turn.ensures.starts 0 refl now (still_starts to_register_turn starts)
+
+-- What the register that says whose turn it is takes in.
+pub flow-between-drive-requires {ᵍ} : needs.flow-between-drive-requires-goal {ᵍ}
+flow-between-drive-requires known =
+  let u1 = known.wire-moving.ensures.grows in
+  let u2 = extends_trans known.wire-second_ready.ensures.grows u1 in
+  let u3 = extends_trans known.wire-first_ready.ensures.grows u2 in
+  let u4 = extends_trans known.wire-data.ensures.grows u3 in
+  let u5 = extends_trans known.wire-valid.ensures.grows u4 in
+  let u6 = extends_trans known.wire-take_second.ensures.grows u5 in
+  let u7 = extends_trans known.wire-take_first.ensures.grows u6 in
+  let u8 = extends_trans known.wire-mine.ensures.grows u7 in
+  let first_one = known.requires.first.1 in
+  let turn_one = known.register-turn.ensures.at.1 in
+  let valid_one = (rw (known.or-2.ensures.value, known.get-8.ensures.value,
+      known.get-7.ensures.value) at known.wire-valid.ensures.at).1 ∙ first_one in
+  let moving_one = (rw (known.and-5.ensures.value, known.get-17.ensures.value,
+      known.get-16.ensures.value) at known.wire-moving.ensures.at).1 ∙ valid_one in
+  let take_first_one =
+    (rw (known.and.ensures.value, known.get-4.ensures.value, known.get-3.ensures.value)
+      at known.wire-take_first.ensures.at).1 ∙ first_one in
+  record {
+    unnamed-1 = rw (known.mux-2.ensures.value, known.get-18.ensures.value,
+        known.get-19.ensures.value, known.get-20.ensures.value)
+      ( rw (sym known.wire-moving.ensures.at.1) at known.wire-moving.ensures.fits
+      , still_signal u6 (rw (sym known.wire-take_first.ensures.at.1)
+          at known.wire-take_first.ensures.fits)
+      , still_signal u8 (rw (sym turn_one) at known.register-turn.ensures.fits)
+      , moving_one
+      , take_first_one ∙ sym turn_one
+      );
+    unnamed-2 = rw (known.mux-2.ensures.value, known.get-19.ensures.value, take_first_one)
+      (still_register_on u8 known.register-turn.ensures.drives)
+  }
+
+-- What the arbiter shows in a settled moment: who is served, and the word that goes out.
+pub flow-between-returns-clause-shows {ᵍ} : needs.flow-between-returns-clause-shows-goal {ᵍ}
+flow-between-returns-clause-shows known = λ now settled.
+  let to_wire_moving = known.drive.ensures.grows in
+  let to_wire_second_ready = extends_trans known.wire-moving.ensures.grows to_wire_moving in
+  let to_wire_first_ready = extends_trans known.wire-second_ready.ensures.grows to_wire_second_ready in
+  let to_wire_data = extends_trans known.wire-first_ready.ensures.grows to_wire_first_ready in
+  let to_wire_valid = extends_trans known.wire-data.ensures.grows to_wire_data in
+  let to_wire_take_second = extends_trans known.wire-valid.ensures.grows to_wire_valid in
+  let to_wire_take_first = extends_trans known.wire-take_second.ensures.grows to_wire_take_second in
+  let to_wire_mine = extends_trans known.wire-take_first.ensures.grows to_wire_take_first in
+  let to_register_turn = extends_trans known.wire-mine.ensures.grows to_wire_mine in
+  let grown = extends_trans known.register-turn.ensures.grows to_register_turn in
+  let f9 = still_settled known.drive.ensures.grows settled in
+  let is_wire_moving = rw (known.and-5.ensures.value, known.get-17.ensures.value, known.get-16.ensures.value) at (known.wire-moving.ensures.holds now f9) in
+  let f8 = still_settled known.wire-moving.ensures.grows f9 in
+  let is_wire_second_ready = rw (known.and-4.ensures.value, known.get-15.ensures.value, known.get-14.ensures.value) at (known.wire-second_ready.ensures.holds now f8) in
+  let f7 = still_settled known.wire-second_ready.ensures.grows f8 in
+  let is_wire_first_ready = rw (known.and-3.ensures.value, known.get-13.ensures.value, known.get-12.ensures.value) at (known.wire-first_ready.ensures.holds now f7) in
+  let f6 = still_settled known.wire-first_ready.ensures.grows f7 in
+  let is_wire_data = rw (known.mux.ensures.value, known.get-11.ensures.value, known.get-10.ensures.value, known.get-9.ensures.value) at (known.wire-data.ensures.holds now f6) in
+  let f5 = still_settled known.wire-data.ensures.grows f6 in
+  let is_wire_valid = rw (known.or-2.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value) at (known.wire-valid.ensures.holds now f5) in
+  let f4 = still_settled known.wire-valid.ensures.grows f5 in
+  let is_wire_take_second = rw (known.and-2.ensures.value, known.not-3.ensures.value, known.get-6.ensures.value, known.get-5.ensures.value) at (known.wire-take_second.ensures.holds now f4) in
+  let f3 = still_settled known.wire-take_second.ensures.grows f4 in
+  let is_wire_take_first = rw (known.and.ensures.value, known.get-4.ensures.value, known.get-3.ensures.value) at (known.wire-take_first.ensures.holds now f3) in
+  let f2 = still_settled known.wire-take_first.ensures.grows f3 in
+  let is_wire_mine = rw (known.or.ensures.value, known.not-2.ensures.value, known.get-2.ensures.value, known.not.ensures.value, known.get.ensures.value) at (known.wire-mine.ensures.holds now f2) in
+  let f1 = still_settled known.wire-mine.ensures.grows f2 in
+  let sound = known.drive.ensures.sound in
+  let whole = grown in
+  let first_one = known.requires.first.1 in
+  let second_one = known.requires.second.1 in
+  let turn_one = known.register-turn.ensures.at.1 in
+  let mine_one = (rw (known.or.ensures.value, known.not-2.ensures.value, known.get-2.ensures.value,
+      known.not.ensures.value, known.get.ensures.value) at known.wire-mine.ensures.at).1 ∙ turn_one in
+  let take_first_one = (rw (known.and.ensures.value, known.get-4.ensures.value,
+      known.get-3.ensures.value) at known.wire-take_first.ensures.at).1 ∙ first_one in
+  let take_second_one = (rw (known.and-2.ensures.value, known.not-3.ensures.value,
+      known.get-6.ensures.value, known.get-5.ensures.value)
+      at known.wire-take_second.ensures.at).1 ∙ second_one in
+  let valid_one = (rw (known.or-2.ensures.value, known.get-8.ensures.value,
+      known.get-7.ensures.value) at known.wire-valid.ensures.at).1 ∙ first_one in
+  let moving_one = (rw (known.and-5.ensures.value, known.get-17.ensures.value,
+      known.get-16.ensures.value) at known.wire-moving.ensures.at).1 ∙ valid_one in
+  let here : (i : ℕ) → signal_bits known.args.circuit.new i ≡ some 1 → now.value i < 2 ^ 1
+    = λ i at. signal_fits known.args.circuit.new sound settled i 1 at in
+  let f_v1 = here known.args.first.valid.index (still_signal whole known.requires.first.0) in
+  let f_v2 = here known.args.second.valid.index (still_signal whole known.requires.second.0) in
+  let f_r = here known.args.out_ready.index (still_signal whole known.requires.ready.0) in
+  let f_t = here known.register-turn.result.0.index
+      (still_signal to_register_turn known.register-turn.ensures.fits) in
+  let f_m = here known.wire-mine.result.index
+      (still_signal to_wire_mine (rw (known.or.ensures.value, known.not.ensures.value, known.get.ensures.value, turn_one)
+        at known.wire-mine.ensures.fits)) in
+  let f_tf = here known.wire-take_first.result.index
+      (still_signal to_wire_take_first (rw (known.and.ensures.value, known.get-3.ensures.value, first_one)
+        at known.wire-take_first.ensures.fits)) in
+  let f_ts = here known.wire-take_second.result.index
+      (still_signal to_wire_take_second (rw (known.and-2.ensures.value, known.get-5.ensures.value, second_one)
+        at known.wire-take_second.ensures.fits)) in
+  let f_va = here known.wire-valid.result.index
+      (still_signal to_wire_valid (rw (known.or-2.ensures.value, known.get-7.ensures.value, first_one)
+        at known.wire-valid.ensures.fits)) in
+  let f_mv = here known.wire-moving.result.index
+      (still_signal to_wire_moving (rw (known.and-5.ensures.value, known.get-16.ensures.value, valid_one)
+        at known.wire-moving.ensures.fits)) in
+  let v1 = now.value known.args.first.valid.index in
+  let v2 = now.value known.args.second.valid.index in
+  let r = now.value known.args.out_ready.index in
+  let t = now.value known.register-turn.result.0.index in
+  let mine_is = rw (turn_one, second_one) at is_wire_mine
+    ∙ ap (λ x. bit_or x (2 ^ 1 - 1 - v2)) (not_bit t f_t)
+    ∙ ap (bit_or (cond (eqb t 0) 1 0)) (not_bit v2 f_v2)
+    ∙ either_bit (eqb t 0) (eqb v2 0) in
+  let took = rw (mine_is, is_one _)
+      at (is_wire_take_first ∙ and_bit v1 (now.value known.wire-mine.result.index) f_v1 f_m) in
+  ( is_wire_valid
+    ∙ ap (λ x. bit_or x v2) (as_bit v1 f_v1)
+    ∙ ap (bit_or (cond (eqb v1 1) 1 0)) (as_bit v2 f_v2)
+    ∙ either_bit (eqb v1 1) (eqb v2 1)
+  , rw (took) at is_wire_data
+  , rw (took) at (is_wire_first_ready
+      ∙ and_bit (now.value known.wire-take_first.result.index) r f_tf f_r)
+  , rw (rw (took) at (rw (take_first_one) at is_wire_take_second
+        ∙ ap (bit_and v2) (not_bit (now.value known.wire-take_first.result.index) f_tf)
+        ∙ and_bit v2 (cond (eqb (now.value known.wire-take_first.result.index) 0) 1 0)
+            f_v2 (one_bit _)
+        ∙ ap (λ x. cond (eqb v2 1 && x) 1 0) (is_one _)), is_one _)
+      at (is_wire_second_ready
+        ∙ and_bit (now.value known.wire-take_second.result.index) r f_ts f_r)
+  )
+
+-- Whose turn it is on the next clock: whoever was not just served.
+pub flow-between-returns-clause-moves {ᵍ} : needs.flow-between-returns-clause-moves-goal {ᵍ}
+flow-between-returns-clause-moves known = λ now next follows.
+  let settled = follows_settled follows in
+  let to_wire_moving = known.drive.ensures.grows in
+  let to_wire_second_ready = extends_trans known.wire-moving.ensures.grows to_wire_moving in
+  let to_wire_first_ready = extends_trans known.wire-second_ready.ensures.grows to_wire_second_ready in
+  let to_wire_data = extends_trans known.wire-first_ready.ensures.grows to_wire_first_ready in
+  let to_wire_valid = extends_trans known.wire-data.ensures.grows to_wire_data in
+  let to_wire_take_second = extends_trans known.wire-valid.ensures.grows to_wire_valid in
+  let to_wire_take_first = extends_trans known.wire-take_second.ensures.grows to_wire_take_second in
+  let to_wire_mine = extends_trans known.wire-take_first.ensures.grows to_wire_take_first in
+  let to_register_turn = extends_trans known.wire-mine.ensures.grows to_wire_mine in
+  let grown = extends_trans known.register-turn.ensures.grows to_register_turn in
+  let is_drive = rw (known.mux-2.ensures.value, known.get-20.ensures.value, known.get-19.ensures.value, known.get-18.ensures.value) at (known.drive.ensures.moves now next follows) in
+  let f9 = still_follows known.drive.ensures.grows follows in
+  let is_wire_moving = rw (known.and-5.ensures.value, known.get-17.ensures.value, known.get-16.ensures.value) at (known.wire-moving.ensures.holds now (follows_settled f9)) in
+  let f8 = still_follows known.wire-moving.ensures.grows f9 in
+  let is_wire_second_ready = rw (known.and-4.ensures.value, known.get-15.ensures.value, known.get-14.ensures.value) at (known.wire-second_ready.ensures.holds now (follows_settled f8)) in
+  let f7 = still_follows known.wire-second_ready.ensures.grows f8 in
+  let is_wire_first_ready = rw (known.and-3.ensures.value, known.get-13.ensures.value, known.get-12.ensures.value) at (known.wire-first_ready.ensures.holds now (follows_settled f7)) in
+  let f6 = still_follows known.wire-first_ready.ensures.grows f7 in
+  let is_wire_data = rw (known.mux.ensures.value, known.get-11.ensures.value, known.get-10.ensures.value, known.get-9.ensures.value) at (known.wire-data.ensures.holds now (follows_settled f6)) in
+  let f5 = still_follows known.wire-data.ensures.grows f6 in
+  let is_wire_valid = rw (known.or-2.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value) at (known.wire-valid.ensures.holds now (follows_settled f5)) in
+  let f4 = still_follows known.wire-valid.ensures.grows f5 in
+  let is_wire_take_second = rw (known.and-2.ensures.value, known.not-3.ensures.value, known.get-6.ensures.value, known.get-5.ensures.value) at (known.wire-take_second.ensures.holds now (follows_settled f4)) in
+  let f3 = still_follows known.wire-take_second.ensures.grows f4 in
+  let is_wire_take_first = rw (known.and.ensures.value, known.get-4.ensures.value, known.get-3.ensures.value) at (known.wire-take_first.ensures.holds now (follows_settled f3)) in
+  let f2 = still_follows known.wire-take_first.ensures.grows f3 in
+  let is_wire_mine = rw (known.or.ensures.value, known.not-2.ensures.value, known.get-2.ensures.value, known.not.ensures.value, known.get.ensures.value) at (known.wire-mine.ensures.holds now (follows_settled f2)) in
+  let f1 = still_follows known.wire-mine.ensures.grows f2 in
+  let sound = known.drive.ensures.sound in
+  let whole = grown in
+  let first_one = known.requires.first.1 in
+  let second_one = known.requires.second.1 in
+  let turn_one = known.register-turn.ensures.at.1 in
+  let mine_one = (rw (known.or.ensures.value, known.not-2.ensures.value, known.get-2.ensures.value,
+      known.not.ensures.value, known.get.ensures.value) at known.wire-mine.ensures.at).1 ∙ turn_one in
+  let take_first_one = (rw (known.and.ensures.value, known.get-4.ensures.value,
+      known.get-3.ensures.value) at known.wire-take_first.ensures.at).1 ∙ first_one in
+  let take_second_one = (rw (known.and-2.ensures.value, known.not-3.ensures.value,
+      known.get-6.ensures.value, known.get-5.ensures.value)
+      at known.wire-take_second.ensures.at).1 ∙ second_one in
+  let valid_one = (rw (known.or-2.ensures.value, known.get-8.ensures.value,
+      known.get-7.ensures.value) at known.wire-valid.ensures.at).1 ∙ first_one in
+  let moving_one = (rw (known.and-5.ensures.value, known.get-17.ensures.value,
+      known.get-16.ensures.value) at known.wire-moving.ensures.at).1 ∙ valid_one in
+  let here : (i : ℕ) → signal_bits known.args.circuit.new i ≡ some 1 → now.value i < 2 ^ 1
+    = λ i at. signal_fits known.args.circuit.new sound settled i 1 at in
+  let f_v1 = here known.args.first.valid.index (still_signal whole known.requires.first.0) in
+  let f_v2 = here known.args.second.valid.index (still_signal whole known.requires.second.0) in
+  let f_r = here known.args.out_ready.index (still_signal whole known.requires.ready.0) in
+  let f_t = here known.register-turn.result.0.index
+      (still_signal to_register_turn known.register-turn.ensures.fits) in
+  let f_m = here known.wire-mine.result.index
+      (still_signal to_wire_mine (rw (known.or.ensures.value, known.not.ensures.value, known.get.ensures.value, turn_one)
+        at known.wire-mine.ensures.fits)) in
+  let f_tf = here known.wire-take_first.result.index
+      (still_signal to_wire_take_first (rw (known.and.ensures.value, known.get-3.ensures.value, first_one)
+        at known.wire-take_first.ensures.fits)) in
+  let f_ts = here known.wire-take_second.result.index
+      (still_signal to_wire_take_second (rw (known.and-2.ensures.value, known.get-5.ensures.value, second_one)
+        at known.wire-take_second.ensures.fits)) in
+  let f_va = here known.wire-valid.result.index
+      (still_signal to_wire_valid (rw (known.or-2.ensures.value, known.get-7.ensures.value, first_one)
+        at known.wire-valid.ensures.fits)) in
+  let f_mv = here known.wire-moving.result.index
+      (still_signal to_wire_moving (rw (known.and-5.ensures.value, known.get-16.ensures.value, valid_one)
+        at known.wire-moving.ensures.fits)) in
+  let v1 = now.value known.args.first.valid.index in
+  let v2 = now.value known.args.second.valid.index in
+  let r = now.value known.args.out_ready.index in
+  let t = now.value known.register-turn.result.0.index in
+  let mine_is = rw (turn_one, second_one) at is_wire_mine
+    ∙ ap (λ x. bit_or x (2 ^ 1 - 1 - v2)) (not_bit t f_t)
+    ∙ ap (bit_or (cond (eqb t 0) 1 0)) (not_bit v2 f_v2)
+    ∙ either_bit (eqb t 0) (eqb v2 0) in
+  let took = rw (mine_is, is_one _)
+      at (is_wire_take_first ∙ and_bit v1 (now.value known.wire-mine.result.index) f_v1 f_m) in
+  let moving_is = is_wire_moving
+    ∙ and_bit (now.value known.wire-valid.result.index) r f_va f_r in
+  let same_place = known.register-turn.ensures.next.0 ∙ sym known.register-turn.ensures.at.0 in
+  rw (moving_is, is_one _, took, same_place) at is_drive

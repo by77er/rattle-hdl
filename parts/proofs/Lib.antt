@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Flows
 pub mod Queues
+pub mod Shares
 pub mod Sizes
 
 from Circuits.Bounds use deeper, one_fits, zero_fits

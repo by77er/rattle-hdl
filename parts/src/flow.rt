@@ -136,3 +136,69 @@ pub fn joined(circuit: &mut Circuit, high: Flow, low: Flow, out_ready: Signal) -
     let low_ready = circuit.wire("join_ready", and(out_ready.get(), high.valid.get()));
     (Flow { valid, data }, high_ready, low_ready)
 }
+
+/// Which of two streams is being served, and the one stream they share.
+#[derive(Clone, Copy)]
+pub struct Between {
+    /// The stream out, carrying whichever word is being served.
+    pub out: Flow,
+    /// 1 when the first stream's word is going out.
+    pub first_ready: Signal,
+    /// 1 when the second stream's word is going out.
+    pub second_ready: Signal,
+    /// 0 if the first stream has priority now, 1 if the second has.
+    pub turn: Signal,
+}
+
+/// Lets two streams take turns at one consumer, so that neither can be shut out.
+///
+/// Whoever was served last gives up its priority, so a stream that keeps a word ready waits at most one word of the
+/// other's. A stream that is not asking is passed over, whosever turn it is.
+pub fn between(circuit: &mut Circuit, name: &str, first: Flow, second: Flow, out_ready: Signal) -> Between
+    requires first { specs.HasFlow circuit.old first first.data.bits }
+    requires second { specs.HasFlow circuit.old second first.data.bits }
+    requires ready { logic.signal_bits circuit.old out_ready.index ≡ Some 1 × out_ready.bits ≡ 1 }
+    requires bits { logic.IsWidth first.data.bits }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has {
+        specs.HasFlow circuit.new result.out first.data.bits
+        × (logic.signal_bits circuit.new result.first_ready.index ≡ Some 1) × (result.first_ready.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.second_ready.index ≡ Some 1) × (result.second_ready.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.turn.index ≡ Some 1) × (result.turn.bits ≡ 1)
+    }
+    ensures starts { (now : expr.Moment) → logic.Starts circuit.new now → now.value result.turn.index ≡ 0 }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.out.valid.index ≡
+            cond (eqb (now.value first.valid.index) 1 || eqb (now.value second.valid.index) 1) 1 0)
+        × (now.value result.out.data.index ≡
+            cond (eqb (specs.serves now result.turn first second) 1)
+                (now.value first.data.index) (now.value second.data.index))
+        × (now.value result.first_ready.index ≡
+            cond (eqb (specs.serves now result.turn first second) 1
+                  && eqb (now.value out_ready.index) 1) 1 0)
+        × (now.value result.second_ready.index ≡
+            cond (eqb (now.value second.valid.index) 1
+                  && eqb (specs.serves now result.turn first second) 0
+                  && eqb (now.value out_ready.index) 1) 1 0)
+    }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        next.value result.turn.index ≡
+            cond (eqb (now.value result.out.valid.index) 1 && eqb (now.value out_ready.index) 1)
+                (specs.serves now result.turn first second)
+                (now.value result.turn.index)
+    }
+{
+    let (turn, turn_next) = circuit.register(name, 1, Some(0));
+    let mine = circuit.wire("mine", or(not(turn.get()), not(second.valid.get())));
+    let take_first = circuit.wire("take", and(first.valid.get(), mine.get()));
+    let take_second = circuit.wire("take", and(second.valid.get(), not(take_first.get())));
+    let valid = circuit.wire("valid", or(first.valid.get(), second.valid.get()));
+    let data = circuit.wire("data", mux(take_first.get(), first.data.get(), second.data.get()));
+    let first_ready = circuit.wire("ready", and(take_first.get(), out_ready.get()));
+    let second_ready = circuit.wire("ready", and(take_second.get(), out_ready.get()));
+    let moving = circuit.wire("moving", and(valid.get(), out_ready.get()));
+    circuit.drive(turn_next, mux(moving.get(), take_first.get(), turn.get()));
+    Between { out: Flow { valid, data }, first_ready, second_ready, turn }
+}

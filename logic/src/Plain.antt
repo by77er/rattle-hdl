@@ -19,6 +19,18 @@ pub is_one : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
 is_one true = refl
 is_one false = refl
 
+-- A value of one bit says which of 1 and 0 it is.
+pub as_bit : (v : ℕ) → v < 2 ^ 1 → v ≡ cond (eqb v 1) 1 0
+as_bit zero _ = refl
+as_bit (suc zero) _ = refl
+as_bit (suc (suc n)) h = absurd omega
+
+-- Inverting a value of one bit gives 1 exactly when it was 0.
+pub not_bit : (v : ℕ) → v < 2 ^ 1 → 2 ^ 1 - 1 - v ≡ cond (eqb v 0) 1 0
+not_bit zero _ = refl
+not_bit (suc zero) _ = refl
+not_bit (suc (suc n)) h = absurd omega
+
 pub both : (v a r : ℕ) (b : Bool) → v ≡ bit_and a r → a < 2 ^ 1 → r ≡ cond b 1 0 → v ≡ cond (eqb a 1 && b) 1 0
 both v a r b is small e = is ∙ ap (bit_and a) e ∙ and_bit a (cond b 1 0) small (one_bit b) ∙ ap (λ x. cond (eqb a 1 && x) 1 0) (is_one b)
 

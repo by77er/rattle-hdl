@@ -8,7 +8,7 @@ from Circuits.Bounds use signal_fits
 from Circuits.Circuit use Circuit, Settled, Sound, signal_bits
 from Circuits.Expr use Moment, meaning
 from Circuits.Growth use extends_trans, follows_settled, still_follows, still_settled, still_signal
-from Circuits.Plain use either_bit, one_bit
+from Circuits.Plain use as_bit, either_bit, is_one, not_bit, one_bit
 from Circuits.Ring use and_bit
 from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌-◌, ◌<◌, ◌^◌
 from native.Bool use eqb
@@ -16,25 +16,8 @@ from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.Option use some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
--- A value of one bit says which of 1 and 0 it is.
-as_bit : (v : ℕ) → v < 2 ^ 1 → v ≡ cond (eqb v 1) 1 0
-as_bit zero _ = refl
-as_bit (suc zero) _ = refl
-as_bit (suc (suc n)) h = absurd omega
-
--- Inverting a value of one bit gives 1 exactly when it was 0.
-not_bit : (v : ℕ) → v < 2 ^ 1 → 2 ^ 1 - 1 - v ≡ cond (eqb v 0) 1 0
-not_bit zero _ = refl
-not_bit (suc zero) _ = refl
-not_bit (suc (suc n)) h = absurd omega
-
--- A bit read back as a condition is the condition again.
-bit_back : (c : Bool) → eqb (cond c 1 0) 1 ≡ c
-bit_back true = refl
-bit_back false = refl
-
 -- Two one-bit signals anded together are 1 exactly when both are.
-anded : (c : Circuit) (now : Moment) (r a b : ℕ) → Sound c → Settled c now
+pub anded : (c : Circuit) (now : Moment) (r a b : ℕ) → Sound c → Settled c now
     → signal_bits c a ≡ some 1 → signal_bits c b ≡ some 1
     → now.value r ≡ bit_and (now.value a) (now.value b)
     → now.value r ≡ cond (eqb (now.value a) 1 && eqb (now.value b) 1) 1 0
@@ -80,7 +63,7 @@ flow-feed-returns-clause-moves known = λ now next follows.
       at (known.drive.ensures.moves now next (still_follows known.drive-2.ensures.grows follows))
   , rw (known.mux-2.ensures.value, known.and.ensures.value, known.get-6.ensures.value,
         known.get-7.ensures.value, known.get-8.ensures.value, known.get-9.ensures.value,
-        takes, both_ways, bit_back _, known.requires.stage.1.3)
+        takes, both_ways, is_one _, known.requires.stage.1.3)
       at (known.drive-2.ensures.moves now next follows)
   )
 
