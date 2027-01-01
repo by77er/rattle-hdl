@@ -3,10 +3,10 @@
 from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
 from Circuits.Bounds use at_or_not, same_meaning, signal_bound, signal_fits
 from Circuits.Circuit use
-    Circuit, Fits, Follows, IsMemory, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Clock, Fits, Follows, Holds, IsMemory, IsMemoryOn, Moves, StartsAt, Steps, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
-from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_register_on, still_settled, still_signal
+from Circuits.Growth use Extends, at_bound, fits_whole, old_or_last, still_register, still_register_on, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take, take_of_length-le
@@ -589,3 +589,98 @@ seen_stays places more source now e len f =
         → (seen places now).word i p ≡ (seen (places ++ more) now).word i p
     words i bits places' m p =
       ap (λ r. number (levels now (nth r p))) (sym (same_row i (at_bound source i m.3)))
+
+-- The value and the words of an item are read from its own row, which more rows leave alone.
+pub value_stays : (places more : Places) (source : Circuit) (now : Moment) (i : ℕ) → i < length source
+    → length source ≤ length places
+    → ((seen places now).value i ≡ (seen (places ++ more) now).value i)
+      × ((p : ℕ) → (seen places now).word i p ≡ (seen (places ++ more) now).word i p)
+value_stays places more source now i within len =
+  (ap (λ r. number (levels now (nth r 0))) (sym same_row),
+   λ p. ap (λ r. number (levels now (nth r p))) (sym same_row))
+  where
+    same_row : row (places ++ more) i ≡ row places i
+    same_row = row_stays places more i omega
+
+-- What the gates say of the source, they say through more rows as well: each of the three is checked item by item.
+pub settled_stays : (places more : Places) (source : Circuit) (now : Moment) → Sound source
+    → length source ≤ length places → Settled source (seen places now) → Settled source (seen (places ++ more) now)
+unfolding Settled Sound
+settled_stays places more source now sound len settled i item at = by item at
+  where
+    by : (item : Item) → get_elem? source i ≡ some item → Holds item i (seen (places ++ more) now)
+    by (input _ bits) at =
+      rw (sym ((value_stays places more source now i (at_bound source i at) len).0)) (settled i _ at)
+    by (register _ _ bits _) at =
+      rw (sym ((value_stays places more source now i (at_bound source i at) len).0)) (settled i _ at)
+    by (memory _ _ bits _ _) at = λ p.
+      rw (sym ((value_stays places more source now i (at_bound source i at) len).1 p)) (settled i _ at p)
+    by (wire _ e) at =
+      let fits : Fits source e = fits_whole source i e (sound i _ at) in
+      sym ((value_stays places more source now i (at_bound source i at) len).0)
+        ∙ settled i _ at ∙ seen_stays places more source now e len fits
+    by (clock _) _ = tt
+    by (output _ _) _ = tt
+    by (drive _ _ _) _ = tt
+    by (write _ _ _ _ _) _ = tt
+
+-- The same for a step, which also says where each register and memory goes next.
+pub steps_stays : (places more : Places) (source : Circuit) (ticks : Clock → Bool) (now next : Moment) → Sound source
+    → length source ≤ length places → Steps source ticks (seen places now) (seen places next)
+    → Steps source ticks (seen (places ++ more) now) (seen (places ++ more) next)
+unfolding Steps Sound Settled IsRegisterOn IsMemoryOn
+steps_stays places more source ticks now next sound len steps i item at =
+  (settled_stays places more source now sound len (λ j it p. (steps j it p).0) i item at, by item at)
+  where
+    here : i < length source
+    here = at_bound source i at
+
+    size : length (take i source) ≡ i
+    size = length-take_of_le i source (omega here)
+
+    by : (item : Item) → get_elem? source i ≡ some item
+        → Moves item ticks (seen (places ++ more) now) (seen (places ++ more) next)
+    by (drive r which e) at' =
+      let allowed = sound i _ at' in
+      let fits : Fits source e = fits_whole source i e allowed.0 in
+      let within : r < length source = omega (at_bound (take i source) r allowed.1.2, size, here) in
+      rw (sym ((value_stays places more source next r within len).0),
+          sym ((value_stays places more source now r within len).0),
+          sym (seen_stays places more source now e len fits))
+        (steps i _ at').1
+    by (write m which enable address value) at' = λ place.
+      let allowed = sound i _ at' in
+      let fits_enable : Fits source enable = fits_whole source i enable allowed.0 in
+      let fits_address : Fits source address = fits_whole source i address allowed.1 in
+      let fits_value : Fits source value = fits_whole source i value allowed.2 in
+      let within : m < length source = omega (at_bound (take i source) m allowed.4.2, size, here) in
+      rw (sym ((value_stays places more source next m within len).1 place),
+          sym ((value_stays places more source now m within len).1 place),
+          sym (seen_stays places more source now enable len fits_enable),
+          sym (seen_stays places more source now address len fits_address),
+          sym (seen_stays places more source now value len fits_value))
+        ((steps i _ at').1 place)
+    by (input _ _) _ = tt
+    by (clock _) _ = tt
+    by (output _ _) _ = tt
+    by (wire _ _) _ = tt
+    by (register _ _ _ _) _ = tt
+    by (memory _ _ _ _ _) _ = tt
+
+-- And for what a reset leaves behind.
+pub starts_stays : (places more : Places) (source : Circuit) (now : Moment) → length source ≤ length places
+    → Starts source (seen places now) → Starts source (seen (places ++ more) now)
+unfolding Starts
+starts_stays places more source now len starts i item at = by item at
+  where
+    by : (item : Item) → get_elem? source i ≡ some item → StartsAt item i (seen (places ++ more) now)
+    by (register _ _ _ (some first)) at' =
+      rw (sym ((value_stays places more source now i (at_bound source i at') len).0)) (starts i _ at')
+    by (register _ _ _ none) _ = tt
+    by (memory _ _ _ _ _) _ = tt
+    by (input _ _) _ = tt
+    by (clock _) _ = tt
+    by (output _ _) _ = tt
+    by (wire _ _) _ = tt
+    by (drive _ _ _) _ = tt
+    by (write _ _ _ _ _) _ = tt
