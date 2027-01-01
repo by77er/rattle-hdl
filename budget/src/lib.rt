@@ -1,0 +1,7 @@
+//! Choosing a circuit that meets a specification and a budget.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod adder;
+pub mod pick;

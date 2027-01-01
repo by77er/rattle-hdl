@@ -37,7 +37,7 @@ from Circuits.Expr use
 from Circuits.Gates use AreBits, IsBit
 from Circuits.Growth use Extends, at_bound
 from Prim.Native.Nat use max, suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, get_or, get_or-append, length, length-append
+from native.List use drop, get_elem?, get_or, get_or-append, length, length-append, take
 from native.Nat use le-max_left, le-max_right, max-le
 from std.Bool use Bool, cond, false, true
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
@@ -285,6 +285,17 @@ deep-at c (_ ∷ rest) d (suc k) i (_, others) e = deep-at c rest d k i others e
 
 pub deep_one : (c : Circuit) (i d : ℕ) → arrival c i ≤ d → Deep c [ i ] d
 deep_one _ _ _ h = (h, tt)
+
+-- A bound on a whole word bounds either end of it, which is what a builder that splits a word needs.
+pub deep-take : (c : Circuit) (n : ℕ) (ids : List ℕ) (d : ℕ) → Deep c ids d → Deep c (take n ids) d
+deep-take _ zero _ _ _ = tt
+deep-take _ (suc _) [] _ _ = tt
+deep-take c (suc n) (_ ∷ rest) d (first, others) = (first, deep-take c n rest d others)
+
+pub deep-drop : (c : Circuit) (n : ℕ) (ids : List ℕ) (d : ℕ) → Deep c ids d → Deep c (drop n ids) d
+deep-drop _ zero _ _ h = h
+deep-drop _ (suc _) [] _ _ = tt
+deep-drop c (suc n) (_ ∷ rest) d (_, others) = deep-drop c n rest d others
 
 pub deep-append : (c : Circuit) (a b : List ℕ) (d : ℕ) → Deep c a d → Deep c b d → Deep c (a ++ b) d
 deep-append _ [] _ _ _ h = h

@@ -64,7 +64,12 @@ words-choose = record {
   loop-i = λ now. (now.i ≤ length now.then.now) × (length now.out ≡ now.i) × Extends now.args.g.old now.g.old × IsBit now.g.old now.unless
     × ((m : Moment) → Settled now.g.old m → level m now.unless ≡ not (level m now.when))
     × Part now.g.old now.out (λ m. cond (level m now.when) (levels m now.then.now) (levels m now.otherwise.now))
-        (λ m. cond (level m now.when) (levels m (drop now.i now.then.now)) (levels m (drop now.i now.otherwise.now)));
+        (λ m. cond (level m now.when) (levels m (drop now.i now.then.now)) (levels m (drop now.i now.otherwise.now)))
+    -- the `not` is charged once, then three gates a bit; a mux is two levels over what it reads, and `unless` one
+    × Costs now.args.g.old now.g.old (2 * now.i) now.i 0 1 0
+    × ((d : ℕ) → arrival now.args.g.old now.when ≤ d → Deep now.args.g.old now.then.now d
+        → Deep now.args.g.old now.otherwise.now d
+        → Deep now.g.old now.out (d + 3) × (arrival now.g.old now.unless ≤ d + 1));
   loop-i-measure = λ now. length now.then - now.i;
 }
 

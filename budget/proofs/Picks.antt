@@ -1,0 +1,56 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Picks ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Cost use costs_within, deep_more
+from Circuits.Growth use extends_refl
+from Rattle.budget.specs use Chosen, adds_of_ripple
+use Rattle.budget.crate.needs as needs
+from native.List use length
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌≤◌
+
+-- ---- The selector
+--
+-- Three answers, three proofs. Each `Some` answer reads the clauses of the one call it made and matches them against
+-- the budget the branch it is in has already tested; the `None` answer says that no call was made, which is what
+-- `end-g` records.
+
+pub pick-make_adder-returns-then-width-levels_allowed-clause-chosen {𝓁}
+    : needs.pick-make_adder-returns-then-width-levels_allowed-clause-chosen-goal {𝓁}
+unfolding Chosen
+pick-make_adder-returns-then-width-levels_allowed-clause-chosen known =
+  let sum = known.add-sum.ensures in
+  let deep = sum.depth known.args.ready
+    known.requires.standing.0 known.requires.standing.1 known.requires.standing.2 in
+  let paid = costs_within sum.cost
+    (omega (known.len-width.ensures.value, known.if-width-gates_allowed.is)) in
+  (adds_of_ripple _ _ _ _ _ _ known.requires.width sum.width sum.reads sum.bit sum.level,
+   deep_more _ _ _ _
+     (omega (known.len-width.ensures.value, known.if-width-levels_allowed.is)) deep.0,
+   omega (deep.1, known.len-width.ensures.value, known.if-width-levels_allowed.is),
+   paid.0, paid.1, paid.2, paid.3)
+
+pub pick-make_adder-returns-then-high-levels_allowed-clause-chosen {𝓁}
+    : needs.pick-make_adder-returns-then-high-levels_allowed-clause-chosen-goal {𝓁}
+unfolding Chosen
+pick-make_adder-returns-then-high-levels_allowed-clause-chosen known =
+  let sum = known.add_guessed-sum.ensures in
+  let halves : known.low.result ≤ known.high.result
+    = omega (known.low.is, known.high.is, known.len-width.ensures.value) in
+  let whole : length known.args.a.now ≤ known.low.result + known.high.result
+    = omega (known.low.is, known.high.is, known.len-width.ensures.value) in
+  let deep = sum.depth known.args.ready known.high.result halves whole
+    known.requires.standing.0 known.requires.standing.1 known.requires.standing.2 in
+  let paid = costs_within sum.cost
+    (omega (known.if-low-gates_allowed.is, known.low.is, known.high.is,
+      known.len-width.ensures.value)) in
+  (adds_of_ripple _ _ _ _ _ _ known.requires.width sum.width sum.reads sum.bit sum.level,
+   deep_more _ _ _ _ (omega known.if-high-levels_allowed.is) deep.0,
+   omega (deep.1, known.if-high-levels_allowed.is),
+   paid.0, paid.1, paid.2, paid.3)
+
+pub pick-make_adder-returns-clause-grows {𝓁} : needs.pick-make_adder-returns-clause-grows-goal {𝓁}
+pick-make_adder-returns-clause-grows known = rw (known.end-g) (extends_refl _)
+
+pub pick-make_adder-returns-clause-chosen {𝓁} : needs.pick-make_adder-returns-clause-chosen-goal {𝓁}
+unfolding Chosen
+pick-make_adder-returns-clause-chosen known = known.end-g

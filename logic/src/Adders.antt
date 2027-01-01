@@ -7,10 +7,11 @@
 
 from Circuits.Bits use carry, last_carry, ripple, xor
 from Prim.Native.Nat use ℕ
-from native.List use length
+from native.List use length, length-take, take, take-append-drop, drop
 from std.Bool use Bool, cond, false, true
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Path use ap, refl, ◌≡◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use min
 
 -- The sum of two words joined is the sum of their low halves, then the sum of their high halves with the carry the
 -- low halves left.
@@ -42,3 +43,36 @@ pub last_carry_guessed : (c : Bool) (a b : List Bool)
     → cond c (last_carry true a b) (last_carry false a b) ≡ last_carry c a b
 last_carry_guessed true _ _ = refl
 last_carry_guessed false _ _ = refl
+
+-- ---- The two together: a word cut in two and added by guessing
+--
+-- Cut either word anywhere. The sum is the sum of the low halves, then whichever of the two guessed sums of the high
+-- halves the low halves' carry calls for; and the carry out is whichever of the two guessed carries it calls for.
+-- These are `ripple-append` and `last_carry-append` with `ripple_guessed` and `last_carry_guessed` put in, and they
+-- are exactly what a carry-select adder's contract has to match.
+
+pub ripple_split : (c : Bool) (n : ℕ) (a b : List Bool) → length a ≡ length b
+    → ripple c a b
+      ≡ ripple c (take n a) (take n b)
+        ++ cond (last_carry c (take n a) (take n b))
+             (ripple true (drop n a) (drop n b)) (ripple false (drop n a) (drop n b))
+ripple_split c n a b same =
+  let halves : length (take n a) ≡ length (take n b)
+    = length-take n a ∙ ap (λ k. min n k) same ∙ sym (length-take n b) in
+  ap (λ l. ripple c l b) (sym (take-append-drop n a))
+  ∙ ap (λ l. ripple c (take n a ++ drop n a) l) (sym (take-append-drop n b))
+  ∙ ripple-append c (take n a) (drop n a) (take n b) (drop n b) halves
+  ∙ ap (λ l. ripple c (take n a) (take n b) ++ l)
+      (sym (ripple_guessed (last_carry c (take n a) (take n b)) (drop n a) (drop n b)))
+
+pub last_carry_split : (c : Bool) (n : ℕ) (a b : List Bool) → length a ≡ length b
+    → last_carry c a b
+      ≡ cond (last_carry c (take n a) (take n b))
+          (last_carry true (drop n a) (drop n b)) (last_carry false (drop n a) (drop n b))
+last_carry_split c n a b same =
+  let halves : length (take n a) ≡ length (take n b)
+    = length-take n a ∙ ap (λ k. min n k) same ∙ sym (length-take n b) in
+  ap (λ l. last_carry c l b) (sym (take-append-drop n a))
+  ∙ ap (λ l. last_carry c (take n a ++ drop n a) l) (sym (take-append-drop n b))
+  ∙ last_carry-append c (take n a) (drop n a) (take n b) (drop n b) halves
+  ∙ sym (last_carry_guessed (last_carry c (take n a) (take n b)) (drop n a) (drop n b))

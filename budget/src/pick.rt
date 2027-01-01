@@ -1,0 +1,73 @@
+//! Choosing an adder that a budget can pay for.
+//!
+//! Both adders of `adder.rt` add the same thing; what they differ in is the price. The plain ripple is the cheaper
+//! in gates and the deeper in levels; the guessed one buys levels with gates. `make_adder` is handed a budget in
+//! both currencies and hands back whichever candidate fits it — the cheaper one first, since paying for depth that
+//! was not asked for is waste — or nothing at all.
+//!
+//! "Nothing at all" is a statement about this portfolio and this cost model, not about circuits. It says that no
+//! candidate here passes the test, not that no adder of that width and depth exists. Its contract says the caller's
+//! netlist was not touched, so a rejected budget costs nothing and can be tried again with other numbers.
+
+use gates::netlist::Netlist;
+use gates::words::add;
+use crate::adder::add_guessed;
+use std::vec::Vec;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Cost as cost };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Gates as gates };
+ghost { use Rattle.budget.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// Which of the two architectures was built.
+#[derive(Clone, Copy, Drop)]
+pub enum Plan {
+    /// One full adder a bit, the carry walking the word: `5n` gates, `2n` levels above the inputs.
+    Ripple,
+    /// The word cut in two, the top half added for both guesses at the carry and then chosen.
+    Guessed,
+}
+
+/// An adder that was built, and what it was built as.
+#[derive(Drop)]
+pub struct Adder {
+    /// Which architecture this is.
+    pub plan: Plan,
+    /// Where the word was cut. The whole width when nothing was cut.
+    pub split: usize,
+    /// The sum, lowest bit first.
+    pub sum: Vec<usize>,
+    /// The carry out of the top.
+    pub carry_out: usize,
+}
+
+/// The adder that fits the budget, or nothing.
+///
+/// `ready` is how deep the inputs already stand; the budget's levels are counted above that. `gates_allowed` is how
+/// many gate items the call may add. Nothing is added unless one of the candidates is certified to fit both.
+pub fn make_adder(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize, ready: usize, gates_allowed: usize,
+                  levels_allowed: usize) -> Option<Adder>
+    requires bits { gates.AreBits g.old a.now × gates.AreBits g.old b.now × gates.IsBit g.old carry }
+    requires width { length a.now ≡ length b.now }
+    requires standing {
+        cost.Deep g.old a.now ready × cost.Deep g.old b.now ready × cost.arrival g.old carry ≤ ready + 1
+    }
+    requires room { 13 * length a.now + 5 < 2 ^ 64 }
+    ensures grows { Extends g.old g.new }
+    ensures chosen { specs.Chosen g.old g.new result a.now b.now carry ready gates_allowed levels_allowed }
+{
+    let width = a.len();
+    if 5 * width <= gates_allowed && 2 * width + 1 <= levels_allowed {
+        let (sum, carry_out) = add(g, a, b, carry);
+        return Some(Adder { plan: Plan::Ripple, split: width, sum, carry_out });
+    }
+    let low = width / 2;
+    let high = width - low;
+    if 5 * low + 13 * high + 5 <= gates_allowed && 2 * high + 4 <= levels_allowed {
+        let (sum, carry_out) = add_guessed(g, a, b, carry, low);
+        return Some(Adder { plan: Plan::Guessed, split: low, sum, carry_out });
+    }
+    None
+}

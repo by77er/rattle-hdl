@@ -167,6 +167,11 @@ pub fn choose(g: &mut Netlist, when: usize, then: &[usize], otherwise: &[usize])
             (λ now. cond (gates.level now when) (gates.levels now then.now) (gates.levels now otherwise.now))
     }
     ensures width { length result ≡ length then.now }
+    ensures cost { cost.Costs g.old g.new (2 * length then.now) (length then.now) 0 1 0 }
+    ensures depth {
+        (d : ℕ) → cost.arrival g.old when ≤ d → cost.Deep g.old then.now d → cost.Deep g.old otherwise.now d
+        → cost.Deep g.new result (d + 3)
+    }
 {
     let unless = g.not(when);
     let mut out = Vec::new();
@@ -186,6 +191,11 @@ fn mux(g: &mut Netlist, when: usize, unless: usize, then: usize, otherwise: usiz
     ensures level {
         (now : expr.Moment) → logic.Settled g.new now → gates.level now unless ≡ not (gates.level now when) →
         gates.level now result ≡ cond (gates.level now when) (gates.level now then) (gates.level now otherwise)
+    }
+    ensures cost { cost.Costs g.old g.new 2 1 0 0 0 }
+    ensures depth {
+        (d : ℕ) → cost.arrival g.old when ≤ d → cost.arrival g.old unless ≤ d → cost.arrival g.old then ≤ d
+        → cost.arrival g.old otherwise ≤ d → cost.arrival g.new result ≤ d + 2
     }
 {
     let first = g.and(when, then);

@@ -142,11 +142,13 @@ words-add-returns-clause-reads known =
 
 pub words-choose-loop-i-init {𝓁} : needs.words-choose-loop-i-init-goal {𝓁}
 words-choose-loop-i-init known =
-  (omega, rw (known.new-out.ensures.value) refl, known.not-unless.ensures.grows, known.not-unless.ensures.bit, known.not-unless.ensures.level, rw (known.new-out.ensures.value) (part_first _ _))
+  (omega, rw (known.new-out.ensures.value) refl, known.not-unless.ensures.grows, known.not-unless.ensures.bit, known.not-unless.ensures.level, rw (known.new-out.ensures.value) (part_first _ _),
+   costs_same known.not-unless.ensures.cost omega omega omega omega omega,
+   λ d dw dt dz. (rw (known.new-out.ensures.value) tt, omega (known.not-unless.ensures.depth, dw)))
 
 pub words-choose-loop-i-preserved {𝓁} : needs.words-choose-loop-i-preserved-goal {𝓁}
 words-choose-loop-i-preserved known =
-  let (_, size, grown, bit, other, part) = known.loop-i.invariant in
+  let (_, size, grown, bit, other, part, costs, deeps) = known.loop-i.invariant in
   let made = known.mux.ensures in
   (omega (known.loop-i-test.is, known.len.ensures.value, known.i.is),
    rw (known.push.ensures.value, known.i.is) (length-append known.loop-i.out [ known.mux.result ] ∙ omega (size)), extends_trans grown made.grows, still_bit made.grows bit,
@@ -154,11 +156,40 @@ words-choose-loop-i-preserved known =
    rw (known.push.ensures.value, known.i.is) (part_more made.grows part made.bit
      (λ now settled. rw (drop_next known.args.then.now known.loop-i.i known.element-then.value known.element-then.is,
          drop_next known.args.otherwise.now known.loop-i.i known.element-otherwise.value known.element-otherwise.is,
-         made.level now settled (other now (still_settled made.grows settled))) (chosen (level now known.args.when)))))
+         made.level now settled (other now (still_settled made.grows settled))) (chosen (level now known.args.when)))),
+   rw (known.i.is) (costs_same (costs_trans costs made.cost) omega omega omega omega omega),
+   λ d dw dt dz.
+     let (deep_out, deep_unless) = deeps d dw dt dz in
+     let bit_then : IsBit known.args.g.old known.element-then.value
+       = bits-at known.args.then.now known.loop-i.i known.element-then.value known.requires.1 known.element-then.is in
+     let bit_else : IsBit known.args.g.old known.element-otherwise.value
+       = bits-at known.args.otherwise.now known.loop-i.i known.element-otherwise.value known.requires.2 known.element-otherwise.is in
+     let deep_when : arrival known.loop-i.g known.args.when ≤ d + 1
+       = omega (still_within grown known.requires.0 dw) in
+     let deep_then : arrival known.loop-i.g known.element-then.value ≤ d + 1
+       = omega (still_within grown bit_then (deep-at _ _ _ _ _ dt known.element-then.is)) in
+     let deep_else : arrival known.loop-i.g known.element-otherwise.value ≤ d + 1
+       = omega (still_within grown bit_else (deep-at _ _ _ _ _ dz known.element-otherwise.is)) in
+     let deep_mux : arrival known.borrow-mux.new known.mux.result ≤ d + 3
+       = omega (made.depth (d + 1) deep_when deep_unless deep_then deep_else) in
+     (rw (known.push.ensures.value)
+        (deep-append _ _ _ _ (still_deep_bits _ _ _ _ made.grows (part_bits part) deep_out)
+          (deep_one _ _ _ deep_mux)),
+      still_within made.grows bit deep_unless))
   where
     chosen : (b : Bool) {x y : Bool} {a c : List Bool} → cond b (x ∷ a) (y ∷ c) ≡ cond b x y ∷ cond b a c
     chosen true = refl
     chosen false = refl
+
+pub words-choose-returns-clause-cost {𝓁} : needs.words-choose-returns-clause-cost-goal {𝓁}
+words-choose-returns-clause-cost known =
+  let ended : known.loop-i.i ≡ length known.args.then.now
+    = omega (known.loop-i-test.is, known.len.ensures.value, known.loop-i.invariant.0) in
+  rw (known.end-g) (costs_same known.loop-i.invariant.6 (omega ended) (omega ended) omega omega omega)
+
+pub words-choose-returns-clause-depth {𝓁} : needs.words-choose-returns-clause-depth-goal {𝓁}
+words-choose-returns-clause-depth known d dw dt dz =
+  rw (known.end-g) ((known.loop-i.invariant.7 d dw dt dz).0)
 
 pub words-choose-returns-clause-reads {𝓁} : needs.words-choose-returns-clause-reads-goal {𝓁}
 words-choose-returns-clause-reads known =
@@ -857,3 +888,27 @@ words-full_adder-returns-clause-depth known d c up da db dc =
   let sum_five : arrival known.args.g.new known.xor-sum.result ≤ c + 1
     = still_within (extends_trans (extends_trans both.grows passed.grows) out.grows) sum.bit sum_two in
   (sum_five, out_five)
+
+-- ---- what one mux cost, and how deep it left its bit
+
+pub words-mux-returns-clause-cost {𝓁} : needs.words-mux-returns-clause-cost-goal {𝓁}
+words-mux-returns-clause-cost known =
+  costs_same (costs_trans (costs_trans known.and-first.ensures.cost known.and-second.ensures.cost) known.or.ensures.cost)
+    omega omega omega omega omega
+
+pub words-mux-returns-clause-depth {𝓁} : needs.words-mux-returns-clause-depth-goal {𝓁}
+words-mux-returns-clause-depth known d dw du dt dz =
+  let first = known.and-first.ensures in
+  let second = known.and-second.ensures in
+  let out = known.or.ensures in
+  let first_one : arrival known.borrow-and.new known.and-first.result ≤ d + 1
+    = omega (first.depth, deeper_within dw dt) in
+  let unless_one : arrival known.borrow-and.new known.args.unless ≤ d
+    = still_within first.grows known.requires.1 du in
+  let else_one : arrival known.borrow-and.new known.args.otherwise ≤ d
+    = still_within first.grows known.requires.3 dz in
+  let second_two : arrival known.borrow-and-2.new known.and-second.result ≤ d + 1
+    = omega (second.depth, deeper_within unless_one else_one) in
+  let first_two : arrival known.borrow-and-2.new known.and-first.result ≤ d + 1
+    = still_within second.grows first.bit first_one in
+  omega (out.depth, deeper_within first_two second_two)

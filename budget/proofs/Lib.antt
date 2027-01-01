@@ -1,0 +1,19 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Adders
+pub mod Picks
+
+from Circuits.Bounds use deeper, one_fits, zero_fits
+from Circuits.Cost use still_within
+from Circuits.Gates use
+    bits-at, drop_all, reads_bits, reads_say, still_bit, still_bits, still_reads, word_bits, word_says, word_width
+from Circuits.Growth use
+    extends_refl, extends_trans, follows_settled, sound_take, still_clock, still_fits, still_follows, still_memory,
+    still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+
+pub ruleset default_tactic = (auto, extends_trans, still_fits, still_follows, still_memory, still_memory_on,
+    still_register, still_register_on, still_settled, still_signal, still_starts, follows_settled, one_fits,
+    zero_fits, deeper, bits-at, still_bit, still_bits, still_reads, drop_all, reads_bits, reads_say, sound_take,
+    word_bits, word_says, word_width, still_within)

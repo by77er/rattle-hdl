@@ -1,0 +1,288 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Adders ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Adders use last_carry_split, ripple_split
+from Circuits.Bits use last_carry, ripple
+from Circuits.Cost use
+    Deep, arrival, costs_same, costs_trans, deep-append, deep-drop, deep-take, deep_more, deeper_within,
+    still_deep_bits, still_within
+from Circuits.Gates use
+    bits-append, bits-drop, bits-take, length-levels, level, levels, levels-append, levels-drop, levels-take,
+    reads_bits, reads_of, reads_say, still_bit, still_bits, still_reads
+from Circuits.Growth use Extends, extends_trans, still_settled
+use Rattle.budget.crate.needs as needs
+from native.List use drop, length, length-drop, length-take_of_le, take
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from std.Bool use cond
+from std.List use ◌++◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- ---- The word added with the carry guessed both ways
+--
+-- Four calls in a row: a constant 0, an adder, a constant 1, an adder. Each clause is the matching clause of one or
+-- other adder, carried forward over the calls that came after it, with the guessed carry's level put in place of the
+-- `level now carry` the adder's contract speaks of.
+
+pub adder-both_ways-returns-clause-without {𝓁} : needs.adder-both_ways-returns-clause-without-goal {𝓁}
+adder-both_ways-returns-clause-without known =
+  let no = known.root-no.ensures in
+  let low = known.add-without.ensures in
+  let rest = extends_trans known.root-yes.ensures.grows known.add-with.ensures.grows in
+  (reads_of (still_bits rest (reads_bits low.reads))
+     (λ now settled.
+       reads_say low.reads (still_settled rest settled)
+       ∙ ap (λ c. ripple c (levels now known.args.a.now) (levels now known.args.b.now))
+            (no.level now (still_settled low.grows (still_settled rest settled)))),
+   still_bit rest low.bit,
+   λ now settled.
+     low.level now (still_settled rest settled)
+     ∙ ap (λ c. last_carry c (levels now known.args.a.now) (levels now known.args.b.now))
+          (no.level now (still_settled low.grows (still_settled rest settled))))
+
+pub adder-both_ways-returns-clause-with {𝓁} : needs.adder-both_ways-returns-clause-with-goal {𝓁}
+adder-both_ways-returns-clause-with known =
+  let yes = known.root-yes.ensures in
+  let high = known.add-with.ensures in
+  (reads_of (reads_bits high.reads)
+     (λ now settled.
+       reads_say high.reads settled
+       ∙ ap (λ c. ripple c (levels now known.args.a.now) (levels now known.args.b.now))
+            (yes.level now (still_settled high.grows settled))),
+   high.bit,
+   λ now settled.
+     high.level now settled
+     ∙ ap (λ c. last_carry c (levels now known.args.a.now) (levels now known.args.b.now))
+          (yes.level now (still_settled high.grows settled)))
+
+pub adder-both_ways-returns-clause-cost {𝓁} : needs.adder-both_ways-returns-clause-cost-goal {𝓁}
+adder-both_ways-returns-clause-cost known =
+  costs_same
+    (costs_trans
+      (costs_trans (costs_trans known.root-no.ensures.cost known.add-without.ensures.cost)
+        known.root-yes.ensures.cost)
+      known.add-with.ensures.cost)
+    omega omega omega omega omega
+
+pub adder-both_ways-returns-clause-depth {𝓁} : needs.adder-both_ways-returns-clause-depth-goal {𝓁}
+adder-both_ways-returns-clause-depth known d deep_a deep_b =
+  let no = known.root-no.ensures in
+  let low = known.add-without.ensures in
+  let yes = known.root-yes.ensures in
+  let high = known.add-with.ensures in
+  let rest = extends_trans yes.grows high.grows in
+  let up = extends_trans (extends_trans no.grows low.grows) yes.grows in
+  let carry_low : arrival known.borrow-root.new known.root-no.result ≤ d + 1 = omega no.depth in
+  let carry_high : arrival known.borrow-root-2.new known.root-yes.result ≤ d + 1 = omega yes.depth in
+  let sum_low = low.depth d
+    (still_deep_bits _ _ _ _ no.grows known.requires.0 deep_a)
+    (still_deep_bits _ _ _ _ no.grows known.requires.1 deep_b) carry_low in
+  let sum_high = high.depth d
+    (still_deep_bits _ _ _ _ up known.requires.0 deep_a)
+    (still_deep_bits _ _ _ _ up known.requires.1 deep_b) carry_high in
+  (still_deep_bits _ _ _ _ rest (reads_bits low.reads) sum_low.0,
+   still_within rest low.bit sum_low.1,
+   sum_high.0,
+   sum_high.1)
+
+-- ---- One bit chosen by another
+--
+-- A not, two ands and an or. The cost is read straight off the four calls; the depth is the or on top of the deeper
+-- and, which is the one fed by the not, so three levels above whichever of the three inputs arrives last.
+
+pub adder-either_bit-returns-clause-cost {𝓁} : needs.adder-either_bit-returns-clause-cost-goal {𝓁}
+adder-either_bit-returns-clause-cost known =
+  costs_same
+    (costs_trans
+      (costs_trans (costs_trans known.not-unless.ensures.cost known.and-first.ensures.cost)
+        known.and-second.ensures.cost)
+      known.or.ensures.cost)
+    omega omega omega omega omega
+
+pub adder-either_bit-returns-clause-depth {𝓁} : needs.adder-either_bit-returns-clause-depth-goal {𝓁}
+adder-either_bit-returns-clause-depth known d when_by then_by else_by =
+  let inverted = known.not-unless.ensures in
+  let first = known.and-first.ensures in
+  let second = known.and-second.ensures in
+  let joined = known.or.ensures in
+  let when_one = still_within inverted.grows known.requires.0 when_by in
+  let then_one = still_within inverted.grows known.requires.1 then_by in
+  let else_one = still_within inverted.grows known.requires.2 else_by in
+  let unless_one : arrival known.borrow-not.new known.not-unless.result ≤ d + 1
+    = omega (inverted.depth, when_by) in
+  let first_one : arrival known.borrow-and.new known.and-first.result ≤ d + 1
+    = omega (first.depth, deeper_within when_one then_one) in
+  let unless_two = still_within first.grows inverted.bit unless_one in
+  let else_two : arrival known.borrow-and.new known.args.otherwise ≤ d + 1
+    = omega (still_within first.grows (still_bit inverted.grows known.requires.2) else_one) in
+  let second_one : arrival known.borrow-and-2.new known.and-second.result ≤ d + 2
+    = omega (second.depth, deeper_within unless_two else_two) in
+  let first_two : arrival known.borrow-and-2.new known.and-first.result ≤ d + 2
+    = omega (still_within second.grows first.bit first_one) in
+  omega (joined.depth, deeper_within first_two second_one)
+
+-- ---- The word cut in two and added by guessing
+--
+-- The shape of every proof below is the same: the four slices are named by `grind`, which says that `&a[..low]` is
+-- `take low a` and `&a[low..]` is `drop low a`; then the clause of each call is read, put at the circuit the whole
+-- call returns, and joined to the next. `ripple_split` and `last_carry_split` of `Circuits.Adders` do the
+-- arithmetic, so nothing here reasons about addition itself.
+
+pub adder-add_guessed-add-sum_low-requires {𝓁} : needs.adder-add_guessed-add-sum_low-requires-goal {𝓁}
+adder-add_guessed-add-sum_low-requires known =
+  let cut_a : known.index.result.now ≡ take known.args.low known.args.a.now = grind in
+  let cut_b : known.index-2.result.now ≡ take known.args.low known.args.b.now = grind in
+  let few : known.args.low ≤ length known.args.b.now = omega (known.requires.split, known.requires.width) in
+  rw (cut_a, cut_b)
+    (bits-take _ _ known.requires.bits.0,
+     bits-take _ _ known.requires.bits.1,
+     length-take_of_le _ _ known.requires.split ∙ sym (length-take_of_le _ _ few),
+     known.requires.bits.2)
+
+pub adder-add_guessed-both_ways-without-requires {𝓁} : needs.adder-add_guessed-both_ways-without-requires-goal {𝓁}
+adder-add_guessed-both_ways-without-requires known =
+  let cut_a : known.index-3.result.now ≡ drop known.args.low known.args.a.now = grind in
+  let cut_b : known.index-4.result.now ≡ drop known.args.low known.args.b.now = grind in
+  let made = known.add-sum_low.ensures.grows in
+  rw (cut_a, cut_b)
+    (still_bits made (bits-drop _ _ known.requires.bits.0),
+     still_bits made (bits-drop _ _ known.requires.bits.1),
+     omega (length-drop known.args.low known.args.a.now, length-drop known.args.low known.args.b.now,
+       known.requires.width))
+
+pub adder-add_guessed-returns-clause-reads {𝓁} : needs.adder-add_guessed-returns-clause-reads-goal {𝓁}
+adder-add_guessed-returns-clause-reads known =
+  let sum = known.add-sum_low.ensures in
+  let both = known.both_ways-without.ensures in
+  let pick = known.choose-sum_high.ensures in
+  let carried = known.either_bit-carry_out.ensures in
+  let cut_a : known.index.result.now ≡ take known.args.low known.args.a.now = grind in
+  let cut_b : known.index-2.result.now ≡ take known.args.low known.args.b.now = grind in
+  let cut_ah : known.index-3.result.now ≡ drop known.args.low known.args.a.now = grind in
+  let cut_bh : known.index-4.result.now ≡ drop known.args.low known.args.b.now = grind in
+  let with_is : known.deref.result.now ≡ known.both_ways-without.result.2 = grind in
+  let without_is : known.deref-2.result.now ≡ known.both_ways-without.result.0 = grind in
+  let shape : known.borrow-append-2.new ≡ known.add-sum_low.result.0 ++ known.choose-sum_high.result = grind in
+  let after_add = extends_trans (extends_trans both.grows pick.grows) carried.grows in
+  let after_choose = carried.grows in
+  rw (shape)
+    (reads_of
+      (bits-append _ _ (still_bits after_add (reads_bits sum.reads))
+                       (still_bits after_choose (reads_bits pick.reads)))
+      (λ now settled.
+        let at_choose = still_settled carried.grows settled in
+        let at_both = still_settled pick.grows at_choose in
+        let at_add = still_settled both.grows at_both in
+        let low_says = rw (cut_a, cut_b, levels-take now known.args.low known.args.a.now,
+            levels-take now known.args.low known.args.b.now) at (reads_say sum.reads at_add) in
+        let carry_says = rw (cut_a, cut_b, levels-take now known.args.low known.args.a.now,
+            levels-take now known.args.low known.args.b.now) at (sum.level now at_add) in
+        let with_says = rw (cut_ah, cut_bh, levels-drop now known.args.low known.args.a.now,
+            levels-drop now known.args.low known.args.b.now) at (reads_say both.with.0 at_both) in
+        let without_says = rw (cut_ah, cut_bh, levels-drop now known.args.low known.args.a.now,
+            levels-drop now known.args.low known.args.b.now) at (reads_say both.without.0 at_both) in
+        let high_says = rw (with_is, without_is, carry_says, with_says, without_says)
+          at (reads_say pick.reads at_choose) in
+        levels-append now known.add-sum_low.result.0 known.choose-sum_high.result
+        ∙ ap (λ l. l ++ levels now known.choose-sum_high.result) low_says
+        ∙ ap (λ l. ripple (level now known.args.carry) (take known.args.low (levels now known.args.a.now))
+                     (take known.args.low (levels now known.args.b.now)) ++ l) high_says
+        ∙ sym (ripple_split (level now known.args.carry) known.args.low
+            (levels now known.args.a.now) (levels now known.args.b.now)
+            (length-levels now known.args.a.now ∙ known.requires.width
+              ∙ sym (length-levels now known.args.b.now)))))
+
+pub adder-add_guessed-returns-clause-level {𝓁} : needs.adder-add_guessed-returns-clause-level-goal {𝓁}
+adder-add_guessed-returns-clause-level known now settled =
+  let sum = known.add-sum_low.ensures in
+  let both = known.both_ways-without.ensures in
+  let pick = known.choose-sum_high.ensures in
+  let carried = known.either_bit-carry_out.ensures in
+  let cut_a : known.index.result.now ≡ take known.args.low known.args.a.now = grind in
+  let cut_b : known.index-2.result.now ≡ take known.args.low known.args.b.now = grind in
+  let cut_ah : known.index-3.result.now ≡ drop known.args.low known.args.a.now = grind in
+  let cut_bh : known.index-4.result.now ≡ drop known.args.low known.args.b.now = grind in
+  let at_choose = still_settled carried.grows settled in
+  let at_both = still_settled pick.grows at_choose in
+  let at_add = still_settled both.grows at_both in
+  let carry_says = rw (cut_a, cut_b, levels-take now known.args.low known.args.a.now,
+      levels-take now known.args.low known.args.b.now) at (sum.level now at_add) in
+  let with_says = rw (cut_ah, cut_bh, levels-drop now known.args.low known.args.a.now,
+      levels-drop now known.args.low known.args.b.now) at (both.with.2 now at_both) in
+  let without_says = rw (cut_ah, cut_bh, levels-drop now known.args.low known.args.a.now,
+      levels-drop now known.args.low known.args.b.now) at (both.without.2 now at_both) in
+  rw (carry_says, with_says, without_says) at (carried.level now settled)
+  ∙ sym (last_carry_split (level now known.args.carry) known.args.low
+      (levels now known.args.a.now) (levels now known.args.b.now)
+      (length-levels now known.args.a.now ∙ known.requires.width
+        ∙ sym (length-levels now known.args.b.now)))
+
+pub adder-add_guessed-returns-clause-cost {𝓁} : needs.adder-add_guessed-returns-clause-cost-goal {𝓁}
+adder-add_guessed-returns-clause-cost known =
+  let cut_a : known.index.result.now ≡ take known.args.low known.args.a.now = grind in
+  let cut_ah : known.index-3.result.now ≡ drop known.args.low known.args.a.now = grind in
+  let with_is : known.deref.result.now ≡ known.both_ways-without.result.2 = grind in
+  let low_wide : length known.index.result.now ≡ known.args.low
+    = ap (λ l. length l) cut_a ∙ length-take_of_le _ _ known.requires.split in
+  let high_wide : length known.index-3.result.now ≡ length known.args.a.now - known.args.low
+    = ap (λ l. length l) cut_ah ∙ length-drop known.args.low known.args.a.now in
+  let with_wide : length known.deref.result.now ≡ length known.index-3.result.now
+    = ap (λ l. length l) with_is ∙ known.both_ways-without.ensures.width.1 in
+  costs_same
+    (costs_trans
+      (costs_trans
+        (costs_trans known.add-sum_low.ensures.cost known.both_ways-without.ensures.cost)
+        known.choose-sum_high.ensures.cost)
+      known.either_bit-carry_out.ensures.cost)
+    (omega (low_wide, high_wide, with_wide, known.requires.split))
+    (omega (low_wide, high_wide, with_wide, known.requires.split))
+    (omega (low_wide, high_wide, known.requires.split))
+    omega omega
+
+pub adder-add_guessed-returns-clause-depth {𝓁} : needs.adder-add_guessed-returns-clause-depth-goal {𝓁}
+adder-add_guessed-returns-clause-depth known d m low_fits high_fits deep_a deep_b carry_by =
+  let sum = known.add-sum_low.ensures in
+  let both = known.both_ways-without.ensures in
+  let pick = known.choose-sum_high.ensures in
+  let carried = known.either_bit-carry_out.ensures in
+  let cut_a : known.index.result.now ≡ take known.args.low known.args.a.now = grind in
+  let cut_b : known.index-2.result.now ≡ take known.args.low known.args.b.now = grind in
+  let cut_ah : known.index-3.result.now ≡ drop known.args.low known.args.a.now = grind in
+  let cut_bh : known.index-4.result.now ≡ drop known.args.low known.args.b.now = grind in
+  let with_is : known.deref.result.now ≡ known.both_ways-without.result.2 = grind in
+  let without_is : known.deref-2.result.now ≡ known.both_ways-without.result.0 = grind in
+  let shape : known.borrow-append-2.new ≡ known.add-sum_low.result.0 ++ known.choose-sum_high.result = grind in
+  let low_wide : length known.index.result.now ≡ known.args.low
+    = ap (λ l. length l) cut_a ∙ length-take_of_le _ _ known.requires.split in
+  let high_wide : length known.index-3.result.now ≡ length known.args.a.now - known.args.low
+    = ap (λ l. length l) cut_ah ∙ length-drop known.args.low known.args.a.now in
+  let deep_low_a : Deep known.args.g.old known.index.result.now d = rw (cut_a) (deep-take _ _ _ _ deep_a) in
+  let deep_low_b : Deep known.args.g.old known.index-2.result.now d = rw (cut_b) (deep-take _ _ _ _ deep_b) in
+  let low_out = sum.depth d deep_low_a deep_low_b carry_by in
+  let deep_high_a : Deep known.borrow-add.new known.index-3.result.now d
+    = rw (cut_ah) (still_deep_bits _ _ _ _ sum.grows (bits-drop _ _ known.requires.bits.0)
+        (deep-drop _ _ _ _ deep_a)) in
+  let deep_high_b : Deep known.borrow-add.new known.index-4.result.now d
+    = rw (cut_bh) (still_deep_bits _ _ _ _ sum.grows (bits-drop _ _ known.requires.bits.1)
+        (deep-drop _ _ _ _ deep_b)) in
+  let high_out = both.depth d deep_high_a deep_high_b in
+  let carry_at_both : arrival known.borrow-both_ways.new known.add-sum_low.result.1 ≤ d + 2 * m + 1
+    = omega (still_within both.grows sum.bit low_out.1, low_wide, low_fits) in
+  let deep_with : Deep known.borrow-both_ways.new known.deref.result.now (d + 2 * m + 1)
+    = rw (with_is) (deep_more _ _ _ _ (omega (high_wide, high_fits, known.requires.split)) high_out.2) in
+  let deep_without : Deep known.borrow-both_ways.new known.deref-2.result.now (d + 2 * m + 1)
+    = rw (without_is) (deep_more _ _ _ _ (omega (high_wide, high_fits, known.requires.split)) high_out.0) in
+  let high_deep = pick.depth (d + 2 * m + 1) carry_at_both deep_with deep_without in
+  let carry_at_choose : arrival known.borrow-choose.new known.add-sum_low.result.1 ≤ d + 2 * m + 1
+    = still_within pick.grows (still_bit both.grows sum.bit) carry_at_both in
+  let with_carry_at_choose : arrival known.borrow-choose.new known.both_ways-without.result.3 ≤ d + 2 * m + 1
+    = omega (still_within pick.grows both.with.1 high_out.3, high_wide, high_fits, known.requires.split) in
+  let without_carry_at_choose : arrival known.borrow-choose.new known.both_ways-without.result.1 ≤ d + 2 * m + 1
+    = omega (still_within pick.grows both.without.1 high_out.1, high_wide, high_fits, known.requires.split) in
+  (rw (shape)
+    (deep-append _ _ _ _
+      (deep_more _ _ _ _ (omega (low_wide, low_fits))
+        (still_deep_bits _ _ _ _ (extends_trans (extends_trans both.grows pick.grows) carried.grows)
+          (reads_bits sum.reads) low_out.0))
+      (deep_more _ _ _ _ omega
+        (still_deep_bits _ _ _ _ carried.grows (reads_bits pick.reads) high_deep))),
+   omega (carried.depth (d + 2 * m + 1) carry_at_choose with_carry_at_choose without_carry_at_choose))

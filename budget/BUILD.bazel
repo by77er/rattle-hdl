@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "budget",
+    logic = "//hdl:circuits",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//gates",
+        "//hdl",
+        "@rattle//library/std",
+    ],
+)

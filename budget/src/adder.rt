@@ -1,0 +1,128 @@
+//! Two adders with one specification and two costs.
+//!
+//! Both build the same thing: the sum of two words and a carry in, with the carry out beside it, as `ripple` and
+//! `last_carry` of `Circuits.Bits` say it. What differs is what they cost and how deep they run.
+//!
+//!  * `add_ripple` is the existing `gates::words::add`, one full adder a bit: 5n gates, and the carry walking the
+//!    whole word, so about 2n levels of logic.
+//!  * `add_guessed` splits the word in two. The bottom part is added as before; the top part is added twice at the
+//!    same time, once with the carry into it guessed 0 and once with it guessed 1, and the right answer is chosen
+//!    once the bottom part's carry has arrived. That is roughly double the gates for roughly half the depth.
+//!
+//! Which is wanted depends on what is being paid for, which is what `budget` is about.
+
+use gates::netlist::Netlist;
+use gates::words::{add, append, choose};
+use std::vec::Vec;
+
+ghost { use Circuits.Adders as adders };
+ghost { use Circuits.Bits as bits };
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Cost as cost };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Gates as gates };
+ghost { from Circuits.Growth use Extends };
+
+/// The word added with the carry into it guessed both ways: first as 0, then as 1.
+fn both_ways(g: &mut Netlist, a: &[usize], b: &[usize]) -> (Vec<usize>, usize, Vec<usize>, usize)
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures without {
+        gates.Reads g.new result.0 (λ now. bits.ripple false (gates.levels now a.now) (gates.levels now b.now))
+        × gates.IsBit g.new result.1
+        × ((now : expr.Moment) → logic.Settled g.new now →
+            gates.level now result.1 ≡ bits.last_carry false (gates.levels now a.now) (gates.levels now b.now))
+    }
+    ensures with {
+        gates.Reads g.new result.2 (λ now. bits.ripple true (gates.levels now a.now) (gates.levels now b.now))
+        × gates.IsBit g.new result.3
+        × ((now : expr.Moment) → logic.Settled g.new now →
+            gates.level now result.3 ≡ bits.last_carry true (gates.levels now a.now) (gates.levels now b.now))
+    }
+    ensures width { (length result.0 ≡ length a.now) × (length result.2 ≡ length a.now) }
+    ensures cost {
+        cost.Costs g.old g.new (4 * length a.now) (2 * length a.now) (4 * length a.now) 0 0
+    }
+    ensures depth {
+        (d : ℕ) → cost.Deep g.old a.now d → cost.Deep g.old b.now d
+        → cost.Deep g.new result.0 (d + 2 * length a.now)
+          × (cost.arrival g.new result.1 ≤ d + 2 * length a.now + 1)
+          × cost.Deep g.new result.2 (d + 2 * length a.now)
+          × (cost.arrival g.new result.3 ≤ d + 2 * length a.now + 1)
+    }
+{
+    let no = g.root(false);
+    let (without, without_carry) = add(g, a, b, no);
+    let yes = g.root(true);
+    let (with, with_carry) = add(g, a, b, yes);
+    (without, without_carry, with, with_carry)
+}
+
+/// The first bit when `when` is 1, and the second when it is 0.
+fn either_bit(g: &mut Netlist, when: usize, then: usize, otherwise: usize) -> usize
+    requires { gates.IsBit g.old when × gates.IsBit g.old then × gates.IsBit g.old otherwise }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result ≡ cond (gates.level now when) (gates.level now then) (gates.level now otherwise)
+    }
+    ensures cost { cost.Costs g.old g.new 2 1 0 1 0 }
+    ensures depth {
+        (d : ℕ) → cost.arrival g.old when ≤ d → cost.arrival g.old then ≤ d → cost.arrival g.old otherwise ≤ d
+        → cost.arrival g.new result ≤ d + 3
+    }
+{
+    let unless = g.not(when);
+    let first = g.and(when, then);
+    let second = g.and(unless, otherwise);
+    g.or(first, second)
+}
+
+/// The sum of two words and a carry in, with the carry out beside it, built by guessing.
+///
+/// `low` says where the word is cut. The bottom `low` bits are added the plain way, carrying as they go. The top
+/// bits are added twice at once, for both guesses at the carry that reaches them, and the bottom half's real carry
+/// then picks between the two answers. The two halves run side by side, so the depth is set by the longer half
+/// rather than by the whole word, at the price of adding the top half twice over and choosing afterwards.
+///
+/// `low ≡ 0` or `low ≡ length a` degenerates to a plain ripple with a select stapled on: correct, but paying for
+/// nothing. The halves want to be about equal.
+pub fn add_guessed(g: &mut Netlist, a: &[usize], b: &[usize], carry: usize, low: usize) -> (Vec<usize>, usize)
+    requires bits { gates.AreBits g.old a.now × gates.AreBits g.old b.now × gates.IsBit g.old carry }
+    requires width { length a.now ≡ length b.now }
+    requires split { low ≤ length a.now }
+    ensures grows { Extends g.old g.new }
+    ensures reads {
+        gates.Reads g.new result.0
+            (λ now. bits.ripple (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now))
+    }
+    ensures bit { gates.IsBit g.new result.1 }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result.1
+          ≡ bits.last_carry (gates.level now carry) (gates.levels now a.now) (gates.levels now b.now)
+    }
+    ensures width { length result.0 ≡ length a.now }
+    ensures cost {
+        cost.Costs g.old g.new
+            (2 * low + 6 * (length a.now - low) + 2)
+            (low + 3 * (length a.now - low) + 1)
+            (2 * low + 4 * (length a.now - low))
+            2 0
+    }
+    ensures depth {
+        (d m : ℕ) → low ≤ m → length a.now ≤ low + m
+        → cost.Deep g.old a.now d → cost.Deep g.old b.now d → cost.arrival g.old carry ≤ d + 1
+        → cost.Deep g.new result.0 (d + 2 * m + 4) × (cost.arrival g.new result.1 ≤ d + 2 * m + 4)
+    }
+{
+    let (sum_low, carry_low) = add(g, &a[..low], &b[..low], carry);
+    let (without, without_carry, with, with_carry) = both_ways(g, &a[low..], &b[low..]);
+    let sum_high = choose(g, carry_low, &with, &without);
+    let carry_out = either_bit(g, carry_low, with_carry, without_carry);
+    let mut out = Vec::new();
+    append(&mut out, &sum_low);
+    append(&mut out, &sum_high);
+    (out, carry_out)
+}

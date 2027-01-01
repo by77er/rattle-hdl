@@ -1,0 +1,62 @@
+-- What every adder in the portfolio does, said once, over numbers rather than bits.
+--
+-- The two builders in `adder.rt` are written to the same bit-level contract, `Reads … ripple` with the carry out as
+-- `last_carry`, because that is the form a builder's proof can carry through its calls. What a caller wants is the
+-- arithmetic: the word and the carry, read as numbers, are the sum of the two words and the carry in. `Adds` is
+-- that reading, and `adds_of_ripple` turns one into the other, once, for whichever candidate was chosen.
+
+from Circuits.Bits use bit, last_carry, number, number-ripple, ripple
+from Circuits.Circuit use Circuit, Settled
+from Circuits.Cost use Deep, arrival, flop_count, gate_count
+from Circuits.Expr use Moment
+from Circuits.Gates use AreBits, IsBit, Reads, length-levels, levels, level, reads_bits, reads_say
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from Rattle.budget.types use pick-Adder
+from native.List use length
+from std.List use List, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+-- The word `sum`, with `out` above it, is `a + b + carry` in `length a` bits.
+unfoldable pub Adds : Circuit → (sum : List ℕ) → (out : ℕ) → (a b : List ℕ) → (carry : ℕ) → Type 0
+Adds c sum out a b carry =
+  AreBits c sum × IsBit c out × (length sum ≡ length a)
+  × ((now : Moment) → Settled c now →
+      number (levels now sum) + bit (level now out) * 2 ^ length a
+        ≡ number (levels now a) + number (levels now b) + bit (level now carry))
+
+pub adds_of_ripple : (c : Circuit) (sum : List ℕ) (out : ℕ) (a b : List ℕ) (carry : ℕ)
+    → length a ≡ length b → length sum ≡ length a
+    → Reads c sum (λ now. ripple (level now carry) (levels now a) (levels now b))
+    → IsBit c out
+    → ((now : Moment) → Settled c now → level now out ≡ last_carry (level now carry) (levels now a) (levels now b))
+    → Adds c sum out a b carry
+unfolding Adds
+adds_of_ripple c sum out a b carry same width reads is_bit carries =
+  (reads_bits reads, is_bit, width, λ now settled.
+    let bits : length (levels now a) ≡ length (levels now b)
+      = length-levels now a ∙ same ∙ sym (length-levels now b) in
+    let whole : number (ripple (level now carry) (levels now a) (levels now b))
+          + bit (last_carry (level now carry) (levels now a) (levels now b)) * 2 ^ length (levels now a)
+        ≡ number (levels now a) + number (levels now b) + bit (level now carry)
+      = number-ripple (level now carry) (levels now a) (levels now b) bits in
+    rw (reads_say reads settled, carries now settled, ← length-levels now a) whole)
+
+-- ---- What the selector promises
+--
+-- One statement covering both answers the selector can give, so that a caller reads a single clause. With nothing
+-- chosen the circuit is the one it was handed, item for item: a budget that nothing fits costs the caller nothing
+-- and changes nothing. With something chosen, four things hold of it at once — it adds, its word and its carry out
+-- both stand no deeper than the allowed levels above where the inputs stood, and the items it added hold at most the
+-- allowed number of gates and no flops at all.
+--
+-- `gates` and `levels` are the budget. `ready` is where the inputs stood: the depth the caller has already spent, so
+-- that the levels are counted from there and not from the bottom of the circuit.
+unfoldable pub Chosen : (old new : Circuit) → Option pick-Adder → (a b : List ℕ) → (carry : ℕ)
+    → (ready gates levels : ℕ) → Type 0
+Chosen old new none _ _ _ _ _ _ = new ≡ old
+Chosen old new (some made) a b carry ready gates levels =
+  Adds new made.sum made.carry_out a b carry
+  × Deep new made.sum (ready + levels)
+  × (arrival new made.carry_out ≤ ready + levels)
+  × (more : Circuit) × (new ≡ old ++ more) × (gate_count more ≤ gates) × (flop_count more ≡ 0)
