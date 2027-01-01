@@ -9,12 +9,12 @@ from Circuits.Bits use bit, last_carry, number, number-ripple, ripple
 from Circuits.Circuit use Circuit, Follows, IsRegisterOn, IsWidth, Settled, signal_bits
 from Circuits.Cost use Deep, arrival, flop_count, gate_count
 from Circuits.Expr use Moment
-from Circuits.Multiply use next_state
+from Circuits.Multiply use next_direct, next_state
 from native.Bool use eqb
 from Circuits.Gates use AreBits, IsBit, Reads, length-levels, levels, level, reads_bits, reads_say
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
-from Rattle.budget.types use pick-Adder, times-Ends, times-Held
-from Rattle.hdl.types use circuit-Signal
+from Rattle.budget.types use direct-Ready, pick-Adder, times-Ends, times-Held
+from Rattle.hdl.types use circuit-Next, circuit-Signal
 from native.List use length
 from std.Bool use Bool
 from std.List use List, ◌++◌
@@ -114,3 +114,26 @@ Times c h offer taken a b wide steps =
   work_of next h
     ≡ next_state wide steps (eqb (now.value offer.index) 1) (eqb (now.value taken.index) 1)
         (now.value a.index) (now.value b.index) (work_of now h)
+
+-- ---- And one that does not take its time
+
+abbrev pub IsReady : Circuit → direct-Ready → Type 0
+IsReady c h =
+  (signal_bits c h.full.index ≡ some h.full.bits) × (signal_bits c h.product.index ≡ some h.product.bits)
+  × (h.full.bits ≡ 1) × IsWidth h.product.bits
+
+abbrev pub ReadyWork : Circuit → direct-Ready → circuit-Next × circuit-Next → Type 0
+ReadyWork c h e =
+  (IsRegisterOn c e.0.index none h.full.bits) × (e.0.index ≡ h.full.index) × (e.0.bits ≡ h.full.bits)
+  × (IsRegisterOn c e.1.index none h.product.bits) × (e.1.index ≡ h.product.index)
+  × (e.1.bits ≡ h.product.bits)
+
+abbrev pub rest_of : Moment → direct-Ready → Bool × ℕ
+rest_of now h = (eqb (now.value h.full.index) 1, now.value h.product.index)
+
+unfoldable pub Fast : Circuit → direct-Ready → (offer taken a b : circuit-Signal) → (wide : ℕ) → Type 0
+Fast c h offer taken a b wide =
+  (now next : Moment) → Follows c now next →
+  rest_of next h
+    ≡ next_direct wide (eqb (now.value offer.index) 1) (eqb (now.value taken.index) 1)
+        (now.value a.index) (now.value b.index) (rest_of now h)

@@ -25,6 +25,7 @@ use hdl::expr::{and, equal, left, less, lit, minus, mux, not, or, plus, right, s
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Multiply as mul };
+ghost { use Circuits.Sites as spend };
 ghost { use Rattle.budget.specs as specs };
 ghost { from Circuits.Growth use Extends };
 
@@ -84,6 +85,7 @@ pub fn state(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32) -> (Held
         × (result.1.rest.index ≡ result.0.rest.index)
     }
     ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 0 (count + 1 + wide + wide + narrow) }
     ensures starts {
         (now : expr.Moment) → logic.Starts circuit.new now →
         (now.value result.0.left.index ≡ 0) × (now.value result.0.full.index ≡ 0)
@@ -115,6 +117,7 @@ pub fn control(circuit: &mut Circuit, held: Held, offer: Signal) -> (Signal, Sig
         × (logic.signal_bits circuit.new result.3.index ≡ Some 1 × result.3.bits ≡ 1)
     }
     ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 5 0 }
     ensures says {
         (now : expr.Moment) → logic.Settled circuit.new now →
         (now.value result.0.index ≡ cond (mul.is_busy (now.value held.left.index)) 1 0)
@@ -146,6 +149,7 @@ pub fn datapath(circuit: &mut Circuit, held: Held) -> (Signal, Signal, Signal, S
         × (logic.signal_bits circuit.new result.4.index ≡ Some held.left.bits × result.4.bits ≡ held.left.bits)
     }
     ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 2 2 0 }
     ensures says {
         (now : expr.Moment) → logic.Settled circuit.new now →
         (now.value result.0.index ≡ now.value held.rest.index % 2)
@@ -195,6 +199,7 @@ pub fn steer_control(circuit: &mut Circuit, held: Held, left_end: Next, full_end
                 (bit_and (now.value held.full.index) (2 ^ 1 - 1 - now.value taken.index)))
     }
     ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 1 0 }
 {
     circuit.drive(left_end, mux(load.get(), lit(held.left.bits, steps),
         mux(working.get(), dec.get(), lit(held.left.bits, 0))));
@@ -242,6 +247,7 @@ pub fn steer_data(circuit: &mut Circuit, held: Held, acc_end: Next, shifted_end:
                 (cond (eqb (now.value working.index) 1) (now.value down.index) (now.value held.rest.index)))
     }
     ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 1 0 }
 {
     circuit.drive(acc_end, mux(load.get(), lit(held.acc.bits, 0),
         mux(and(working.get(), low.get()), sum.get(), held.acc.get())));
@@ -275,6 +281,7 @@ pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, ste
     ensures starts {
         (now : expr.Moment) → logic.Starts circuit.new now → specs.work_of now result ≡ mul.start
     }
+    ensures uses { spend.Uses circuit.old circuit.new 0 2 9 (count + 1 + wide + wide + narrow) }
     ensures times { specs.Times circuit.new result offer taken a b wide steps }
 {
     let (held, ends) = state(circuit, wide, narrow, count);

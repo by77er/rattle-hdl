@@ -1,0 +1,144 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Spends ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Sites use uses_added, uses_same, uses_trans
+use Rattle.budget.crate.needs as needs
+from Prim.Native.Nat use ℕ
+
+-- ---- What each builder spent
+--
+-- One shape of proof, ten times: each item a builder adds is counted by `uses_added` straight off the equation the
+-- call gives, the items of a builder are chained with `uses_trans`, and `uses_same` puts the four totals in the
+-- form the contract writes them in. Nothing here is clever, and nothing here is about what the circuits do — it is
+-- the price tag, kept beside the goods.
+
+pub times-state-returns-clause-uses {𝓁} : needs.times-state-returns-clause-uses-goal {𝓁}
+times-state-returns-clause-uses known =
+  let one = uses_added _ 0 0 0 known.args.count known.register-left.ensures.value omega omega omega omega in
+  let two = uses_added _ 0 0 0 1 known.register-full.ensures.value omega omega omega omega in
+  let three = uses_added _ 0 0 0 known.args.wide known.register-acc.ensures.value omega omega omega omega in
+  let four = uses_added _ 0 0 0 known.args.wide known.register-shifted.ensures.value omega omega omega omega in
+  let five = uses_added _ 0 0 0 known.args.narrow known.register-rest.ensures.value omega omega omega omega in
+  uses_same (uses_trans one (uses_trans two (uses_trans three (uses_trans four five))))
+    omega omega omega omega
+
+pub times-control-returns-clause-uses {𝓁} : needs.times-control-returns-clause-uses-goal {𝓁}
+times-control-returns-clause-uses known =
+  let wire_working_is = rw (known.less.ensures.value, known.lit.ensures.value, known.get.ensures.value)
+    at known.wire-working.ensures.value in
+  let wire_last_is = rw (known.equal.ensures.value, known.get-2.ensures.value, known.lit-2.ensures.value)
+    at known.wire-last.ensures.value in
+  let wire_idle_is = rw (
+      known.and.ensures.value, known.not.ensures.value, known.or.ensures.value, known.get-3.ensures.value,
+      known.get-4.ensures.value, known.lit-3.ensures.value)
+    at known.wire-idle.ensures.value in
+  let wire_load_is = rw (known.and-2.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value)
+    at known.wire-load.ensures.value in
+  let wire_working_is_was = uses_added _ 0 0 1 0 wire_working_is omega omega omega omega in
+  let wire_last_is_was = uses_added _ 0 0 1 0 wire_last_is omega omega omega omega in
+  let wire_idle_is_was = uses_added _ 0 0 2 0 wire_idle_is omega omega omega omega in
+  let wire_load_is_was = uses_added _ 0 0 1 0 wire_load_is omega omega omega omega in
+  uses_same
+    (uses_trans wire_working_is_was
+      (uses_trans wire_last_is_was (uses_trans wire_idle_is_was wire_load_is_was)))
+    omega omega omega omega
+
+pub times-datapath-returns-clause-uses {𝓁} : needs.times-datapath-returns-clause-uses-goal {𝓁}
+times-datapath-returns-clause-uses known =
+  let wire_low_is = rw (known.slice.ensures.value, known.get.ensures.value)
+    at known.wire-low.ensures.value in
+  let wire_sum_is = rw (known.plus.ensures.value, known.get-2.ensures.value, known.get-3.ensures.value)
+    at known.wire-sum.ensures.value in
+  let wire_up_is = rw (known.left.ensures.value, known.get-4.ensures.value, known.lit.ensures.value)
+    at known.wire-up.ensures.value in
+  let wire_down_is = rw (known.right.ensures.value, known.get-5.ensures.value, known.lit-2.ensures.value)
+    at known.wire-down.ensures.value in
+  let wire_dec_is = rw (known.minus.ensures.value, known.get-6.ensures.value, known.lit-3.ensures.value)
+    at known.wire-dec.ensures.value in
+  let wire_low_is_was = uses_added _ 0 0 0 0 wire_low_is omega omega omega omega in
+  let wire_sum_is_was = uses_added _ 0 1 0 0 wire_sum_is omega omega omega omega in
+  let wire_up_is_was = uses_added _ 0 0 1 0 wire_up_is omega omega omega omega in
+  let wire_down_is_was = uses_added _ 0 0 1 0 wire_down_is omega omega omega omega in
+  let wire_dec_is_was = uses_added _ 0 1 0 0 wire_dec_is omega omega omega omega in
+  uses_same
+    (uses_trans wire_low_is_was
+      (uses_trans wire_sum_is_was
+        (uses_trans wire_up_is_was (uses_trans wire_down_is_was wire_dec_is_was))))
+    omega omega omega omega
+
+pub times-steer_control-returns-clause-uses {𝓁} : needs.times-steer_control-returns-clause-uses-goal {𝓁}
+times-steer_control-returns-clause-uses known =
+  let drive_is = rw (
+      known.mux-2.ensures.value, known.mux.ensures.value, known.get.ensures.value, known.lit.ensures.value,
+      known.get-2.ensures.value, known.get-3.ensures.value, known.lit-2.ensures.value)
+    at known.drive.ensures.value in
+  let drive_2_is = rw (
+      known.mux-3.ensures.value, known.and.ensures.value, known.not.ensures.value, known.get-4.ensures.value,
+      known.get-5.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value)
+    at known.drive-2.ensures.value in
+  let drive_is_was = uses_added _ 0 0 0 0 drive_is omega omega omega omega in
+  let drive_2_is_was = uses_added _ 0 0 1 0 drive_2_is omega omega omega omega in
+  uses_same (uses_trans drive_is_was drive_2_is_was) omega omega omega omega
+
+pub times-steer_data-returns-clause-uses {𝓁} : needs.times-steer_data-returns-clause-uses-goal {𝓁}
+times-steer_data-returns-clause-uses known =
+  let drive_is = rw (
+      known.mux-2.ensures.value, known.mux.ensures.value, known.and.ensures.value, known.get.ensures.value,
+      known.lit.ensures.value, known.get-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+      known.get-5.ensures.value)
+    at known.drive.ensures.value in
+  let drive_2_is = rw (
+      known.mux-4.ensures.value, known.mux-3.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value,
+      known.get-8.ensures.value, known.get-9.ensures.value, known.get-10.ensures.value)
+    at known.drive-2.ensures.value in
+  let drive_3_is = rw (
+      known.mux-6.ensures.value, known.mux-5.ensures.value, known.get-11.ensures.value, known.get-12.ensures.value,
+      known.get-13.ensures.value, known.get-14.ensures.value, known.get-15.ensures.value)
+    at known.drive-3.ensures.value in
+  let drive_is_was = uses_added _ 0 0 1 0 drive_is omega omega omega omega in
+  let drive_2_is_was = uses_added _ 0 0 0 0 drive_2_is omega omega omega omega in
+  let drive_3_is_was = uses_added _ 0 0 0 0 drive_3_is omega omega omega omega in
+  uses_same (uses_trans drive_is_was (uses_trans drive_2_is_was drive_3_is_was)) omega omega omega omega
+
+pub times-multiplier-returns-clause-uses {𝓁} : needs.times-multiplier-returns-clause-uses-goal {𝓁}
+times-multiplier-returns-clause-uses known =
+  uses_same (uses_trans known.state-held.ensures.uses
+      (uses_trans known.control-working.ensures.uses
+        (uses_trans known.datapath-low.ensures.uses
+          (uses_trans known.steer_control.ensures.uses known.steer_data.ensures.uses))))
+    omega omega omega omega
+
+pub direct-rest-returns-clause-uses {𝓁} : needs.direct-rest-returns-clause-uses-goal {𝓁}
+direct-rest-returns-clause-uses known =
+  let one = uses_added _ 0 0 0 1 known.register-full.ensures.value omega omega omega omega in
+  let two = uses_added _ 0 0 0 known.args.wide known.register-product.ensures.value omega omega omega omega in
+  uses_same (uses_trans one two) omega omega omega omega
+
+pub direct-product-returns-clause-uses {𝓁} : needs.direct-product-returns-clause-uses-goal {𝓁}
+direct-product-returns-clause-uses known =
+  let wire_is = rw (
+      known.times.ensures.value, known.join-whole.ensures.value, known.lit.ensures.value, known.get.ensures.value,
+      known.get-2.ensures.value)
+    at known.wire.ensures.value in
+  let wire_is_was = uses_added _ 1 0 0 0 wire_is omega omega omega omega in
+  uses_same (wire_is_was) omega omega omega omega
+
+pub direct-steer-returns-clause-uses {𝓁} : needs.direct-steer-returns-clause-uses-goal {𝓁}
+direct-steer-returns-clause-uses known =
+  let drive_is = rw (
+      known.mux.ensures.value, known.get.ensures.value, known.not.ensures.value, known.get-2.ensures.value,
+      known.get-3.ensures.value)
+    at known.drive.ensures.value in
+  let drive_2_is = rw (
+      known.mux-3.ensures.value, known.mux-2.ensures.value, known.get-4.ensures.value, known.get-5.ensures.value,
+      known.get-6.ensures.value, known.get-7.ensures.value, known.get-8.ensures.value)
+    at known.drive-2.ensures.value in
+  let drive_is_was = uses_added _ 0 0 0 0 drive_is omega omega omega omega in
+  let drive_2_is_was = uses_added _ 0 0 0 0 drive_2_is omega omega omega omega in
+  uses_same (uses_trans drive_is_was drive_2_is_was) omega omega omega omega
+
+pub direct-multiplier-returns-clause-uses {𝓁} : needs.direct-multiplier-returns-clause-uses-goal {𝓁}
+direct-multiplier-returns-clause-uses known =
+  uses_same (uses_trans known.rest-held.ensures.uses
+      (uses_trans known.product-made.ensures.uses known.steer.ensures.uses))
+    omega omega omega omega

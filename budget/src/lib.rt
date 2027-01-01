@@ -4,5 +4,6 @@
 #![total]
 
 pub mod adder;
+pub mod direct;
 pub mod pick;
 pub mod times;

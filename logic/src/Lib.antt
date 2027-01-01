@@ -16,6 +16,7 @@ pub mod Plain
 pub mod Bits
 pub mod Gates
 pub mod Cost
+pub mod Sites
 pub mod Adders
 pub mod Multiply
 pub mod Text

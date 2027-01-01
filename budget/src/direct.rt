@@ -1,0 +1,136 @@
+//! A multiplier that does not take its time: one wide multiplication, and a register to hold what it made.
+//!
+//! The same specification as `times.rt`, the same handshake, the same clock convention, and the other price. A
+//! request accepted in moment `t` has its product in moment `t + 1`, and acceptances can be two clocks apart. What
+//! it costs is one multiplication site of the full width, where the iterative one has an addition, a subtraction,
+//! two shifts and a counter; what it saves is eight clocks and three registers.
+//!
+//! The two operands arrive at different widths, since the multiplier is narrower than the product. Widening is
+//! wiring — a `join` with a literal zero above — and costs nothing at all, so it is done here rather than asked of
+//! the caller.
+
+use hdl::circuit::{Circuit, Next, Signal};
+use hdl::expr::{join, lit, mux, not, times};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Multiply as mul };
+ghost { use Circuits.Sites as spend };
+ghost { use Rattle.budget.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// What the multiplier holds between clocks.
+#[derive(Clone, Copy)]
+pub struct Ready {
+    /// 1 while a product is being held for the consumer.
+    pub full: Signal,
+    /// The product.
+    pub product: Signal,
+}
+
+/// What those registers still need told.
+pub struct ReadyEnds {
+    pub full: Next,
+    pub product: Next,
+}
+
+/// The two registers, both starting at zero, which is holding nothing.
+pub fn rest(circuit: &mut Circuit, wide: u32) -> (Ready, ReadyEnds)
+    requires widths { logic.IsWidth wide }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        (logic.signal_bits circuit.new result.0.full.index ≡ Some 1)
+        × (logic.signal_bits circuit.new result.0.product.index ≡ Some wide)
+    }
+    ensures wide_as { (result.0.full.bits ≡ 1) × (result.0.product.bits ≡ wide) }
+    ensures drives {
+        (logic.IsRegisterOn circuit.new result.1.full.index None 1)
+        × (logic.IsRegisterOn circuit.new result.1.product.index None wide)
+    }
+    ensures ends { (result.1.full.bits ≡ 1) × (result.1.product.bits ≡ wide) }
+    ensures same {
+        (result.1.full.index ≡ result.0.full.index) × (result.1.product.index ≡ result.0.product.index)
+    }
+    ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 0 (1 + wide) }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.full.index ≡ 0) × (now.value result.0.product.index ≡ 0)
+    }
+{
+    let (full, full_end) = circuit.register("full", 1, Some(0));
+    let (product, product_end) = circuit.register("product", wide, Some(0));
+    (Ready { full, product }, ReadyEnds { full: full_end, product: product_end })
+}
+
+/// The multiplication itself: widen the multiplier to the width of the product, then multiply.
+pub fn product(circuit: &mut Circuit, wide: u32, narrow: u32, a: Signal, b: Signal) -> Signal
+    requires widths { logic.IsWidth wide × logic.IsWidth narrow × narrow < wide }
+    requires sound { logic.Sound circuit.old }
+    requires ports { specs.Wordy circuit.old a wide × specs.Wordy circuit.old b narrow }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures sound { logic.Sound circuit.new }
+    ensures at { logic.signal_bits circuit.new result.index ≡ Some wide × result.bits ≡ wide }
+    ensures uses { spend.Uses circuit.old circuit.new 1 0 0 0 }
+    ensures says {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        now.value result.index ≡ now.value a.index * now.value b.index % 2 ^ wide
+    }
+{
+    let whole = join(lit(wide - narrow, 0), b.get());
+    circuit.wire("product", times(a.get(), whole))
+}
+
+/// The two drives: hold while the consumer has not taken, and load what the multiplication made.
+pub fn steer(circuit: &mut Circuit, held: Ready, full_end: Next, product_end: Next,
+             offer: Signal, taken: Signal, made: Signal)
+    requires held { specs.IsReady circuit.old held }
+    requires ends { specs.ReadyWork circuit.old held (full_end, product_end) }
+    requires ports {
+        specs.OneBit circuit.old offer × specs.OneBit circuit.old taken
+        × specs.Wordy circuit.old made held.product.bits
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures sound { logic.Sound circuit.new }
+    ensures uses { spend.Uses circuit.old circuit.new 0 0 0 0 }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value held.full.index
+            ≡ cond (eqb (now.value held.full.index) 1) (2 ^ 1 - 1 - now.value taken.index)
+                (now.value offer.index))
+        × (next.value held.product.index
+            ≡ cond (eqb (now.value held.full.index) 1) (now.value held.product.index)
+                (cond (eqb (now.value offer.index) 1) (now.value made.index)
+                  (now.value held.product.index)))
+    }
+{
+    circuit.drive(full_end, mux(held.full.get(), not(taken.get()), offer.get()));
+    circuit.drive(product_end, mux(held.full.get(), held.product.get(),
+        mux(offer.get(), made.get(), held.product.get())));
+}
+
+/// The whole parallel multiplier: two registers, one multiplication, two drives.
+pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32,
+                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> Ready
+    requires widths { logic.IsWidth wide × logic.IsWidth narrow × narrow < wide }
+    requires sound { logic.Sound circuit.old }
+    requires ports {
+        specs.OneBit circuit.old offer × specs.OneBit circuit.old taken
+        × specs.Wordy circuit.old a wide × specs.Wordy circuit.old b narrow
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures sound { logic.Sound circuit.new }
+    ensures has { specs.IsReady circuit.new result }
+    ensures shape { (result.full.bits ≡ 1) × (result.product.bits ≡ wide) }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.rest_of now result ≡ mul.direct_start
+    }
+    ensures uses { spend.Uses circuit.old circuit.new 1 0 0 (1 + wide) }
+    ensures times { specs.Fast circuit.new result offer taken a b wide }
+{
+    let (held, ends) = rest(circuit, wide);
+    let made = product(circuit, wide, narrow, a, b);
+    let ReadyEnds { full: full_end, product: product_end } = ends;
+    steer(circuit, held, full_end, product_end, offer, taken, made);
+    held
+}

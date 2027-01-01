@@ -1,0 +1,142 @@
+-- What a word-level circuit allocates: how many operator sites it names, and how many bits it holds.
+--
+-- `Circuits.Cost.count` is about gates, and says nothing useful about a circuit of words — a sixteen-bit addition
+-- there is one `wire`, and `count` charges it nothing. What a word-level design allocates instead is *sites*:
+-- places in the design where an arithmetic or comparison operator is named. One site of sixteen bits is not sixteen
+-- of anything, and an optimizer may share two sites or split one, so this is a count of the design and of nothing
+-- else. It is exactly the question the selector asks, though: does this design name a multiplication, or does it
+-- name an addition and spend clocks instead?
+--
+-- **What is charged.** One site for each `math` node, under the kind that names it — `a_product` for `mul`, `a_sum`
+-- for `add` and `sub`, `a_other` for `both`, `either` and `differ` — one `a_other` for each `test` and each `shift`.
+-- Signals, literals, `invert`, `choose`, `join` and `slice` are wiring and are charged nothing; so is a read's own
+-- lookup, though the expression that addresses it is charged. `bit_count` charges a register its width and a memory
+-- its whole contents, which is the other thing a word-level design spends.
+--
+-- **What this is not.** It is not a count of adders, comparators or shifters in any netlist, and not a claim that a
+-- site becomes one of anything. The phrase "one adder", for a design counted here, means one `a_sum` site in this
+-- list of items — the counter's own decrement is an `a_sum` site too, and is counted, which is why the iterative
+-- multiplier below is charged two sums rather than one.
+mod Sites where
+
+from Circuits.Circuit use Circuit, Item, clock, drive, input, instance, memory, output, register, wire, write
+from Circuits.Expr use
+    Expr, Math, add, both, choose, differ, either, invert, join, literal, math, mul, read, shift, signal, slice, sub,
+    test
+from Circuits.Growth use Extends, extends_refl
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
+from std.Bool use Bool, cond, false, true
+from std.List use List, append-nil, append_assoc, ◌++◌, ◌∷◌, []
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The kinds a site is counted under.
+pub data Op : Type 0 where
+  a_product : Op
+  a_sum : Op
+  a_other : Op
+
+-- Which kind an arithmetic node is counted under.
+abbrev pub math_is : Op → Math → Bool
+math_is a_product mul = true
+math_is a_sum add = true
+math_is a_sum sub = true
+math_is a_other both = true
+math_is a_other either = true
+math_is a_other differ = true
+math_is _ _ = false
+
+-- Comparisons and shifts are counted under `a_other`.
+abbrev pub is_other : Op → Bool
+is_other a_other = true
+is_other _ = false
+
+-- How many sites of a kind an expression names.
+abbrev pub expr_sites : Op → Expr → ℕ
+expr_sites _ (signal _ _) = 0
+expr_sites _ (literal _ _) = 0
+expr_sites k (read _ _ address) = expr_sites k address
+expr_sites k (invert a) = expr_sites k a
+expr_sites k (math op a b) = cond (math_is k op) 1 0 + expr_sites k a + expr_sites k b
+expr_sites k (test _ a b) = cond (is_other k) 1 0 + expr_sites k a + expr_sites k b
+expr_sites k (choose when then otherwise) =
+  expr_sites k when + expr_sites k then + expr_sites k otherwise
+expr_sites k (join high low) = expr_sites k high + expr_sites k low
+expr_sites k (slice _ _ a) = expr_sites k a
+expr_sites k (shift _ value amount) = cond (is_other k) 1 0 + expr_sites k value + expr_sites k amount
+
+-- And how many an item names.
+abbrev pub item_sites : Op → Item → ℕ
+item_sites k (output _ value) = expr_sites k value
+item_sites k (wire _ value) = expr_sites k value
+item_sites k (drive _ _ value) = expr_sites k value
+item_sites k (write _ _ enable address value) =
+  expr_sites k enable + expr_sites k address + expr_sites k value
+item_sites _ _ = 0
+
+-- How many bits an item holds from one clock to the next.
+abbrev pub item_held : Item → ℕ
+item_held (register _ _ bits _) = bits
+item_held (memory _ _ bits places _) = bits * 2 ^ places
+item_held _ = 0
+
+-- What a whole circuit names and holds.
+abbrev pub sites : Op → Circuit → ℕ
+sites _ [] = 0
+sites k (it ∷ more) = item_sites k it + sites k more
+
+abbrev pub bit_count : Circuit → ℕ
+bit_count [] = 0
+bit_count (it ∷ more) = item_held it + bit_count more
+
+-- Both add over appending, which is the one law a builder's contracts need.
+pub sites-append : (k : Op) (c d : Circuit) → sites k (c ++ d) ≡ sites k c + sites k d
+sites-append _ [] _ = omega
+sites-append k (it ∷ more) d =
+  ap (λ n. item_sites k it + n) (sites-append k more d) ∙ omega
+
+pub bit_count-append : (c d : Circuit) → bit_count (c ++ d) ≡ bit_count c + bit_count d
+bit_count-append [] _ = omega
+bit_count-append (it ∷ more) d =
+  ap (λ n. item_held it + n) (bit_count-append more d) ∙ omega
+
+-- ---- What a builder says it spent
+--
+-- The same shape as `Circuits.Cost.Costs`: what was added between two circuits, counted. A builder that adds
+-- nothing spends nothing, two builders one after the other spend the sum, and the counts of what one builder added
+-- do not change when another builds on top.
+unfoldable pub Uses : (old new : Circuit) → (products sums others bits : ℕ) → Type 0
+Uses old new products sums others bits =
+  (more : Circuit)
+  × (new ≡ old ++ more)
+  × (sites a_product more ≡ products)
+  × (sites a_sum more ≡ sums)
+  × (sites a_other more ≡ others)
+  × (bit_count more ≡ bits)
+
+pub uses_refl : (c : Circuit) → Uses c c 0 0 0 0
+unfolding Uses
+uses_refl c = ([], sym (append-nil c), refl, refl, refl, refl)
+
+pub uses_trans : {c d e : Circuit} {p q o b p' q' o' b' : ℕ} → Uses c d p q o b → Uses d e p' q' o' b'
+    → Uses c e (p + p') (q + q') (o + o') (b + b')
+unfolding Uses
+uses_trans {c} (m, is, mp, mq, mo, mb) (n, was, np, nq, nr, nb) =
+  (m ++ n,
+   was ∙ ap (λ l. l ++ n) is ∙ append_assoc c m n,
+   omega (sites-append a_product m n, mp, np),
+   omega (sites-append a_sum m n, mq, nq),
+   omega (sites-append a_other m n, mo, nr),
+   omega (bit_count-append m n, mb, nb))
+
+-- One item, counted by what it is.
+pub uses_added : {old new : Circuit} (item : Item) (products sums others bits : ℕ) → new ≡ old ++ [ item ]
+    → sites a_product [ item ] ≡ products → sites a_sum [ item ] ≡ sums → sites a_other [ item ] ≡ others
+    → bit_count [ item ] ≡ bits → Uses old new products sums others bits
+unfolding Uses
+uses_added item _ _ _ _ is ep eq eo eb = ([ item ], is, ep, eq, eo, eb)
+
+-- The same counts, said another way: four numbers a builder's contract writes in whatever form reads best.
+pub uses_same : {c d : Circuit} {p q o b p' q' o' b' : ℕ} → Uses c d p q o b
+    → p ≡ p' → q ≡ q' → o ≡ o' → b ≡ b' → Uses c d p' q' o' b'
+unfolding Uses
+uses_same (m, is, mp, mq, mo, mb) ep eq eo eb = (m, is, mp ∙ ep, mq ∙ eq, mo ∙ eo, mb ∙ eb)

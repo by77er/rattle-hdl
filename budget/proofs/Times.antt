@@ -6,9 +6,9 @@ from Circuits.Bounds use signal_fits
 from Circuits.Growth use extends_trans, follows_settled, still_follows, still_settled, still_signal
 from Circuits.Multiply use
     busy_is, cond_bit, dec_choice, goes_acc, goes_full, goes_is, goes_left, goes_shifted, idle_is, is_busy, is_idle,
-    is_last, is_load, last_is, not_is
+    direct_goes, goes_held, is_last, is_load, last_is, not_is
 from Circuits.Plain use as_bit, both_bit, down, is_one
-from Rattle.budget.specs use Times
+from Rattle.budget.specs use Fast, Times
 use Rattle.budget.crate.needs as needs
 from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
 from native.Bool use eqb
@@ -241,3 +241,49 @@ times-multiplier-returns-clause-times known =
       ∙ goes_is size known.args.steps place (now.value held.acc.index) (now.value held.shifted.index)
           (now.value held.rest.index) (now.value known.args.a.index) (now.value known.args.b.index)
           held_full offered takes lowest acc_fits rest_low
+
+-- ---- The multiplier that does not take its time
+--
+-- The same shape of argument as above and a great deal shorter, because there is almost nothing between the
+-- registers and the machine: two drives, one multiplication, and three one-bit values to read as choices.
+
+pub direct-multiplier-returns-clause-times {𝓁} : needs.direct-multiplier-returns-clause-times-goal {𝓁}
+unfolding Fast
+direct-multiplier-returns-clause-times known =
+  λ now next follows.
+    let made = known.rest-held.ensures in
+    let held = known.rest-held.result.0 in
+    let times_it = known.product-made.ensures in
+    let steered = known.steer.ensures in
+    let settled = follows_settled follows in
+    let at_product = still_settled steered.grows settled in
+    let moves = steered.moves now next follows in
+    let size = known.args.wide in
+    let holding = eqb (now.value held.full.index) 1 in
+    let offered = eqb (now.value known.args.offer.index) 1 in
+    let takes = eqb (now.value known.args.taken.index) 1 in
+    let full_fits = signal_fits known.args.circuit.new steered.sound settled held.full.index 1
+      (still_signal (extends_trans times_it.grows steered.grows) made.at.0) in
+    let taken_fits = signal_fits known.args.circuit.new steered.sound settled known.args.taken.index 1
+      (still_signal (extends_trans made.grows (extends_trans times_it.grows steered.grows))
+        known.requires.ports.1.0) in
+    let offer_fits = signal_fits known.args.circuit.new steered.sound settled known.args.offer.index 1
+      (still_signal (extends_trans made.grows (extends_trans times_it.grows steered.grows))
+        known.requires.ports.0.0) in
+    let taken_not = not_is (now.value known.args.taken.index) takes
+      (as_bit (now.value known.args.taken.index) taken_fits) in
+    let says = times_it.says now at_product in
+    let full_next = ap (λ x. eqb x 1)
+        (moves.0
+          ∙ ap (λ y. cond holding y (now.value known.args.offer.index)) taken_not
+          ∙ ap (λ y. cond holding (cond (not takes) 1 0) y)
+              (as_bit (now.value known.args.offer.index) offer_fits)
+          ∙ cond_bit holding (not takes) offered)
+      ∙ is_one (goes_held holding offered takes) in
+    let product_next = moves.1
+      ∙ ap (λ y. cond holding (now.value held.product.index) y)
+          (ap (λ x. cond offered x (now.value held.product.index)) says) in
+    ap (λ x. (x, next.value held.product.index)) full_next
+      ∙ ap (λ x. (goes_held holding offered takes, x)) product_next
+      ∙ direct_goes size (now.value held.product.index) (now.value known.args.a.index)
+          (now.value known.args.b.index) holding offered takes

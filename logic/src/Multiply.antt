@@ -359,3 +359,87 @@ runs _ _ _ _ _ _ _ begins _ zero = begins
 runs w steps offer taken first second state begins each (suc t) =
   each t ∙ ap (λ s. next_state w steps (offer t) (taken t) (first t) (second t) s)
     (runs w steps offer taken first second state begins each t)
+
+-- ---- The other architecture
+--
+-- The same handshake and the same convention over two registers instead of five: whether a product is held, and the
+-- product. A request accepted in moment `t` has its product in moment `t + 1`, whatever the width, and under
+-- sustained readiness acceptances are two clocks apart. Where the machine above spends clocks to save a
+-- multiplication, this spends a multiplication to save clocks; the two are the same specification at different
+-- prices, and that is the whole point of the selector that picks between them.
+
+abbrev pub direct_start : Bool × ℕ
+direct_start = (false, 0)
+
+abbrev pub next_direct : (w : ℕ) (offered taken : Bool) (a b : ℕ) → Bool × ℕ → Bool × ℕ
+next_direct w offered _ a b (false, product) = cond offered (true, a * b % 2 ^ w) (false, product)
+next_direct _ _ taken _ _ (true, product) = cond taken (false, product) (true, product)
+
+abbrev pub direct : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) → ℕ → Bool × ℕ
+direct _ _ _ _ _ zero = direct_start
+direct w offer taken first second (suc t) =
+  next_direct w (offer t) (taken t) (first t) (second t) (direct w offer taken first second t)
+
+-- A request accepted in moment `t` has its product in moment `t + 1`. No consumer assumption: this is availability
+-- latency, and the only latency this architecture has.
+pub direct_arrives : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t product : ℕ)
+    → direct w offer taken first second t ≡ (false, product) → offer t ≡ true
+    → direct w offer taken first second (suc t) ≡ (true, first t * second t % 2 ^ w)
+direct_arrives w offer taken first second t product is offered =
+  ap (λ s. next_direct w (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (true, first t * second t % 2 ^ w) (false, product)) offered
+
+-- A held product does not move while the consumer has not taken it.
+pub direct_held : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t product : ℕ)
+    → direct w offer taken first second t ≡ (true, product) → taken t ≡ false
+    → direct w offer taken first second (suc t) ≡ (true, product)
+direct_held w offer taken first second t product is quiet =
+  ap (λ s. next_direct w (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (false, product) (true, product)) quiet
+
+-- And it is still there after as many clocks as the consumer leaves it.
+pub direct_waits : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t j product : ℕ)
+    → direct w offer taken first second t ≡ (true, product)
+    → ((i : ℕ) → i < j → taken (t + i) ≡ false)
+    → direct w offer taken first second (t + j) ≡ (true, product)
+direct_waits w offer taken first second t zero product is _ =
+  let same : t + zero ≡ t = omega in
+  rw (same) is
+direct_waits w offer taken first second t (suc j) product is quiet =
+  let before = direct_waits w offer taken first second t j product is (λ i few. quiet i omega) in
+  let same : t + suc j ≡ suc (t + j) = omega in
+  rw (same) (direct_held w offer taken first second (t + j) product before (quiet j omega))
+
+-- Taken, it is ready for the next request at once: acceptances can be two clocks apart, which is this
+-- architecture's initiation interval under sustained readiness.
+pub direct_again : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (t product : ℕ)
+    → direct w offer taken first second t ≡ (true, product) → taken t ≡ true
+    → direct w offer taken first second (suc t) ≡ (false, product)
+direct_again w offer taken first second t product is takes =
+  ap (λ s. next_direct w (offer t) (taken t) (first t) (second t) s) is
+    ∙ ap (λ x. cond x (false, product) (true, product)) takes
+
+-- The same bridge as above: what a builder drives, said as a step of this machine.
+abbrev pub goes_held : (held offered taken : Bool) → Bool
+goes_held held offered taken = cond held (not taken) offered
+
+abbrev pub goes_product : (w product a b : ℕ) → (held offered : Bool) → ℕ
+goes_product w product a b held offered = cond held product (cond offered (a * b % 2 ^ w) product)
+
+pub direct_goes : (w product a b : ℕ) (held offered taken : Bool)
+    → (goes_held held offered taken, goes_product w product a b held offered)
+      ≡ next_direct w offered taken a b (held, product)
+direct_goes _ _ _ _ true _ true = refl
+direct_goes _ _ _ _ true _ false = refl
+direct_goes _ _ _ _ false true _ = refl
+direct_goes _ _ _ _ false false _ = refl
+
+-- And the same whole-run theorem.
+pub direct_runs : (w : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (state : ℕ → Bool × ℕ)
+    → state 0 ≡ direct_start
+    → ((t : ℕ) → state (suc t) ≡ next_direct w (offer t) (taken t) (first t) (second t) (state t))
+    → (t : ℕ) → state t ≡ direct w offer taken first second t
+direct_runs _ _ _ _ _ _ begins _ zero = begins
+direct_runs w offer taken first second state begins each (suc t) =
+  each t ∙ ap (λ s. next_direct w (offer t) (taken t) (first t) (second t) s)
+    (direct_runs w offer taken first second state begins each t)
