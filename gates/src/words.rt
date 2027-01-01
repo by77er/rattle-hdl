@@ -1,7 +1,7 @@
 //! Arithmetic on words, each given as its bits, the lowest first.
 
 use crate::netlist::Netlist;
-use hdl::expr::Shift;
+use hdl::expr::{Math, Shift, Test};
 use std::marker::Model;
 use std::vec::Vec;
 
@@ -79,7 +79,7 @@ pub fn pairwise(g: &mut Netlist, gate: Gate, a: &[usize], b: &[usize]) -> Vec<us
 }
 
 /// A number, in so many bits.
-pub fn constant(g: &Netlist, size: u32, value: u64) -> Vec<usize>
+pub fn constant(g: &Netlist, size: usize, value: u64) -> Vec<usize>
     ensures reads { gates.Reads g.now result (λ _. bits.binary size value) }
     ensures width { length result ≡ size }
 {
@@ -301,4 +301,87 @@ pub fn multiply(g: &mut Netlist, a: &[usize], b: &[usize]) -> Vec<usize>
         i += 1;
     }
     out
+}
+
+/// What two words of one width give, with that width.
+pub fn math(g: &mut Netlist, op: Math, a: &[usize], b: &[usize]) -> Vec<usize>
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures word {
+        gates.IsWord g.new result (length a.now)
+            (λ now. expr.compute op (length a.now) (bits.number (gates.levels now a.now)) (bits.number (gates.levels now b.now)))
+    }
+{
+    match op {
+        Math::Both => pairwise(g, Gate::And, a, b),
+        Math::Either => pairwise(g, Gate::Or, a, b),
+        Math::Differ => pairwise(g, Gate::Xor, a, b),
+        Math::Add => {
+            let none = g.zero();
+            add(g, a, b, none).0
+        }
+        Math::Sub => {
+            let other = invert(g, b);
+            let one = g.one();
+            add(g, a, &other, one).0
+        }
+        Math::Mul => multiply(g, a, b),
+    }
+}
+
+/// What two words of one width give as a single bit.
+pub fn test(g: &mut Netlist, op: Test, a: &[usize], b: &[usize]) -> usize
+    requires { gates.AreBits g.old a.now × gates.AreBits g.old b.now × length a.now ≡ length b.now }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result ≡ expr.holds op (bits.number (gates.levels now a.now)) (bits.number (gates.levels now b.now))
+    }
+{
+    match op {
+        Test::Equal => same(g, a, b),
+        Test::Less => {
+            let other = invert(g, b);
+            let one = g.one();
+            let (_, enough) = add(g, a, &other, one);
+            g.not(enough)
+        }
+    }
+}
+
+/// Whether an address is that of one place.
+pub fn matches(g: &mut Netlist, address: &[usize], place: u64) -> usize
+    requires { gates.AreBits g.old address.now × place < 2 ^ length address.now }
+    ensures grows { Extends g.old g.new }
+    ensures bit { gates.IsBit g.new result }
+    ensures level {
+        (now : expr.Moment) → logic.Settled g.new now →
+        gates.level now result ≡ eqb place (bits.number (gates.levels now address.now))
+    }
+{
+    let wanted = constant(g, address.len(), place);
+    same(g, &wanted, address)
+}
+
+/// The word at an address.
+pub fn pick(g: &mut Netlist, words: &[Vec<usize>], address: &[usize]) -> Vec<usize>
+    requires address { gates.AreBits g.old address.now }
+    requires words { gates.AreWords g.old (length (gates.nth words.now 0)) words.now × length words.now ≡ 2 ^ length address.now }
+    ensures grows { Extends g.old g.new }
+    ensures reads {
+        gates.Reads g.new result (λ now. gates.levels now (gates.nth words.now (bits.number (gates.levels now address.now))))
+    }
+    ensures width { length result ≡ length (gates.nth words.now 0) }
+{
+    if address.len() == 0 {
+        let mut out = Vec::new();
+        append(&mut out, &words[0]);
+        return out;
+    }
+    let top = address.len() - 1;
+    let half = words.len() / 2;
+    let low = pick(g, &words[..half], &address[..top]);
+    let high = pick(g, &words[half..], &address[..top]);
+    choose(g, address[top], &high, &low)
 }

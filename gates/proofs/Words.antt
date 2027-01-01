@@ -1,15 +1,16 @@
 from RattleGenerated.Prelude use ThisTarget
 mod Words ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bits use any, any-differs, moved-none, multiply-step, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
+from Circuits.Bits use any, any-differs, at_least, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
-from Circuits.Gates use levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, still_bit, still_bits
+from Circuits.Gates use AreBits, AreWords, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
 from Circuits.Growth use extends_refl, extends_trans, still_settled
 use Rattle.gates.crate.needs as needs
-from native.List use drop, get_elem?, length, length-append, take, take_of_length-le
+from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
+from native.Bool use eqb, ltb
 from std.Bool use Bool, cond, false, not, true, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from std.Logic use inl, inr, ◌⊎◌
 from Rattle.gates.crate.invariants use Farther
 from native.Nat use mul-zero, zero-mod
@@ -315,3 +316,151 @@ words-multiply-returns-clause-number known now settled =
   known.loop-i.invariant.6 now (rw (known.end-g) at settled)
     ∙ ap (λ l. number (levels now known.args.a.now) * number l % 2 ^ length known.args.a.now)
         (take_of_length-le _ (omega (length-levels now known.args.b.now, known.loop-i-test.is, known.len-2.ensures.value)))
+
+-- ---- math, test and matches
+
+pub words-math-returns-clause-word {𝓁} : needs.words-math-returns-clause-word-goal {𝓁}
+words-math-returns-clause-word known = elim known.match-op.branch [
+  | inl way ↦
+      let made = way.pairwise.ensures in
+      rw (way.in-Both.is, way.value-is) (reads_word made.reads made.width (λ now settled. number-and _ _ (sizes now)))
+  | inr (inl way) ↦
+      let made = way.pairwise-in-Either.ensures in
+      rw (way.in-Either.is, way.value-is) (reads_word made.reads made.width (λ now settled. number-or _ _ (sizes now)))
+  | inr (inr (inl way)) ↦
+      let made = way.pairwise-in-Differ.ensures in
+      rw (way.in-Differ.is, way.value-is) (reads_word made.reads made.width (λ now settled. number-xor _ _ (sizes now)))
+  | inr (inr (inr (inl way))) ↦
+      let made = way.add.ensures in
+      rw (way.in-Add.is, way.value-is) (reads_word made.reads made.width
+        (λ now settled. rw (way.zero-none.ensures.level now (still_settled made.grows settled))
+          (number-add _ _ (sizes now) ∙ ap (λ n. (number (levels now known.args.a.now) + number (levels now known.args.b.now)) % 2 ^ n) (length-levels now known.args.a.now))))
+  | inr (inr (inr (inr (inl way)))) ↦
+      let made = way.add-in-Sub.ensures in
+      let all : way.deref.result.now ≡ way.invert-other.result = way.deref.ensures.value in
+      rw (way.in-Sub.is, way.value-is) (reads_word made.reads made.width
+        (λ now settled.
+          let before = still_settled made.grows settled in
+          rw (way.one-one.ensures.level now before, all, reads_say way.invert-other.ensures.reads before)
+            (number-sub _ _ (sizes now) ∙ ap (λ n. (number (levels now known.args.a.now) + (2 ^ n - number (levels now known.args.b.now))) % 2 ^ n) (length-levels now known.args.a.now))))
+  | inr (inr (inr (inr (inr way)))) ↦
+      let made = way.multiply.ensures in
+      rw (way.in-Mul.is, way.value-is) (is_word made.bits.0 made.bits.1 made.number)
+]
+  where
+    sizes : (now : Moment) → length (levels now known.args.a.now) ≡ length (levels now known.args.b.now)
+    sizes now = length-levels now _ ∙ known.requires.2 ∙ sym (length-levels now _)
+
+pub words-test-returns-clause-level {𝓁} : needs.words-test-returns-clause-level-goal {𝓁}
+words-test-returns-clause-level known now settled = elim known.match-op.branch [
+  | inl way ↦ rw (way.in-Equal.is, way.value-is) (way.same.ensures.level now settled)
+  | inr way ↦
+      let made = way.add-enough.ensures in
+      let middle = still_settled way.not.ensures.grows settled in
+      let before = still_settled made.grows middle in
+      let all : way.deref.result.now ≡ way.invert-other.result = way.deref.ensures.value in
+      rw (way.in-Less.is, way.value-is, way.not.ensures.level now settled, made.level now middle, way.one-one.ensures.level now before, all,
+          reads_say way.invert-other.ensures.reads before, at_least (levels now known.args.a.now) (levels now known.args.b.now) (length-levels now _ ∙ known.requires.2 ∙ sym (length-levels now _)))
+        (twice (ltb (number (levels now known.args.a.now)) (number (levels now known.args.b.now))))
+]
+  where
+    twice : (b : Bool) → not (not b) ≡ b
+    twice true = refl
+    twice false = refl
+
+pub words-matches-returns-clause-level {𝓁} : needs.words-matches-returns-clause-level-goal {𝓁}
+words-matches-returns-clause-level known now settled =
+  known.same.ensures.level now settled
+    ∙ ap (λ n. eqb n (number (levels now known.args.address.now))) (ap (λ l. number (levels now l)) (known.deref.ensures.value)
+      ∙ ap number (reads_say known.constant-wanted.ensures.reads (still_settled known.same.ensures.grows settled))
+      ∙ number-binary _ _ (rw (known.len.ensures.value) known.requires.1))
+
+-- ---- pick
+
+pub words-pick-returns-then-len-eq0-clause-grows {𝓁} : needs.words-pick-returns-then-len-eq0-clause-grows-goal {𝓁}
+words-pick-returns-then-len-eq0-clause-grows known = rw (known.end-g) (extends_refl _)
+
+pub words-pick-returns-then-len-eq0-clause-reads {𝓁} : needs.words-pick-returns-then-len-eq0-clause-reads-goal {𝓁}
+words-pick-returns-then-len-eq0-clause-reads known =
+  let first : nth known.args.words.now 0 ≡ known.element-words.value = nth_is known.args.words.now 0 known.element-words.value known.element-words.is in
+  rw (known.end-g, known.append.ensures.value, known.new-out.ensures.value, known.deref.ensures.value)
+    (reads_of (subst (AreBits known.args.g.old) first (words-nth 0 known.args.words.now (rw (known.requires.words.1) positive) known.requires.words.0).0)
+      (λ now settled. ap (levels now) (sym (ap (nth known.args.words.now) (empty_address now known.args.address.now (sym (known.len.ensures.value) ∙ known.if-len-eq0.is)) ∙ first))))
+  where
+    positive : {n : ℕ} → 0 < 2 ^ n
+    positive = omega
+
+half_is : {n n' n'' w w' top half : ℕ} → n' ≡ n → (n'' ≡ 0 → ⊥) → n'' ≡ n → w ≡ 2 ^ n → top ≡ n' - 1 → half ≡ w' / 2 → w' ≡ w → (half ≡ 2 ^ top) × (n ≡ suc top) × (0 < half) × (half < w) × (w ≡ half + half)
+half_is {n = zero} a b c d e f g = absurd omega
+half_is {n = suc n} {w = w} {top = top} {half = half} a b c d e f g = (half_of, omega, omega (half_of), omega (half_of, twice, d), omega (half_of, twice, d))
+  where
+    top_is : top ≡ n
+    top_is = omega
+    twice : 2 ^ suc n ≡ 2 ^ top + 2 ^ top
+    twice = rw (top_is) omega
+    half_of : half ≡ 2 ^ top
+    half_of = omega (f, g, d, twice)
+
+pub words-pick-pick-low-requires-clause-address {𝓁} : needs.words-pick-pick-low-requires-clause-address-goal {𝓁}
+words-pick-pick-low-requires-clause-address known =
+  let cut : known.index-2.result.now ≡ take known.top.result known.args.address.now = grind in
+  rw (cut) (bits-take _ _ known.requires.address)
+
+pub words-pick-pick-low-requires-clause-words {𝓁} : needs.words-pick-pick-low-requires-clause-words-goal {𝓁}
+words-pick-pick-low-requires-clause-words known =
+  let (half, size, any, few, both) = half_is (known.len-2.ensures.value) (known.if-len-eq0.is) (known.len.ensures.value) known.requires.words.1 known.top.is (known.half.is) known.len-3.ensures.value in
+  let cut : known.index-2.result.now ≡ take known.top.result known.args.address.now = grind in
+  let cut' : known.index.result.now ≡ take known.half.result known.args.words.now = grind in
+  rw (cut, cut') ((low_words _ _ any few known.requires.words.0).0, length-take_of_le known.half.result known.args.words.now (omega (few)) ∙ half ∙ ap (λ n. 2 ^ n) (sym (length-take_of_le known.top.result known.args.address.now (omega (size)))))
+
+pub words-pick-pick-high-requires-clause-address {𝓁} : needs.words-pick-pick-high-requires-clause-address-goal {𝓁}
+words-pick-pick-high-requires-clause-address known =
+  let cut : known.index-4.result.now ≡ take known.top.result known.args.address.now = grind in
+  rw (cut) (still_bits known.pick-low.ensures.grows (bits-take _ _ known.requires.address))
+
+other : {w half n : ℕ} → half ≡ n → w ≡ half + half → w - half ≡ n
+other a b = omega
+
+pub words-pick-pick-high-requires-clause-words {𝓁} : needs.words-pick-pick-high-requires-clause-words-goal {𝓁}
+words-pick-pick-high-requires-clause-words known =
+  let (half, size, any, few, both) = half_is (known.len-2.ensures.value) (known.if-len-eq0.is) (known.len.ensures.value) known.requires.words.1 known.top.is (known.half.is) known.len-3.ensures.value in
+  let cut : known.index-4.result.now ≡ take known.top.result known.args.address.now = grind in
+  let cut' : known.index-3.result.now ≡ drop known.half.result known.args.words.now = grind in
+  rw (cut, cut') (still_words _ known.pick-low.ensures.grows (high_words _ _ any few known.requires.words.0).0, length-drop known.half.result known.args.words.now ∙ other half both ∙ ap (λ n. 2 ^ n) (sym (length-take_of_le known.top.result known.args.address.now (omega (size)))))
+
+pub words-pick-choose-requires {𝓁} : needs.words-pick-choose-requires-goal {𝓁}
+words-pick-choose-requires known =
+  let (half, size, any, few, both) = half_is (known.len-2.ensures.value) (known.if-len-eq0.is) (known.len.ensures.value) known.requires.words.1 known.top.is (known.half.is) known.len-3.ensures.value in
+  let b : known.index.result.now ≡ take known.half.result known.args.words.now = grind in
+  let d : known.index-3.result.now ≡ drop known.half.result known.args.words.now = grind in
+  let low : length known.pick-low.result ≡ length (nth known.args.words.now 0)
+    = known.pick-low.ensures.width ∙ rw (b) ((low_words _ _ any few known.requires.words.0).1) in
+  let high : length known.pick-high.result ≡ length (nth known.args.words.now 0)
+    = known.pick-high.ensures.width ∙ rw (d) ((high_words _ _ any few known.requires.words.0).1) in
+  rw (known.deref-2.ensures.value, known.deref-3.ensures.value)
+    (bits-at known.args.address.now known.top.result _ (still_bits (extends_trans known.pick-low.ensures.grows known.pick-high.ensures.grows) known.requires.address) known.element-address.is,
+     reads_bits known.pick-high.ensures.reads, still_bits known.pick-high.ensures.grows (reads_bits known.pick-low.ensures.reads), high ∙ sym low)
+
+pub words-pick-returns-clause-reads {𝓁} : needs.words-pick-returns-clause-reads-goal {𝓁}
+words-pick-returns-clause-reads known =
+  let (half, size, any, few, both) = half_is (known.len-2.ensures.value) (known.if-len-eq0.is) (known.len.ensures.value) known.requires.words.1 known.top.is (known.half.is) known.len-3.ensures.value in
+  let a : known.index-2.result.now ≡ take known.top.result known.args.address.now = grind in
+  let b : known.index.result.now ≡ take known.half.result known.args.words.now = grind in
+  let c : known.index-4.result.now ≡ take known.top.result known.args.address.now = grind in
+  let d : known.index-3.result.now ≡ drop known.half.result known.args.words.now = grind in
+  let low = rw (a, b, half) at known.pick-low.ensures.reads in
+  let high = rw (c, d, half) at known.pick-high.ensures.reads in
+  reads_of (reads_bits known.choose.ensures.reads) (λ now settled.
+    let middle = still_settled known.choose.ensures.grows settled in
+    reads_say known.choose.ensures.reads settled
+      ∙ rw (known.deref-2.ensures.value, known.deref-3.ensures.value, reads_say high middle, reads_say low (still_settled known.pick-high.ensures.grows middle)) refl
+      ∙ pick-step now known.args.words.now known.args.address.now known.top.result known.element-address.value size known.element-address.is)
+
+pub words-pick-returns-clause-width {𝓁} : needs.words-pick-returns-clause-width-goal {𝓁}
+words-pick-returns-clause-width known =
+  let (half, size, any, few, both) = half_is (known.len-2.ensures.value) (known.if-len-eq0.is) (known.len.ensures.value) known.requires.words.1 known.top.is (known.half.is) known.len-3.ensures.value in
+  let b : known.index.result.now ≡ take known.half.result known.args.words.now = grind in
+  let d : known.index-3.result.now ≡ drop known.half.result known.args.words.now = grind in
+  let high : length known.pick-high.result ≡ length (nth known.args.words.now 0)
+    = known.pick-high.ensures.width ∙ rw (d) ((high_words _ _ any few known.requires.words.0).1) in
+  known.choose.ensures.width ∙ ap length (known.deref-2.ensures.value) ∙ high

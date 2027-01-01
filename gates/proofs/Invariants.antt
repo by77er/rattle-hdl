@@ -2,7 +2,7 @@ from RattleGenerated.Prelude use ThisTarget
 mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bits use any, binary, last_carry, not_bits, nothing, number, ripple, zip_bits
-from Circuits.Circuit use Settled
+from Circuits.Circuit use Circuit, Settled
 from Circuits.Expr use Moment, moved
 from Circuits.Gates use AreBits, IsBit, Part, level, levels
 from Circuits.Growth use Extends
@@ -10,8 +10,9 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^�
 from Rattle.gates.crate.given use words-add-given, words-append-given, words-multiply-given, words-shift-given, words-zeros-given, words-any-given, words-choose-given, words-constant-given, words-invert-given, words-pairwise-given
 from native.List use drop, length, take
 from std.Bool use cond, false, not, ◌||◌
-from std.List use ◌++◌
+from std.List use List, ◌++◌
 from std.Logic use ◌⊎◌
+from RattleOwnership.References use MutValue, RefValue
 from std.Path use ◌≡◌
 
 -- How far the next bit of a shift moves a word of so many bits: its power of two, or all the way.
@@ -96,3 +97,6 @@ words-multiply = record {
         number (levels m now.out) ≡ number (levels m now.a.now) * number (take now.i (levels m now.b.now)) % 2 ^ length now.a.now);
   loop-i-measure = λ now. length now.b - now.i;
 }
+
+abbrev pub words-pick-size : MutValue Circuit → RefValue (List (List ℕ)) → RefValue (List ℕ) → ℕ
+words-pick-size _ _ address = length address.now

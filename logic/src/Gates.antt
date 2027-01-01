@@ -1,6 +1,6 @@
 -- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
 
-from Circuits.Bits use bit, nothing, number, slid, xor
+from Circuits.Bits use bit, nothing, number, number-next, number_fits, slid, xor
 from Circuits.Bounds use signal_fits
 from Circuits.Circuit use
     Circuit, Follows, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
@@ -9,7 +9,7 @@ from Circuits.Expr use
 from Circuits.Growth use Extends, old_or_last, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use drop, drop_of_length-le, get_elem?, length, take
+from native.List use drop, drop_of_length-le, get_elem?, length, length-take_of_le, take, take_of_length-le
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -281,3 +281,136 @@ pub levels-at : (now : Moment) (a : List ℕ) (k i : ℕ) → get_elem? a k ≡ 
 levels-at now [] k i e = absurd grind
 levels-at now (x ∷ a) zero i e = ap (λ y. some (level now y)) (some-injective _ _ e)
 levels-at now (x ∷ a) (suc k) i e = levels-at now a k i e
+
+-- ---- Words
+
+-- The bits of a word, lowest first, and the number that they always stand for.
+unfoldable pub IsWord : Circuit → List ℕ → (bits : ℕ) → (Moment → ℕ) → Type 0
+IsWord c ids bits value = AreBits c ids × (length ids ≡ bits) × ((now : Moment) → Settled c now → number (levels now ids) ≡ value now)
+
+pub is_word : {c : Circuit} {ids : List ℕ} {bits : ℕ} {value : Moment → ℕ}
+  → AreBits c ids → length ids ≡ bits → ((now : Moment) → Settled c now → number (levels now ids) ≡ value now) → IsWord c ids bits value
+unfolding IsWord
+is_word a b c = (a, b, c)
+
+pub word_bits : {c : Circuit} {ids : List ℕ} {bits : ℕ} {value : Moment → ℕ} → IsWord c ids bits value → AreBits c ids
+unfolding IsWord
+word_bits (a, _, _) = a
+
+pub word_width : {c : Circuit} {ids : List ℕ} {bits : ℕ} {value : Moment → ℕ} → IsWord c ids bits value → length ids ≡ bits
+unfolding IsWord
+word_width (_, b, _) = b
+
+pub word_says : {c : Circuit} {ids : List ℕ} {bits : ℕ} {value : Moment → ℕ} {now : Moment}
+  → IsWord c ids bits value → Settled c now → number (levels now ids) ≡ value now
+unfolding IsWord
+word_says (_, _, c) settled = c _ settled
+
+pub still_word : {old new : Circuit} {ids : List ℕ} {bits : ℕ} {value : Moment → ℕ} → Extends old new → IsWord old ids bits value → IsWord new ids bits value
+unfolding IsWord
+still_word more (a, b, c) = (still_bits more a, b, λ now settled. c now (still_settled more settled))
+
+-- Words of one width.
+abbrev pub AreWords : Circuit → (bits : ℕ) → List (List ℕ) → Type 0
+AreWords _ _ [] = Unit {0}
+AreWords c bits (w ∷ rest) = AreBits c w × (length w ≡ bits) × AreWords c bits rest
+
+pub still_words : {old new : Circuit} {bits : ℕ} (words : List (List ℕ)) → Extends old new → AreWords old bits words → AreWords new bits words
+still_words [] _ _ = tt
+still_words (w ∷ rest) more (a, b, c) = (still_bits more a, b, still_words rest more c)
+
+pub words-take : {c : Circuit} {bits : ℕ} (n : ℕ) (words : List (List ℕ)) → AreWords c bits words → AreWords c bits (take n words)
+words-take zero words _ = tt
+words-take (suc n) [] _ = tt
+words-take (suc n) (w ∷ rest) (a, b, c) = (a, b, words-take n rest c)
+
+pub words-drop : {c : Circuit} {bits : ℕ} (n : ℕ) (words : List (List ℕ)) → AreWords c bits words → AreWords c bits (drop n words)
+words-drop zero words h = h
+words-drop (suc n) [] _ = tt
+words-drop (suc n) (w ∷ rest) (_, _, c) = words-drop n rest c
+
+pub words-nth : {c : Circuit} {bits : ℕ} (p : ℕ) (words : List (List ℕ)) → p < length words → AreWords c bits words → AreBits c (nth words p) × (length (nth words p) ≡ bits)
+words-nth p [] h _ = absurd omega
+words-nth zero (w ∷ rest) _ (a, b, _) = (a, b)
+words-nth (suc p) (w ∷ rest) h (_, _, c) = words-nth p rest omega c
+
+pub nth-take : (n p : ℕ) (words : List (List ℕ)) → p < n → nth (take n words) p ≡ nth words p
+nth-take zero p words h = absurd omega
+nth-take (suc n) p [] h = refl
+nth-take (suc n) zero (w ∷ rest) h = refl
+nth-take (suc n) (suc p) (w ∷ rest) h = nth-take n p rest omega
+
+pub nth-drop : (n p : ℕ) (words : List (List ℕ)) → nth (drop n words) p ≡ nth words (n + p)
+nth-drop zero p words = ap (λ n. nth words n) omega
+nth-drop (suc n) p [] = refl
+nth-drop (suc n) p (w ∷ rest) = nth-drop n p rest ∙ ap (nth (w ∷ rest)) further
+  where
+    further : suc (n + p) ≡ suc n + p
+    further = omega
+
+pub reads_word : {c : Circuit} {ids : List ℕ} {bits : ℕ} {whole : Moment → List Bool} {value : Moment → ℕ}
+  → Reads c ids whole → length ids ≡ bits → ((now : Moment) → Settled c now → number (whole now) ≡ value now) → IsWord c ids bits value
+unfolding Reads IsWord
+reads_word (are, says) size is = (are, size, λ now settled. ap number (says now settled) ∙ is now settled)
+
+pub words-first : {c : Circuit} (bits : ℕ) (words : List (List ℕ)) → AreWords c (length (nth words 0)) words → (p : ℕ) → p < length words
+  → length (nth words p) ≡ length (nth words 0)
+words-first bits words h p few = (words-nth p words few h).1
+
+pub nth_is : (words : List (List ℕ)) (p : ℕ) (w : List ℕ) → get_elem? words p ≡ some w → nth words p ≡ w
+nth_is [] p w e = absurd grind
+nth_is (x ∷ words) zero w e = some-injective _ _ e
+nth_is (x ∷ words) (suc p) w e = nth_is words p w e
+
+-- The top bit of an address says which half of the words it is in.
+pub pick-step : (now : Moment) (words : List (List ℕ)) (a : List ℕ) (top x : ℕ) → length a ≡ suc top → get_elem? a top ≡ some x
+  → cond (level now x) (levels now (nth (drop (2 ^ top) words) (number (levels now (take top a)))))
+      (levels now (nth (take (2 ^ top) words) (number (levels now (take top a)))))
+    ≡ levels now (nth words (number (levels now a)))
+pick-step now words a top x size at = halves (level now x) refl
+  where
+    low_part : ℕ
+    low_part = number (levels now (take top a))
+    few : low_part < 2 ^ top
+    few = subst (λ n. low_part < 2 ^ n) (length-levels now (take top a) ∙ length-take_of_le top a omega) (number_fits (levels now (take top a)))
+    whole : number (levels now a) ≡ low_part + bit (level now x) * 2 ^ top
+    whole = ap number (sym (take_of_length-le (levels now a) omega_size)) ∙ number-next (levels now a) top (level now x) (levels-at now a top x at)
+        ∙ ap (λ l. number l + bit (level now x) * 2 ^ top) (sym (levels-take now top a))
+      where
+        omega_size : length (levels now a) ≤ suc top
+        omega_size = omega (length-levels now a, size)
+    halves : (b : Bool) → level now x ≡ b
+      → cond b (levels now (nth (drop (2 ^ top) words) low_part)) (levels now (nth (take (2 ^ top) words) low_part)) ≡ levels now (nth words (number (levels now a)))
+    halves true is = ap (levels now) (nth-drop (2 ^ top) low_part words ∙ ap (nth words) high)
+      where
+        high : 2 ^ top + low_part ≡ number (levels now a)
+        high = omega (rw (is) at whole)
+    halves false is = ap (levels now) (nth-take (2 ^ top) low_part words few ∙ ap (nth words) lower)
+      where
+        lower : low_part ≡ number (levels now a)
+        lower = omega (rw (is) at whole)
+
+pub empty_address : (now : Moment) (a : List ℕ) → length a ≡ 0 → number (levels now a) ≡ 0
+empty_address now [] _ = refl
+empty_address now (_ ∷ _) e = absurd omega
+
+pub reads_of : {c : Circuit} {ids : List ℕ} {whole : Moment → List Bool} → AreBits c ids → ((now : Moment) → Settled c now → levels now ids ≡ whole now) → Reads c ids whole
+unfolding Reads
+reads_of bits says = (bits, says)
+
+-- Half of the words still have one width, that of the first of them.
+pub low_words : {c : Circuit} (half : ℕ) (words : List (List ℕ)) → 0 < half → half < length words → AreWords c (length (nth words 0)) words
+  → AreWords c (length (nth (take half words) 0)) (take half words) × (length (nth (take half words) 0) ≡ length (nth words 0))
+low_words {c} half words any few h =
+  let same : length (nth (take half words) 0) ≡ length (nth words 0) = ap length (nth-take half 0 words any) in
+  (subst (λ n. AreWords c n (take half words)) (sym same) (words-take half words h), same)
+
+pub high_words : {c : Circuit} (half : ℕ) (words : List (List ℕ)) → 0 < half → half < length words → AreWords c (length (nth words 0)) words
+  → AreWords c (length (nth (drop half words) 0)) (drop half words) × (length (nth (drop half words) 0) ≡ length (nth words 0))
+high_words {c} half words any few h =
+  let same : length (nth (drop half words) 0) ≡ length (nth words 0)
+    = ap length (nth-drop half 0 words ∙ ap (nth words) whole) ∙ (words-nth half words few h).1 in
+  (subst (λ n. AreWords c n (drop half words)) (sym same) (words-drop half words h), same)
+  where
+    whole : half + 0 ≡ half
+    whole = omega
