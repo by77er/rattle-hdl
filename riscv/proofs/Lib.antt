@@ -13,7 +13,7 @@ from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
 use Circuits.Circuit as logic
 use Circuits.Expr as expr
 use Circuits.Risc as risc
-from Circuits.Risc use arith_choice, bit_test, bit_untest, cond_and, cond_bit, cond_not, cond_or
+from Circuits.Risc use arith_choice, bit_test, bit_untest, cond_and, gate_test, cond_bit, cond_not, cond_or
 from std.Bool use Bool, cond, false, true
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌

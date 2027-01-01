@@ -1,15 +1,16 @@
 -- What the core's parts say about the words they carry, and what its state means as a machine.
 
-from Circuits.Circuit use Circuit, Follows, IsMemory, Settled, signal_bits
+from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, Settled, signal_bits
 from Circuits.Expr use Moment, meaning
-from Circuits.Risc use State, opcode, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
+from Circuits.Risc use State, address_from, alt, arith, step, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
+    opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Signal
-from Rattle.riscv.types use core-Base, core-Kinds, core-Works, decode-Fields
+from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.Option use some
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- A signal of that many bits is in the circuit.
@@ -65,18 +66,79 @@ pub record HasKinds (c : Circuit) (k : core-Kinds) : Type 0 where
   pub branch : Has c k.branch 1
   pub jal : Has c k.jal 1
   pub jalr : Has c k.jalr 1
+-- What the core's registers and memories still lack is theirs to fill, and nothing else has filled it.
+pub record HasEnds (c : Circuit) (b : core-Base) (e : core-Ends) (places : ℕ) : Type 0 where
+  pub pc : IsRegisterOn c e.pc.index none 32
+  pub pc_index : e.pc.index ≡ b.pc.index
+  pub pc_bits : e.pc.bits ≡ 32
+  pub ir : IsRegisterOn c e.ir.index none 32
+  pub ir_index : e.ir.index ≡ b.ir.index
+  pub ir_bits : e.ir.bits ≡ 32
+  pub valid : IsRegisterOn c e.valid.index none 1
+  pub valid_index : e.valid.index ≡ b.valid.index
+  pub valid_bits : e.valid.bits ≡ 1
+  pub waiting : IsRegisterOn c e.waiting.index none 1
+  pub waiting_index : e.waiting.index ≡ b.waiting.index
+  pub waiting_bits : e.waiting.bits ≡ 1
+  pub held : IsRegisterOn c e.held.index none 32
+  pub held_index : e.held.index ≡ b.held.index
+  pub held_bits : e.held.bits ≡ 32
+  pub regs : IsMemoryOn c e.regs.index none 32 5
+  pub regs_index : e.regs.index ≡ b.regs.index
+  pub regs_bits : e.regs.bits ≡ 32
+  pub regs_places : e.regs.places ≡ 5
+  pub ram : IsMemoryOn c e.ram.index none 32 places
+  pub ram_index : e.ram.index ≡ b.ram.index
+  pub ram_bits : e.ram.bits ≡ 32
+  pub ram_places : e.ram.places ≡ places
+
+-- Where the core is on the next clock: where the instruction says, once it commits.
+abbrev pub going : Moment → core-Base → core-Works → ℕ
+going now b w = cond (eqb (now.value w.go.index) 1) (now.value w.place.index) (now.value b.pc.index)
+
+-- What the clock's edge leaves behind.
+pub record Moved (now next : Moment) (b : core-Base) (f : decode-Fields) (k : core-Kinds) (w : core-Works)
+    (places : ℕ) : Type 0 where
+  pub valid : next.value b.valid.index ≡ 1
+  pub waiting : next.value b.waiting.index ≡ now.value w.stall.index
+  pub pc : next.value b.pc.index ≡ going now b w
+  pub ir : next.value b.ir.index
+      ≡ cond (eqb (now.value w.fetch.index) 1)
+        (now.word b.ram.index (going now b w / 4 % 2 ^ places)) (now.value b.ir.index)
+  pub held : next.value b.held.index ≡ now.word b.ram.index (now.value w.address.index / 4 % 2 ^ places)
+  pub regs : (i : ℕ) → next.word b.regs.index i
+      ≡ cond (eqb (now.value w.go.index) 1 && eqb (now.value w.writes.index) 1 && eqb i (now.value f.rd.index))
+        (now.value w.result.index) (now.word b.regs.index i)
+  pub ram : (a : ℕ) → next.word b.ram.index a
+      ≡ cond (eqb (now.value w.go.index) 1 && eqb (now.value k.store.index) 1
+          && eqb a (now.value w.address.index / 4 % 2 ^ places))
+        (now.value w.written.index) (now.word b.ram.index a)
+
+-- What each field wire says about the instruction word.
+pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
+  pub opcode : now.value f.opcode.index ≡ opcode w
+  pub rd : now.value f.rd.index ≡ rd w
+  pub funct3 : now.value f.funct3.index ≡ funct3 w
+  pub rs1 : now.value f.rs1.index ≡ rs1 w
+  pub rs2 : now.value f.rs2.index ≡ rs2 w
+  pub alt : now.value f.alt.index ≡ alt w
+  pub imm_i : now.value f.imm_i.index ≡ imm_i w
+  pub imm_s : now.value f.imm_s.index ≡ imm_s w
+  pub imm_b : now.value f.imm_b.index ≡ imm_b w
+  pub imm_u : now.value f.imm_u.index ≡ imm_u w
+  pub imm_j : now.value f.imm_j.index ≡ imm_j w
+
 -- What each of those tests says about the opcode.
-abbrev pub KindsShow : Moment → core-Kinds → ℕ → Type 0
-KindsShow now k code =
-  (now.value k.reg.index ≡ cond (eqb code op_reg) 1 0)
-  × (now.value k.imm.index ≡ cond (eqb code op_imm) 1 0)
-  × (now.value k.lui.index ≡ cond (eqb code op_lui) 1 0)
-  × (now.value k.auipc.index ≡ cond (eqb code op_auipc) 1 0)
-  × (now.value k.load.index ≡ cond (eqb code op_load) 1 0)
-  × (now.value k.store.index ≡ cond (eqb code op_store) 1 0)
-  × (now.value k.branch.index ≡ cond (eqb code op_branch) 1 0)
-  × (now.value k.jal.index ≡ cond (eqb code op_jal) 1 0)
-  × (now.value k.jalr.index ≡ cond (eqb code op_jalr) 1 0)
+pub record KindsShow (now : Moment) (k : core-Kinds) (code : ℕ) : Type 0 where
+  pub reg : now.value k.reg.index ≡ cond (eqb code op_reg) 1 0
+  pub imm : now.value k.imm.index ≡ cond (eqb code op_imm) 1 0
+  pub lui : now.value k.lui.index ≡ cond (eqb code op_lui) 1 0
+  pub auipc : now.value k.auipc.index ≡ cond (eqb code op_auipc) 1 0
+  pub load : now.value k.load.index ≡ cond (eqb code op_load) 1 0
+  pub store : now.value k.store.index ≡ cond (eqb code op_store) 1 0
+  pub branch : now.value k.branch.index ≡ cond (eqb code op_branch) 1 0
+  pub jal : now.value k.jal.index ≡ cond (eqb code op_jal) 1 0
+  pub jalr : now.value k.jalr.index ≡ cond (eqb code op_jalr) 1 0
 
 -- Whether this clock is the first of a load or a store, which the core spends waiting for the memory.
 abbrev pub stalls : (w valid waiting : ℕ) → Bool
@@ -101,3 +163,92 @@ pub record HasWorks (c : Circuit) (w : core-Works) : Type 0 where
   pub fetch : Has c w.fetch 1
   pub writes : Has c w.writes 1
   pub written : Has c w.written 32
+
+-- The instruction the core is running, and the words its two registers hold.
+abbrev pub instruction : Moment → core-Base → ℕ
+instruction now b = now.value b.ir.index
+
+abbrev pub first_of : Moment → core-Base → ℕ
+first_of now b = now.word b.regs.index (rs1 (instruction now b))
+
+abbrev pub second_of : Moment → core-Base → ℕ
+second_of now b = now.word b.regs.index (rs2 (instruction now b))
+
+-- What the arithmetic of the instruction works out, whichever of its two forms it takes: one adder and one shifter
+-- serve both, since the opcode says which operands to take before the arithmetic rather than after it.
+abbrev pub worked : Moment → core-Base → (first second : ℕ) → ℕ
+worked now b first second =
+  cond (eqb (opcode (instruction now b)) op_reg)
+    (arith (funct3 (instruction now b)) (alt (instruction now b)) first second)
+    (arith (funct3 (instruction now b))
+      (cond (eqb (funct3 (instruction now b)) 5) (alt (instruction now b)) 0) first (imm_i (instruction now b)))
+
+-- What every wire of one clock's work carries, by what the instruction means.
+pub record WorksShow (now : Moment) (b : core-Base) (w : core-Works) : Type 0 where
+  pub address : now.value w.address.index ≡ address_from (instruction now b) (first_of now b)
+  pub result : now.value w.result.index
+      ≡ result_from (instruction now b) (now.value b.pc.index) (first_of now b) (second_of now b)
+        (now.value b.held.index)
+  pub place : now.value w.place.index
+      ≡ next_from (instruction now b) (now.value b.pc.index) (first_of now b) (second_of now b)
+  pub stall : now.value w.stall.index
+      ≡ cond (stalls (instruction now b) (now.value b.valid.index) (now.value b.waiting.index)) 1 0
+  pub go : now.value w.go.index
+      ≡ cond (commits (instruction now b) (now.value b.valid.index) (now.value b.waiting.index)) 1 0
+  pub fetch : now.value w.fetch.index
+      ≡ cond (fetches (instruction now b) (now.value b.valid.index) (now.value b.waiting.index)) 1 0
+  pub writes : now.value w.writes.index ≡ cond (writes (instruction now b)) 1 0
+  pub written : now.value w.written.index
+      ≡ put (store_strobe (funct3 (instruction now b)) (now.value w.address.index))
+        (store_value (funct3 (instruction now b)) (second_of now b)) (now.value b.held.index)
+
+-- The machine the core stands for at that moment: where it is, what its register file holds and what its memory
+-- holds. What register 0 holds does not matter, since every reading of it gives 0.
+abbrev pub before : Moment → core-Base → State
+before now b = machine now b.regs.index b.ram.index (now.value b.pc.index)
+
+-- The core is in step with that machine: register 0 holds 0, the instruction it is running is the one at its own
+-- place, and a load or a store waiting for the memory has the word it asked for.
+pub record InStep (b : core-Base) (places : ℕ) (now : Moment) : Type 0 where
+  pub zero : now.word b.regs.index 0 ≡ 0
+  pub ir : eqb (now.value b.valid.index) 0 ≡ false →
+      now.value b.ir.index ≡ now.word b.ram.index (now.value b.pc.index / 4 % 2 ^ places)
+  pub held : eqb (now.value b.waiting.index) 0 ≡ false →
+      now.value b.held.index
+        ≡ now.word b.ram.index (address_from (instruction now b) (first_of now b) / 4 % 2 ^ places)
+  pub ready : eqb (now.value b.waiting.index) 0 ≡ false → now.value b.valid.index ≡ 1
+
+-- Everything this instruction touches is inside the memory, and, if it is a store, it does not write the word that
+-- the core reads next. The standard says as much: writing the instruction stream needs a FENCE.I, which RV32I
+-- leaves to the machine, and this core does not have one.
+pub record Inside (b : core-Base) (places : ℕ) (now : Moment) : Type 0 where
+  pub place : now.value b.pc.index / 4 < 2 ^ places
+  pub next_place :
+      next_from (instruction now b) (now.value b.pc.index) (first_of now b) (second_of now b) / 4 < 2 ^ places
+  pub touches : touches (instruction now b) ≡ true →
+      address_from (instruction now b) (first_of now b) / 4 < 2 ^ places
+  pub apart : eqb (opcode (instruction now b)) op_store ≡ true →
+      eqb (next_from (instruction now b) (now.value b.pc.index) (first_of now b) (second_of now b) / 4)
+        (address_from (instruction now b) (first_of now b) / 4) ≡ false
+
+-- The clock commits the instruction: the machine moves by one instruction, everything at once.
+pub record Stepped (b : core-Base) (now next : Moment) : Type 0 where
+  pub place : next.value b.pc.index ≡ (step (before now b)).pc
+  pub regs : (i : ℕ) → next.word b.regs.index i ≡ (step (before now b)).reg i
+  pub memory : (a : ℕ) → next.word b.ram.index a ≡ (step (before now b)).memory a
+
+-- The clock does not commit: the machine is where it was, with what it had.
+pub record Kept (b : core-Base) (now next : Moment) : Type 0 where
+  pub place : next.value b.pc.index ≡ now.value b.pc.index
+  pub regs : (i : ℕ) → next.word b.regs.index i ≡ now.word b.regs.index i
+  pub memory : (a : ℕ) → next.word b.ram.index a ≡ now.word b.ram.index a
+
+-- What one clock of the core does, and that it keeps going: it commits an instruction, or the clock after it does.
+pub record Runs (b : core-Base) (w : core-Works) (places : ℕ) (now next : Moment) : Type 0 where
+  pub steps : now.value w.go.index ≡ 1 → Stepped b now next
+  pub keeps : now.value w.go.index ≡ 0 → Kept b now next
+  pub in_step : InStep b places next
+  pub waited : eqb (now.value b.waiting.index) 0 ≡ false → now.value w.go.index ≡ 1
+  pub running : next.value b.valid.index ≡ 1
+  pub soon : now.value w.go.index ≡ 0 → now.value b.valid.index ≡ 1 → next.value b.waiting.index ≡ 1
+  pub shows : WorksShow now b w

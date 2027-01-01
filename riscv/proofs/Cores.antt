@@ -4,12 +4,23 @@ mod Cores ⦃this_target : ThisTarget⦄ where
 use Rattle.riscv.crate.needs as needs
 
 from Circuits.Circuit use Circuit
-from Circuits.Growth use Extends, extends_trans, still_made, still_memory, still_signal
+from Circuits.Expr use Moment
+from Circuits.Growth use Extends, extends_trans, follows_settled, still_follows, still_made, still_memory,
+    still_settled, still_signal
+from Circuits.Risc use and_left, and_right, and_right_false, arith_choice, bit_of, bit_test, bit_untest,
+    cond_bit, cond_one, cond_same, cond_swap, cond_zero, fetched, gate_test, halved, not_false, not_true,
+    opcode, or_left_false, or_right_false, or_true, rd, rs1, rs2, step, stores, value_of, when_load,
+    when_store_at, writes_not_zero
+use Circuits.Risc as risc
+from native.Bool use eqb
+from native.Bool use eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt, mod-lt
 from Rattle.hdl.types use circuit-Signal
-from Rattle.riscv.types use core-Base, core-Kinds, decode-Fields
+from Rattle.riscv.types use core-Base, core-Kinds, core-Works, decode-Fields
 use Rattle.riscv.specs as specs
-from Prim.Native.Nat use ℕ
-from std.Path use ◌≡◌
+from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- What the core keeps between clocks stays in the circuit as the circuit grows, and so do the wires the fields and
 -- the opcode are read on.
@@ -110,118 +121,368 @@ core-offsets-returns-clause-keeps known =
   )
 
 
--- The thirteen stages of a clock's work, one after another. Each needs the wires the stages before it left, and the
+
+-- The nine stages of a clock's work, one after another. Each needs the wires the stages before it left, and the
 -- circuit has grown since, so each fact is carried over the stages in between.
 
-pub core-works-landed-landed_word-requires-clause-base {𝓁}
-    : needs.core-works-landed-landed_word-requires-clause-base-goal {𝓁}
-core-works-landed-landed_word-requires-clause-base known =
+pub core-works-jumped-place-requires-clause-words {𝓁}
+    : needs.core-works-jumped-place-requires-clause-words-goal {𝓁}
+core-works-jumped-place-requires-clause-words known =
   let g1 = known.reads-first.ensures.grows in
   let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  base_stays known.args.base known.args.places (extends_trans g3 (g4)) known.addressed-address.ensures.keeps.0
-
-pub core-works-picked-result-requires-clause-fields {𝓁}
-    : needs.core-works-picked-result-requires-clause-fields-goal {𝓁}
-core-works-picked-result-requires-clause-fields known =
-  let g1 = known.reads-first.ensures.grows in
-  let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  ( fields_stay known.args.f g6 known.landed-landed_word.ensures.keeps.1
-  , kinds_stay known.args.k (extends_trans g4 (extends_trans g5 (g6))) known.operands-other.ensures.keeps.1
+  let g3 = known.alu-value.ensures.grows in
+  let g4 = known.landed-landed_word.ensures.grows in
+  let g5 = known.valued-result.ensures.grows in
+  ( has_stays known.reads-first.result.0 32 (extends_trans g2 (extends_trans g3 (extends_trans g4 (g5)))) known.reads-first.ensures.at.0
+  , has_stays known.reads-first.result.1 32 (extends_trans g2 (extends_trans g3 (extends_trans g4 (g5)))) known.reads-first.ensures.at.1
+  , has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (g5))) known.addressed-address.ensures.at
   )
 
-pub core-works-offsets-offset-requires-clause-words {𝓁}
-    : needs.core-works-offsets-offset-requires-clause-words-goal {𝓁}
-core-works-offsets-offset-requires-clause-words known =
+pub core-works-stored-written-requires-clause-words {𝓁}
+    : needs.core-works-stored-written-requires-clause-words-goal {𝓁}
+core-works-stored-written-requires-clause-words known =
   let g1 = known.reads-first.ensures.grows in
   let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  let g7 = known.picked-result.ensures.grows in
-  let whole = extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (g7))))) in
-  ( has_stays known.reads-first.result.0 32 whole known.reads-first.ensures.at.0
-  , has_stays known.reads-first.result.1 32 whole known.reads-first.ensures.at.1
-  )
-
-pub core-works-moved-place-requires-clause-words {𝓁}
-    : needs.core-works-moved-place-requires-clause-words-goal {𝓁}
-core-works-moved-place-requires-clause-words known =
-  let g1 = known.reads-first.ensures.grows in
-  let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  let g7 = known.picked-result.ensures.grows in
-  let g8 = known.offsets-offset.ensures.grows in
+  let g3 = known.alu-value.ensures.grows in
+  let g4 = known.landed-landed_word.ensures.grows in
+  let g5 = known.valued-result.ensures.grows in
+  let g6 = known.jumped-place.ensures.grows in
+  let g7 = known.control-stall.ensures.grows in
+  let g8 = known.writing-writes.ensures.grows in
   ( has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (g8)))))) known.addressed-address.ensures.at
-  , known.offsets-offset.ensures.at
-  )
-
-pub core-works-stores-strobe-requires-clause-words {𝓁}
-    : needs.core-works-stores-strobe-requires-clause-words-goal {𝓁}
-core-works-stores-strobe-requires-clause-words known =
-  let g1 = known.reads-first.ensures.grows in
-  let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  let g7 = known.picked-result.ensures.grows in
-  let g8 = known.offsets-offset.ensures.grows in
-  let g9 = known.moved-place.ensures.grows in
-  let g10 = known.control-stall.ensures.grows in
-  let g11 = known.writing-writes.ensures.grows in
-  ( has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (g11))))))))) known.addressed-address.ensures.at
-  , has_stays known.reads-first.result.1 32 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (g11)))))))))) known.reads-first.ensures.at.1
+  , has_stays known.reads-first.result.1 32 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (g8))))))) known.reads-first.ensures.at.1
   )
 
 pub core-works-returns-clause-grows {𝓁} : needs.core-works-returns-clause-grows-goal {𝓁}
 core-works-returns-clause-grows known =
   let g1 = known.reads-first.ensures.grows in
   let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  let g7 = known.picked-result.ensures.grows in
-  let g8 = known.offsets-offset.ensures.grows in
-  let g9 = known.moved-place.ensures.grows in
-  let g10 = known.control-stall.ensures.grows in
-  let g11 = known.writing-writes.ensures.grows in
-  let g12 = known.stores-strobe.ensures.grows in
-  let g13 = known.merged-written.ensures.grows in
-  extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13))))))))))))
+  let g3 = known.alu-value.ensures.grows in
+  let g4 = known.landed-landed_word.ensures.grows in
+  let g5 = known.valued-result.ensures.grows in
+  let g6 = known.jumped-place.ensures.grows in
+  let g7 = known.control-stall.ensures.grows in
+  let g8 = known.writing-writes.ensures.grows in
+  let g9 = known.stored-written.ensures.grows in
+  extends_trans g1 (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))))
 
 pub core-works-returns-clause-at {𝓁} : needs.core-works-returns-clause-at-goal {𝓁}
 core-works-returns-clause-at known =
   let g1 = known.reads-first.ensures.grows in
   let g2 = known.addressed-address.ensures.grows in
-  let g3 = known.operands-other.ensures.grows in
-  let g4 = known.arith-value.ensures.grows in
-  let g5 = known.landed-landed_word.ensures.grows in
-  let g6 = known.sums-upper.ensures.grows in
-  let g7 = known.picked-result.ensures.grows in
-  let g8 = known.offsets-offset.ensures.grows in
-  let g9 = known.moved-place.ensures.grows in
-  let g10 = known.control-stall.ensures.grows in
-  let g11 = known.writing-writes.ensures.grows in
-  let g12 = known.stores-strobe.ensures.grows in
-  let g13 = known.merged-written.ensures.grows in
+  let g3 = known.alu-value.ensures.grows in
+  let g4 = known.landed-landed_word.ensures.grows in
+  let g5 = known.valued-result.ensures.grows in
+  let g6 = known.jumped-place.ensures.grows in
+  let g7 = known.control-stall.ensures.grows in
+  let g8 = known.writing-writes.ensures.grows in
+  let g9 = known.stored-written.ensures.grows in
   record {
-    address = has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13))))))))))) known.addressed-address.ensures.at;
-    result = has_stays known.picked-result.result 32 (extends_trans g8 (extends_trans g9 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13)))))) known.picked-result.ensures.at;
-    place = has_stays known.moved-place.result 32 (extends_trans g10 (extends_trans g11 (extends_trans g12 (g13)))) known.moved-place.ensures.at;
-    stall = has_stays known.control-stall.result.0 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.0;
-    go = has_stays known.control-stall.result.1 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.1;
-    fetch = has_stays known.control-stall.result.2 1 (extends_trans g11 (extends_trans g12 (g13))) known.control-stall.ensures.at.2;
-    writes = has_stays known.writing-writes.result 1 (extends_trans g12 (g13)) known.writing-writes.ensures.at;
-    written = known.merged-written.ensures.at;
+    address = has_stays known.addressed-address.result 32 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))) known.addressed-address.ensures.at;
+    result = has_stays known.valued-result.result 32 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9)))) known.valued-result.ensures.at;
+    place = has_stays known.jumped-place.result 32 (extends_trans g7 (extends_trans g8 (g9))) known.jumped-place.ensures.at;
+    stall = has_stays known.control-stall.result.0 1 (extends_trans g8 (g9)) known.control-stall.ensures.at.0;
+    go = has_stays known.control-stall.result.1 1 (extends_trans g8 (g9)) known.control-stall.ensures.at.1;
+    fetch = has_stays known.control-stall.result.2 1 (extends_trans g8 (g9)) known.control-stall.ensures.at.2;
+    writes = has_stays known.writing-writes.result 1 (g9) known.writing-writes.ensures.at;
+    written = known.stored-written.ensures.at;
+  }
+
+pub core-works-returns-clause-shows {𝓁} : needs.core-works-returns-clause-shows-goal {𝓁}
+core-works-returns-clause-shows known = λ now settled fields kinds.
+  let g1 = known.reads-first.ensures.grows in
+  let g2 = known.addressed-address.ensures.grows in
+  let g3 = known.alu-value.ensures.grows in
+  let g4 = known.landed-landed_word.ensures.grows in
+  let g5 = known.valued-result.ensures.grows in
+  let g6 = known.jumped-place.ensures.grows in
+  let g7 = known.control-stall.ensures.grows in
+  let g8 = known.writing-writes.ensures.grows in
+  let g9 = known.stored-written.ensures.grows in
+  let s1 = still_settled (extends_trans g2 (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9)))))))) settled in
+  let s2 = still_settled (extends_trans g3 (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))))) settled in
+  let s3 = still_settled (extends_trans g4 (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9)))))) settled in
+  let s4 = still_settled (extends_trans g5 (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9))))) settled in
+  let s5 = still_settled (extends_trans g6 (extends_trans g7 (extends_trans g8 (g9)))) settled in
+  let s6 = still_settled (extends_trans g7 (extends_trans g8 (g9))) settled in
+  let s7 = still_settled (extends_trans g8 (g9)) settled in
+  let s8 = still_settled (g9) settled in
+  let reads_show = known.reads-first.ensures.shows now s1 in
+  let first_is = rw (fields.rs1) at reads_show.0 in
+  let second_is = rw (fields.rs2) at reads_show.1 in
+  let address_is =
+      known.addressed-address.ensures.shows now s2 kinds.store fields.imm_i fields.imm_s in
+  let value_is = known.alu-value.ensures.shows now s3 fields kinds in
+  let landed_is = rw (address_is) at (known.landed-landed_word.ensures.shows now s4 fields.funct3) in
+  let result_is = known.valued-result.ensures.shows now s5 fields kinds value_is landed_is in
+  let place_is = known.jumped-place.ensures.shows now s6 fields kinds address_is in
+  let control_show = known.control-stall.ensures.shows now s7 kinds.load kinds.store in
+  let stored_show = known.stored-written.ensures.shows now settled in
+  record {
+    address = rw (first_is) at address_is;
+    result = rw (first_is, second_is) at result_is;
+    place = rw (first_is, second_is) at place_is;
+    stall = control_show.0;
+    go = control_show.1;
+    fetch = control_show.2;
+    writes = known.writing-writes.ensures.shows now s8 fields.rd kinds;
+    written = rw (fields.funct3, second_is) at stored_show;
+  }
+
+-- Where the core goes next is worked out on a wire, and both the place and the instruction read out for the next
+-- clock follow it.
+pub core-step_place-returns-clause-moves {𝓁} : needs.core-step_place-returns-clause-moves-goal {𝓁}
+core-step_place-returns-clause-moves known = λ now next follows.
+  let g2 = known.drive.ensures.grows in
+  let g3 = known.drive-2.ensures.grows in
+  let going_is = rw (known.mux.ensures.value, known.get.ensures.value, known.get-2.ensures.value,
+      known.get-3.ensures.value)
+      at (known.wire-going.ensures.holds now
+        (still_settled (extends_trans g2 g3) (follows_settled follows))) in
+  ( rw (known.get-4.ensures.value, going_is) at (known.drive.ensures.moves now next (still_follows g3 follows))
+  , rw (known.mux-2.ensures.value, known.read.ensures.value, known.slice.ensures.value,
+      known.get-5.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value, going_is)
+      at (known.drive-2.ensures.moves now next follows)
+  )
+
+-- What the clock's edge writes: the enable of each write is let through only on a clock that commits.
+pub core-step_writes-returns-clause-moves {𝓁} : needs.core-step_writes-returns-clause-moves-goal {𝓁}
+core-step_writes-returns-clause-moves known = λ now next follows.
+  let g2 = known.write-2.ensures.grows in
+  ( λ i. rw (gate_test (eqb (now.value known.args.w.go.index) 1) (now.value known.args.w.writes.index))
+      at (rw (known.mux.ensures.value, known.lit.ensures.value, known.get.ensures.value,
+          known.get-2.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value,
+          known.requires.ends.3)
+        at (known.write.ensures.moves now next (still_follows g2 follows) i))
+  , λ a. rw (gate_test (eqb (now.value known.args.w.go.index) 1) (now.value known.args.k.store.index))
+      at (rw (known.mux-2.ensures.value, known.lit-2.ensures.value, known.slice.ensures.value,
+          known.get-5.ensures.value, known.get-6.ensures.value, known.get-7.ensures.value,
+          known.get-8.ensures.value, known.requires.ends.7)
+        at (known.write-2.ensures.moves now next follows a))
+  )
+
+-- The five parts of the core, one after another.
+pub core-core-returns-clause-grows {𝓁} : needs.core-core-returns-clause-grows-goal {𝓁}
+core-core-returns-clause-grows known =
+  extends_trans known.state-base.ensures.grows
+    (extends_trans known.fields-f.ensures.grows
+      (extends_trans known.kinds-k.ensures.grows
+        (extends_trans known.works-w.ensures.grows known.wiring.ensures.grows)))
+
+-- What the memories hold when the circuit is made.
+pub core-core-returns-clause-made {𝓁} : needs.core-core-returns-clause-made-goal {𝓁}
+core-core-returns-clause-made known = λ now made.
+  known.state-base.ensures.made now
+    (still_made
+      (extends_trans known.fields-f.ensures.grows
+        (extends_trans known.kinds-k.ensures.grows
+          (extends_trans known.works-w.ensures.grows known.wiring.ensures.grows)))
+      made)
+
+-- Reading a register gives what it holds, except register 0, which reads as 0 whatever the file holds there.
+pub same_reg : (now : Moment) (b : core-Base) (i : ℕ) → now.word b.regs.index 0 ≡ 0
+    → now.word b.regs.index i ≡ value_of (specs.before now b) i
+same_reg now b i zero = grind only (zero, eqb-eq-true_iff i 0)
+
+-- A store does not write the word the core reads its next instruction from, so that word is the same after the
+-- clock as before it.
+pub ram_kept : (now next : Moment) (b : core-Base) (f : decode-Fields) (k : core-Kinds) (w : core-Works)
+    (places : ℕ) → specs.Inside b places now → specs.WorksShow now b w
+    → specs.KindsShow now k (opcode (specs.instruction now b))
+    → specs.Moved now next b f k w places
+    → next.word b.ram.index (specs.going now b w / 4 % 2 ^ places)
+      ≡ now.word b.ram.index (specs.going now b w / 4 % 2 ^ places)
+ram_kept now next b f k w places inside shown kinds moved =
+  rw (quiet (eqb (now.value k.store.index) 1) refl) at (moved.ram (specs.going now b w / 4 % 2 ^ places))
+  where
+    quiet : (storing : Bool) → eqb (now.value k.store.index) 1 ≡ storing
+        → eqb (now.value w.go.index) 1 && eqb (now.value k.store.index) 1
+            && eqb (specs.going now b w / 4 % 2 ^ places) (now.value w.address.index / 4 % 2 ^ places)
+          ≡ false
+    quiet false not_storing = rw (not_storing) grind
+    quiet true storing = away (eqb (now.value w.go.index) 1) refl
+      where
+        is_store : stores (specs.instruction now b) ≡ true
+        is_store = rw (bit_test (eqb (opcode (specs.instruction now b)) risc.op_store))
+            at (rw (kinds.store) at storing)
+        away : (going : Bool) → eqb (now.value w.go.index) 1 ≡ going
+            → eqb (now.value w.go.index) 1 && eqb (now.value k.store.index) 1
+                && eqb (specs.going now b w / 4 % 2 ^ places) (now.value w.address.index / 4 % 2 ^ places)
+              ≡ false
+        away false stopped = rw (stopped) grind
+        away true go_one =
+          rw (go_one, shown.place, mod-eq_of_lt inside.next_place, shown.address,
+            mod-eq_of_lt (inside.touches (ap (λ t. eqb (opcode (specs.instruction now b)) risc.op_load || t)
+              is_store ∙ or_true _)),
+            inside.apart is_store) grind
+
+-- The instruction the core has for the next clock is the one at the place it is going to: either it reads that word
+-- out now, or it is standing still with the word it already had.
+pub next_ir : (now next : Moment) (b : core-Base) (f : decode-Fields) (k : core-Kinds) (w : core-Works)
+    (places : ℕ) → specs.InStep b places now → specs.Inside b places now → specs.WorksShow now b w
+    → specs.KindsShow now k (opcode (specs.instruction now b))
+    → specs.Moved now next b f k w places
+    → next.value b.ir.index ≡ next.word b.ram.index (next.value b.pc.index / 4 % 2 ^ places)
+next_ir now next b f k w places in_step inside shown kinds moved =
+  rw (moved.pc) (sorted (specs.fetches (specs.instruction now b) (now.value b.valid.index)
+    (now.value b.waiting.index)) refl)
+  where
+    sorted : (fetching : Bool)
+        → specs.fetches (specs.instruction now b) (now.value b.valid.index) (now.value b.waiting.index)
+          ≡ fetching
+        → next.value b.ir.index ≡ next.word b.ram.index (specs.going now b w / 4 % 2 ^ places)
+    sorted true fetching =
+      rw (shown.fetch, fetching) at moved.ir
+        ∙ sym (ram_kept now next b f k w places inside shown kinds moved)
+    sorted false stopped =
+      let idle : now.value w.go.index ≡ 0 = shown.go ∙ ap (λ t. bit_of t) (or_left_false _ _ stopped) in
+      let place_same : specs.going now b w ≡ now.value b.pc.index = rw (idle) refl in
+      rw (place_same)
+        (rw (shown.fetch, stopped) at moved.ir
+          ∙ in_step.ir (or_right_false _ _ stopped)
+          ∙ sym (rw (idle) at (moved.ram (now.value b.pc.index / 4 % 2 ^ places))))
+
+-- A load or a store that is still waiting has asked the memory for the word its own address names, and standing
+-- still leaves that address where it was.
+pub next_held : (now next : Moment) (b : core-Base) (f : decode-Fields) (k : core-Kinds) (w : core-Works)
+    (places : ℕ) → specs.InStep b places now → specs.WorksShow now b w
+    → specs.Moved now next b f k w places → eqb (next.value b.waiting.index) 0 ≡ false
+    → next.value b.held.index
+      ≡ next.word b.ram.index
+        (risc.address_from (specs.instruction next b) (specs.first_of next b) / 4 % 2 ^ places)
+next_held now next b f k w places in_step shown moved waiting_set =
+  let stalling : specs.stalls (specs.instruction now b) (now.value b.valid.index) (now.value b.waiting.index)
+        ≡ true =
+    not_false _ (rw (bit_untest _) at (rw (moved.waiting, shown.stall) at waiting_set)) in
+  let valid_one : now.value b.valid.index ≡ 1 =
+    (eqb-eq-true_iff _ 1).0
+      (and_left (eqb (now.value b.valid.index) 1)
+        (eqb (opcode (specs.instruction now b)) risc.op_load
+          || eqb (opcode (specs.instruction now b)) risc.op_store)
+        (and_left
+          (eqb (now.value b.valid.index) 1
+            && (eqb (opcode (specs.instruction now b)) risc.op_load
+              || eqb (opcode (specs.instruction now b)) risc.op_store))
+          (eqb (now.value b.waiting.index) 0) stalling)) in
+  let stopped : specs.commits (specs.instruction now b) (now.value b.valid.index) (now.value b.waiting.index)
+        ≡ false =
+    rw (stalling, and_right_false _) refl in
+  let idle : now.value w.go.index ≡ 0 = shown.go ∙ ap (λ t. bit_of t) stopped in
+  let no_fetch_yet : specs.fetches (specs.instruction now b) (now.value b.valid.index)
+        (now.value b.waiting.index) ≡ false =
+    rw (stopped, valid_one) refl in
+  let no_fetch : now.value w.fetch.index ≡ 0 = shown.fetch ∙ ap (λ t. bit_of t) no_fetch_yet in
+  let ir_same : specs.instruction next b ≡ specs.instruction now b = rw (no_fetch) at moved.ir in
+  let regs_same : (i : ℕ) → next.word b.regs.index i ≡ now.word b.regs.index i =
+    λ i. rw (idle) at (moved.regs i) in
+  let ram_same : (a : ℕ) → next.word b.ram.index a ≡ now.word b.ram.index a =
+    λ a. rw (idle) at (moved.ram a) in
+  rw (ir_same, regs_same (rs1 (specs.instruction now b)),
+      ram_same (risc.address_from (specs.instruction now b) (specs.first_of now b) / 4 % 2 ^ places))
+    (moved.held ∙ ap (λ y. now.word b.ram.index (y / 4 % 2 ^ places)) shown.address)
+
+-- What one clock of the core does to the machine it stands for, instruction by instruction.
+pub core-core-returns-clause-runs {𝓁} : needs.core-core-returns-clause-runs-goal {𝓁}
+core-core-returns-clause-runs known = λ now next follows in_step inside.
+  let g3 = known.kinds-k.ensures.grows in
+  let g4 = known.works-w.ensures.grows in
+  let g5 = known.wiring.ensures.grows in
+  let settled = follows_settled follows in
+  let fields_show = known.fields-f.ensures.shows now
+      (still_settled (extends_trans g3 (extends_trans g4 g5)) settled) in
+  let kinds_show = rw (fields_show.opcode)
+      at (known.kinds-k.ensures.shows now (still_settled (extends_trans g4 g5) settled)) in
+  let shown = known.works-w.ensures.shows now (still_settled g5 settled) fields_show kinds_show in
+  let moved = known.wiring.ensures.moves now next follows in
+  let base = known.state-base.result.0 in
+  let works = known.works-w.result in
+  let places = known.args.places in
+  let word = specs.instruction now base in
+  record {
+    steps = λ committing.
+      let committed = cond_one _ (sym shown.go ∙ committing) in
+      let valid_one : now.value base.valid.index ≡ 1 =
+        (eqb-eq-true_iff _ 1).0
+          (and_left (eqb (now.value base.valid.index) 1)
+            (not (specs.stalls word (now.value base.valid.index) (now.value base.waiting.index)))
+            committed) in
+      let valid_set : eqb (now.value base.valid.index) 0 ≡ false = rw (valid_one) refl in
+      let stalled : specs.stalls word (now.value base.valid.index) (now.value base.waiting.index) ≡ false =
+        not_true _
+          (and_right (eqb (now.value base.valid.index) 1)
+            (not (specs.stalls word (now.value base.valid.index) (now.value base.waiting.index)))
+            committed) in
+      let fetch_is = in_step.ir valid_set
+          ∙ ap (λ a. now.word base.ram.index a) (mod-eq_of_lt inside.place) in
+      let first_is = same_reg now base (rs1 (fetched (specs.before now base))) in_step.zero in
+      let second_is = same_reg now base (rs2 (fetched (specs.before now base))) in_step.zero in
+      let address_in : risc.touches word ≡ true
+            → risc.address_from word (specs.first_of now base) / 4 % 2 ^ places
+              ≡ risc.address_from word (specs.first_of now base) / 4 =
+        λ touching. mod-eq_of_lt (inside.touches touching) in
+      let landed_is : eqb (opcode word) risc.op_load ≡ true
+            → now.value base.held.index
+              ≡ now.word base.ram.index (risc.address_from word (specs.first_of now base) / 4) =
+        λ is_load.
+          let touching = ap (λ t. t || eqb (opcode word) risc.op_store) is_load in
+          in_step.held (rw (valid_one, is_load) at stalled)
+            ∙ ap (λ a. now.word base.ram.index a) (address_in touching) in
+      let stored_is : (a : ℕ) → stores word ≡ true
+            → eqb a (risc.address_from word (specs.first_of now base) / 4) ≡ true
+            → now.value base.held.index ≡ now.word base.ram.index a =
+        λ a is_store at_a.
+          let touching = ap (λ t. eqb (opcode word) risc.op_load || t) is_store ∙ or_true _ in
+          in_step.held (rw (valid_one, is_store, or_true _) at stalled)
+            ∙ ap (λ x. now.word base.ram.index x)
+              (address_in touching ∙ sym ((eqb-eq-true_iff a _).0 at_a)) in
+      record {
+        place = rw (committing, shown.place, fetch_is, first_is, second_is) at moved.pc;
+        regs = λ i.
+          rw (committing, shown.writes, bit_test _, fields_show.rd, shown.result,
+              when_load word (now.value base.pc.index) (specs.first_of now base) (specs.second_of now base)
+                (now.value base.held.index)
+                (now.word base.ram.index (risc.address_from word (specs.first_of now base) / 4)) landed_is,
+              cond_swap _ _ _ _, fetch_is, first_is, second_is)
+            at (moved.regs i);
+        memory = λ a.
+          rw (committing, kinds_show.store, bit_test _, shown.written, shown.address, cond_swap _ _ _ _,
+              when_store_at (stores word) a
+                (risc.address_from word (specs.first_of now base) / 4 % 2 ^ places)
+                (risc.address_from word (specs.first_of now base) / 4)
+                (risc.store_strobe (risc.funct3 word) (risc.address_from word (specs.first_of now base)))
+                (risc.store_value (risc.funct3 word) (specs.second_of now base))
+                (now.value base.held.index) (now.word base.ram.index a) (now.word base.ram.index a)
+                (λ is_store. address_in
+                  (ap (λ t. eqb (opcode word) risc.op_load || t) is_store ∙ or_true _))
+                (stored_is a),
+              fetch_is, first_is, second_is)
+            at (moved.ram a);
+      };
+    keeps = λ idle. record {
+      place = rw (idle) at moved.pc;
+      regs = λ i. rw (idle) at (moved.regs i);
+      memory = λ a. rw (idle) at (moved.ram a);
+    };
+    in_step = record {
+      zero = rw (shown.writes, bit_test _, fields_show.rd, writes_not_zero (eqb (now.value works.go.index) 1) word)
+        at (moved.regs 0) ∙ in_step.zero;
+      ir = λ _. next_ir now next base known.fields-f.result known.kinds-k.result works places
+        in_step inside shown kinds_show moved;
+      held = next_held now next base known.fields-f.result known.kinds-k.result works places
+        in_step shown moved;
+      ready = λ _. moved.valid;
+    };
+    waited = λ waiting_set.
+      let valid_one = in_step.ready waiting_set in
+      let committing : specs.commits word (now.value base.valid.index) (now.value base.waiting.index)
+            ≡ true =
+        rw (valid_one, waiting_set, and_right_false _) refl in
+      shown.go ∙ ap (λ t. bit_of t) committing;
+    running = moved.valid;
+    soon = λ idle valid_one.
+      let stopped = cond_zero _ (sym shown.go ∙ idle) in
+      let stalling : specs.stalls word 1 (now.value base.waiting.index) ≡ true =
+        not_false _ (rw (valid_one) at stopped) in
+      moved.waiting ∙ shown.stall ∙ rw (valid_one) (ap (λ t. bit_of t) stalling);
+    shows = shown;
   }

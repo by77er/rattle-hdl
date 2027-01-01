@@ -8,8 +8,10 @@
 
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, ltb
+from native.Nat use div-lt_iff_lt-mul, mod-eq_of_lt
+from std.Path use ap
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.Path use refl, ◌≡◌
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- Words
 
@@ -107,6 +109,11 @@ pub cond_bit : (t : Bool) (x y : ℕ) → cond (eqb (cond t 1 0) 1) x y ≡ cond
 cond_bit true _ _ = refl
 cond_bit false _ _ = refl
 
+-- Clearing the bottom bit of a word of 32 bits: what is left is a word of 31 bits, so the cut does nothing.
+pub halved : (x : ℕ) → x < 2 ^ 32 → x / 2 % 2 ^ 31 * 2 ≡ x / 2 * 2
+halved x fits =
+  ap (λ n. n * 2) (mod-eq_of_lt ((div-lt_iff_lt-mul omega).1 fits))
+
 -- A test carried on a wire as 1 or 0, read back as a test.
 pub bit_test : (t : Bool) → eqb (cond t 1 0) 1 ≡ t
 bit_test true = refl
@@ -115,6 +122,71 @@ bit_test false = refl
 pub bit_untest : (t : Bool) → eqb (cond t 1 0) 0 ≡ not t
 bit_untest true = refl
 bit_untest false = refl
+
+-- A test as the word a wire carries, 1 or 0.
+abbrev pub bit_of : Bool → ℕ
+bit_of t = cond t 1 0
+
+-- A test read back from that word.
+pub cond_one : (t : Bool) → bit_of t ≡ 1 → t ≡ true
+cond_one true _ = refl
+cond_one false e = absurd (cc e)
+
+pub cond_zero : (t : Bool) → bit_of t ≡ 0 → t ≡ false
+cond_zero true e = absurd (cc e)
+cond_zero false _ = refl
+
+-- Both sides of a test that holds.
+pub and_left : (a b : Bool) → a && b ≡ true → a ≡ true
+and_left true _ _ = refl
+and_left false _ e = absurd (cc e)
+
+pub and_right : (a b : Bool) → a && b ≡ true → b ≡ true
+and_right true _ e = e
+and_right false _ e = absurd (cc e)
+
+-- One side of a test that fails, and a test that cannot hold.
+pub or_true : (t : Bool) → t || true ≡ true
+or_true true = refl
+or_true false = refl
+
+pub and_right_false : (t : Bool) → t && false ≡ false
+and_right_false true = refl
+and_right_false false = refl
+
+pub or_left_false : (a b : Bool) → a || b ≡ false → a ≡ false
+or_left_false true _ e = absurd (cc e)
+or_left_false false _ _ = refl
+
+pub or_right_false : (a b : Bool) → a || b ≡ false → b ≡ false
+or_right_false true _ e = absurd (cc e)
+or_right_false false _ e = e
+
+-- A choice that comes to the same either way.
+pub cond_same : (t : Bool) (x : ℕ) → cond t x x ≡ x
+cond_same true _ = refl
+cond_same false _ = refl
+
+-- A choice on two tests together, made one test at a time.
+pub cond_swap : (a b : Bool) (x y : ℕ) → cond (a && b) x y ≡ cond b (cond a x y) y
+cond_swap true true _ _ = refl
+cond_swap true false _ _ = refl
+cond_swap false true _ _ = refl
+cond_swap false false _ _ = refl
+
+-- A test under a negation.
+pub not_true : (t : Bool) → not t ≡ true → t ≡ false
+not_true true e = absurd (cc e)
+not_true false _ = refl
+
+pub not_false : (t : Bool) → not t ≡ false → t ≡ true
+not_false true _ = refl
+not_false false e = absurd (cc e)
+
+-- A write that is let through only on a clock that commits.
+pub gate_test : (t : Bool) (x : ℕ) → eqb (cond t x 0) 1 ≡ t && eqb x 1
+gate_test true _ = refl
+gate_test false _ = refl
 
 -- Choices one inside the other are a choice on the two tests together.
 pub cond_or : (a b : Bool) (x y : ℕ) → cond a x (cond b x y) ≡ cond (a || b) x y
@@ -254,6 +326,10 @@ next_from w place first second =
 abbrev pub next_pc : (s : State) (w : ℕ) → ℕ
 next_pc s w = next_from w s.pc (value_of s (rs1 w)) (value_of s (rs2 w))
 
+-- Whether it reads or writes memory, the two instructions that take a clock more.
+abbrev pub touches : (w : ℕ) → Bool
+touches w = eqb (opcode w) op_load || eqb (opcode w) op_store
+
 -- Whether it writes to memory.
 abbrev pub stores : (w : ℕ) → Bool
 stores w = eqb (opcode w) op_store
@@ -272,3 +348,69 @@ step s = record {
       (s.memory a))
     (s.memory a);
 }
+
+-- ---- What a word that is read only by some instructions may be
+
+-- Only a load reads the word the memory gave back, so for anything else it does not matter what that word is.
+pub when_load : (w place first second landed other : ℕ)
+    → (eqb (opcode w) op_load ≡ true → landed ≡ other)
+    → result_from w place first second landed ≡ result_from w place first second other
+when_load w place first second landed other given = sorted (eqb (opcode w) op_load) refl
+  where
+    sorted : (t : Bool) → eqb (opcode w) op_load ≡ t
+        → result_from w place first second landed ≡ result_from w place first second other
+    sorted true e = ap (λ x. result_from w place first second x) (given e)
+    sorted false e = rw (e) refl
+
+-- Only a store puts a word back, and only at the word it lands in, so only there does it matter what was there.
+pub when_store : (t : Bool) (a address strobe value landed other : ℕ)
+    → (t ≡ true → eqb a address ≡ true → landed ≡ other)
+    → cond (eqb a address) (cond t (put strobe value landed) other) other
+      ≡ cond (eqb a address) (cond t (put strobe value other) other) other
+when_store t a address strobe value landed other given = sorted (eqb a address) refl
+  where
+    sorted : (at_a : Bool) → eqb a address ≡ at_a
+        → cond (eqb a address) (cond t (put strobe value landed) other) other
+          ≡ cond (eqb a address) (cond t (put strobe value other) other) other
+    sorted true here = held t refl
+      where
+        held : (which : Bool) → t ≡ which
+            → cond (eqb a address) (cond t (put strobe value landed) other) other
+              ≡ cond (eqb a address) (cond t (put strobe value other) other) other
+        held true storing =
+          rw (here, storing) (ap (λ x. put strobe value x) (given storing here))
+        held false not_storing = rw (not_storing) refl
+    sorted false away = rw (away) refl
+
+-- Whether two numbers are equal does not depend on which is named first.
+pub eqb-flip : (a b : ℕ) → eqb a b ≡ eqb b a
+eqb-flip a b = grind
+
+-- Register 0 is never written: an instruction that names it writes nothing.
+pub writes_not_zero : (t : Bool) (w : ℕ) → t && writes w && eqb 0 (rd w) ≡ false
+writes_not_zero t w = sorted (eqb (rd w) 0) refl
+  where
+    sorted : (named : Bool) → eqb (rd w) 0 ≡ named → t && writes w && eqb 0 (rd w) ≡ false
+    sorted true e = rw (e, and_right_false t) refl
+    sorted false e = rw (sym (eqb-flip (rd w) 0) ∙ e, and_right_false (t && writes w)) refl
+
+-- A store's word, and the word it lands in, matter only where it stores.
+pub when_store_at : (t : Bool) (a address address' strobe value landed landed' other : ℕ)
+    → (t ≡ true → address ≡ address')
+    → (t ≡ true → eqb a address' ≡ true → landed ≡ landed')
+    → cond (eqb a address) (cond t (put strobe value landed) other) other
+      ≡ cond (eqb a address') (cond t (put strobe value landed') other) other
+when_store_at t a address address' strobe value landed landed' other same given = sorted t refl
+  where
+    sorted : (which : Bool) → t ≡ which
+        → cond (eqb a address) (cond t (put strobe value landed) other) other
+          ≡ cond (eqb a address') (cond t (put strobe value landed') other) other
+    sorted false idle =
+      rw (idle) (cond_same (eqb a address) other ∙ sym (cond_same (eqb a address') other))
+    sorted true storing = rw (storing, same storing) (here (eqb a address') refl)
+      where
+        here : (at_a : Bool) → eqb a address' ≡ at_a
+            → cond (eqb a address') (cond true (put strobe value landed) other) other
+              ≡ cond (eqb a address') (cond true (put strobe value landed') other) other
+        here true found = rw (found) (ap (λ x. put strobe value x) (given storing found))
+        here false away = rw (away) refl

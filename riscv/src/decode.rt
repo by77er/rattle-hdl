@@ -11,6 +11,7 @@ use hdl::signed::{less_signed, right_signed};
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Risc as risc };
+ghost { use Rattle.riscv.specs as specs };
 ghost { from Circuits.Growth use Extends };
 
 /// The fields of an instruction word, each on its own wire.
@@ -162,17 +163,7 @@ pub fn fields(circuit: &mut Circuit, ir: Signal) -> Fields
     }
     ensures shows {
         (now : expr.Moment) → logic.Settled circuit.new now →
-        (now.value result.opcode.index ≡ risc.opcode (now.value ir.index))
-        × (now.value result.rd.index ≡ risc.rd (now.value ir.index))
-        × (now.value result.funct3.index ≡ risc.funct3 (now.value ir.index))
-        × (now.value result.rs1.index ≡ risc.rs1 (now.value ir.index))
-        × (now.value result.rs2.index ≡ risc.rs2 (now.value ir.index))
-        × (now.value result.alt.index ≡ risc.alt (now.value ir.index))
-        × (now.value result.imm_i.index ≡ risc.imm_i (now.value ir.index))
-        × (now.value result.imm_s.index ≡ risc.imm_s (now.value ir.index))
-        × (now.value result.imm_b.index ≡ risc.imm_b (now.value ir.index))
-        × (now.value result.imm_u.index ≡ risc.imm_u (now.value ir.index))
-        × (now.value result.imm_j.index ≡ risc.imm_j (now.value ir.index))
+        specs.FieldsShow now result (now.value ir.index)
     }
 {
     let six = plain(circuit, ir);
