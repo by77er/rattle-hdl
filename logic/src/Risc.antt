@@ -334,20 +334,23 @@ touches w = eqb (opcode w) op_load || eqb (opcode w) op_store
 abbrev pub stores : (w : ℕ) → Bool
 stores w = eqb (opcode w) op_store
 
--- The machine after one instruction.
-abbrev pub step : State → State
-step s = record {
-  pc = next_pc s (fetched s);
-  reg = λ j. cond (eqb j (rd (fetched s)))
-    (cond (writes (fetched s)) (result_of s (fetched s)) (s.reg j)) (s.reg j);
-  memory = λ a. cond (eqb a (address_of s (fetched s) / 4))
-    (cond (stores (fetched s))
-      (put (store_strobe (funct3 (fetched s)) (address_of s (fetched s)))
-        (store_value (funct3 (fetched s)) (value_of s (rs2 (fetched s))))
+-- The machine after one instruction, where the word to run is handed over rather than read out of the memory: a
+-- pipelined core reads its instruction several clocks before it runs it, so what it runs is the word it read.
+abbrev pub step_on : State → ℕ → State
+step_on s w = record {
+  pc = next_from w s.pc (value_of s (rs1 w)) (value_of s (rs2 w));
+  reg = λ j. cond (eqb j (rd w)) (cond (writes w) (result_of s w) (s.reg j)) (s.reg j);
+  memory = λ a. cond (eqb a (address_of s w / 4))
+    (cond (stores w)
+      (put (store_strobe (funct3 w) (address_of s w)) (store_value (funct3 w) (value_of s (rs2 w)))
         (s.memory a))
       (s.memory a))
     (s.memory a);
 }
+
+-- One instruction of the machine: the word at the place it is at.
+abbrev pub step : State → State
+step s = step_on s (fetched s)
 
 -- ---- What a word that is read only by some instructions may be
 

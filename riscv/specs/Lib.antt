@@ -4,7 +4,7 @@ from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, 
 from Circuits.Growth use Extends, still_memory, still_register_on, still_signal
 from Circuits.Expr use Moment, meaning
 use Circuits.Risc as Risc
-from Circuits.Risc use State, address_from, alt, arith, step, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
+from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -568,6 +568,113 @@ pub record DeepStep (now next : Moment) (d : pipeline-Deep) (places : ℕ) : Typ
         (now.word d.ram.index a)
   pub regs : (i : ℕ) → next.word d.regs.index i
       ≡ cond (aims_at_reg now d.retiring i) (now.value d.retiring.value.index) (now.word d.regs.index i)
+
+-- ---- The machine the deeper core stands for
+
+-- Where the oldest instruction still in flight came from. A stage that carries a bubble is not in flight; where
+-- none of the three is, the front is about to fetch from the place the core holds.
+abbrev pub deep_place : Moment → pipeline-Deep → ℕ
+deep_place now d =
+  cond (eqb (now.value d.accessing.valid.index) 1) (now.value d.accessing.pc.index)
+    (cond (eqb (now.value d.issued.valid.index) 1) (now.value d.issued.pc.index)
+      (cond (eqb (now.value d.fetched.valid.index) 1) (now.value d.fetched.pc.index) (now.value d.pc.index)))
+
+-- The machine the core stands for at this moment: the registers as the edge will leave them, since the writeback
+-- stage's write lands on it, the memory as it is, since the memory stage's store has not landed yet, and the
+-- place the oldest instruction still in flight came from. Everything still in flight is yet to happen to it.
+abbrev pub seen : Moment → pipeline-Deep → State
+seen now d = record
+  { pc = deep_place now d
+  ; reg = λ i. cond (aims_at_reg now d.retiring i) (now.value d.retiring.value.index)
+      (now.word d.regs.index i)
+  ; memory = λ a. now.word d.ram.index a
+  }
+
+-- The machine after the memory stage's instruction, and after execute's as well. A bubble moves it nowhere.
+abbrev pub after_m : Moment → pipeline-Deep → State
+after_m now d =
+  cond (eqb (now.value d.accessing.valid.index) 1)
+    (step_on (seen now d) (now.value d.accessing.ir.index)) (seen now d)
+
+abbrev pub after_x : Moment → pipeline-Deep → State
+after_x now d =
+  cond (eqb (now.value d.issued.valid.index) 1) (step_on (after_m now d) (x_word now d)) (after_m now d)
+
+-- What the core has right, clock by clock: each stage that carries a real instruction carries the next one the
+-- machine would run, from the place the machine would be at, with the words it would work from.
+--
+-- The front is fetched ahead of what execute has settled, so it is only right while execute is not sending the
+-- core elsewhere; where it is, the edge throws the front away, and those clauses say nothing.
+pub record DeepHolds (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub x_place : eqb (now.value d.issued.valid.index) 1 ≡ true
+      → now.value d.issued.pc.index ≡ (after_m now d).pc
+  pub d_place : eqb (now.value d.fetched.valid.index) 1 ≡ true → deep_leaves now d ≡ false
+      → now.value d.fetched.pc.index ≡ (after_x now d).pc
+  pub place : deep_leaves now d ≡ false
+      → now.value d.pc.index
+        ≡ cond (eqb (now.value d.fetched.valid.index) 1)
+          ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc)
+  -- what the memory stage carries of its instruction
+  pub m_value : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → eqb (opcode (now.value d.accessing.ir.index)) op_load ≡ false
+      → now.value d.accessing.value.index
+        ≡ result_from (now.value d.accessing.ir.index) (now.value d.accessing.pc.index)
+          (value_of (seen now d) (rs1 (now.value d.accessing.ir.index)))
+          (value_of (seen now d) (rs2 (now.value d.accessing.ir.index))) 0
+  pub m_rd : now.value d.accessing.rd.index ≡ Risc.rd (now.value d.accessing.ir.index)
+  pub m_writes : now.value d.accessing.writes.index
+      ≡ cond (Risc.writes (now.value d.accessing.ir.index)
+          && eqb (now.value d.accessing.valid.index) 1) 1 0
+  pub m_address : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → now.value d.access.address.index
+        ≡ address_from (now.value d.accessing.ir.index)
+          (value_of (seen now d) (rs1 (now.value d.accessing.ir.index)))
+  pub m_written : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → now.value d.access.written.index
+        ≡ store_value (funct3 (now.value d.accessing.ir.index))
+          (value_of (seen now d) (rs2 (now.value d.accessing.ir.index)))
+  pub m_strobe : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → now.value d.access.strobe.index
+        ≡ store_strobe (funct3 (now.value d.accessing.ir.index)) (now.value d.access.address.index)
+  pub m_loads : now.value d.access.loads.index
+      ≡ cond (eqb (opcode (now.value d.accessing.ir.index)) op_load
+          && eqb (now.value d.accessing.valid.index) 1) 1 0
+  pub m_stores : now.value d.access.stores.index
+      ≡ cond (eqb (opcode (now.value d.accessing.ir.index)) op_store
+          && eqb (now.value d.accessing.valid.index) 1) 1 0
+  -- what writeback carries of its instruction. Its word is the one the overlay has already put in the file, so
+  -- there is nothing more to say about it than which register it goes to.
+  pub w_rd : now.value d.retiring.rd.index ≡ Risc.rd (now.value d.retiring.ir.index)
+  pub w_writes : now.value d.retiring.writes.index
+      ≡ cond (Risc.writes (now.value d.retiring.ir.index) && eqb (now.value d.retiring.valid.index) 1) 1 0
+  -- A load's word is not worked out until the end of the memory stage, so nothing in execute may be waiting on
+  -- it. The stall is what keeps this true: it holds decode back for the clock where it would have been.
+  pub no_load_use : eqb (now.value d.accessing.valid.index) 1 ≡ true
+      → eqb (opcode (now.value d.accessing.ir.index)) op_load ≡ true
+      → eqb (now.value d.issued.valid.index) 1 ≡ true
+      → (aims_at_reg now d.accessing (rs1 (x_word now d)) ≡ false)
+        × (aims_at_reg now d.accessing (rs2 (x_word now d)) ≡ false)
+
+-- What the core needs of the program for the clock to mean anything: everything it reads an instruction from or
+-- lands a load or a store at is inside the memory, and a store never lands on the word the front is about to
+-- read its next instruction from. This is `InStep` for the deeper core.
+pub record DeepFits (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub place : now.value d.pc.index / 4 < 2 ^ places
+  pub loading : eqb (now.value d.access.loads.index) 1 ≡ true
+      → now.value d.access.address.index / 4 < 2 ^ places
+  pub storing : eqb (now.value d.access.stores.index) 1 ≡ true
+      → now.value d.access.address.index / 4 < 2 ^ places
+  pub apart : eqb (now.value d.access.stores.index) 1 ≡ true
+      → eqb (now.value d.access.address.index / 4) (now.value d.pc.index / 4) ≡ false
+
+-- What one clock of the deeper core does to the machine it stands for: the instruction the memory stage carries
+-- happens to it, and nothing else does; a bubble there leaves it where it was. The core has the rest right again
+-- on the next clock, so the two together say the core runs the program, one instruction to a clock where it can.
+pub record DeepRuns (now next : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub place : (seen next d).pc ≡ (after_m now d).pc
+  pub regs : (i : ℕ) → (seen next d).reg i ≡ (after_m now d).reg i
+  pub memory : (a : ℕ) → (seen next d).memory a ≡ (after_m now d).memory a
+  pub holds : DeepHolds next d places
 
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
