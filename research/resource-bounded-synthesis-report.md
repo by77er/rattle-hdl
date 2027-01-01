@@ -460,7 +460,18 @@ UART for it — and it held.
 
 Nothing was assumed. No axiom, no placeholder, no skipped proof, and nothing in the library marked `#[unconfined]`.
 `bazel build //...` is green, `tests/outside.sh` passes unchanged, and `tests/adders.sh` and `tests/multipliers.sh`
-pass. The only `#[unconfined]` functions are in the two examples — the measurement passes, the simulator loops,
+pass.
+
+**Which checks ran, and which did not.** Ran, on this machine: `bazel build //...` (every proof in the repository,
+the new ones included), `tests/outside.sh` (Yosys's miter on the counter and the UART, and the Icarus test benches),
+`tests/adders.sh`, `tests/multipliers.sh`, `bazel run //examples/adders` and `bazel run //examples/multipliers`.
+Did **not** run, for want of tools that are not installed here and could not be fetched: `tests/formal.sh` and
+`tests/deep_formal.sh` (no `sby`, no `z3`), `tests/fpga.sh` and `tests/deep_fpga.sh` (no `nextpnr-ecp5`), and
+`tests/riscv.sh` and `tests/deep.sh` (no RISC-V gcc). None of those six touches anything added here — they are all
+about `riscv/`, which this branch does not change by a single line (`git diff --name-only 46912e8..HEAD` names no
+file under `riscv/`) — but they were not run, and this report does not claim they were. The outside tools that did
+run are Yosys 0.33 and Verilator 5.020, the versions Ubuntu 24.04 has, rather than the Yosys 0.52 and Verilator 5.032
+of Debian 13 that the handoff records for `main`. The only `#[unconfined]` functions are in the two examples — the measurement passes, the simulator loops,
 `trial`, `written` and `main` — and none of them promises anything about a circuit: every clause they have is a
 `requires`, which their callers discharge. The one function of the adder example that does promise something about a
 circuit, `bought`, is not among them.
