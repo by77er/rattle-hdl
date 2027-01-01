@@ -1,0 +1,40 @@
+-- First in, first out.
+
+from Circuits.Time use before
+from Prim.Native.Nat use suc, zero, ℕ
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append_assoc, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What is put in, if there is room for it.
+abbrev pub put_in : (depth : ℕ) → (held : List ℕ) → (push value : ℕ) → List ℕ
+put_in depth held push value = cond (eqb push 1 && ltb (length held) depth) [ value ] []
+
+-- What is taken out, if anything is held.
+abbrev pub taken_out : (held : List ℕ) → (pop : ℕ) → List ℕ
+taken_out held pop = cond (eqb pop 1) (take 1 held) []
+
+-- What one clock does to what a queue holds.
+abbrev pub queue_step : (depth : ℕ) → List ℕ → (push value pop : ℕ) → List ℕ
+queue_step depth held push value pop = cond (eqb pop 1) (drop 1 held) held ++ put_in depth held push value
+
+-- All that was put in comes out, in the same order, once each.
+pub first_in_first_out : {depth : ℕ} (held : ℕ → List ℕ) (push value pop : ℕ → ℕ)
+  → held 0 ≡ [] → ((t : ℕ) → held (suc t) ≡ queue_step depth (held t) (push t) (value t) (pop t))
+  → (t : ℕ) → before (λ t. put_in depth (held t) (push t) (value t)) t ≡ before (λ t. taken_out (held t) (pop t)) t ++ held t
+first_in_first_out held push value pop first step zero = sym first
+first_in_first_out {depth} held push value pop first step (suc t) =
+  let so_far = before (λ t. taken_out (held t) (pop t)) t in
+  let now_in = put_in depth (held t) (push t) (value t) in
+  ap (λ l. l ++ now_in) (first_in_first_out held push value pop first step t)
+    ∙ ap (λ l. (so_far ++ l) ++ now_in) (split (eqb (pop t) 1) (held t))
+    ∙ ap (λ l. l ++ now_in) (sym (append_assoc so_far (taken_out (held t) (pop t)) _))
+    ∙ append_assoc (so_far ++ taken_out (held t) (pop t)) _ now_in
+    ∙ ap (λ l. (so_far ++ taken_out (held t) (pop t)) ++ l) (sym (step t))
+  where
+    split : (b : Bool) (held : List ℕ) → held ≡ cond b (take 1 held) [] ++ cond b (drop 1 held) held
+    split true [] = refl
+    split true (_ ∷ _) = refl
+    split false _ = refl

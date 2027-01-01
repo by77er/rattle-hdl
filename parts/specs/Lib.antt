@@ -3,10 +3,7 @@ from Circuits.Expr use Moment
 from Circuits.Ring use ring
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.parts.types use queue-Ends, queue-Queue
-from native.Bool use eqb, ltb
-from native.List use drop, length
-from std.Bool use cond, ◌&&◌
-from std.List use List, [], ◌++◌, ◌∷◌
+from std.List use List
 from std.Option use some
 from std.Path use ◌≡◌
 
@@ -19,11 +16,6 @@ contents q now = ring (now.word q.memory.index) (2 ^ q.memory.places) (now.value
 -- What is always true of a queue's registers.
 unfoldable pub QueueKeeps : queue-Queue → (depth : ℕ) → Moment → Type 0
 QueueKeeps q depth now = (now.value q.front.index < 2 ^ q.memory.places) × (now.value q.count.index ≤ depth)
-
--- What one clock does to what a queue holds.
-abbrev pub queue_step : (depth : ℕ) → List ℕ → (push value pop : ℕ) → List ℕ
-queue_step depth held push value pop =
-  cond (eqb pop 1) (drop 1 held) held ++ cond (eqb push 1 && ltb (length held) depth) [ value ] []
 
 -- Its signals are in the circuit.
 abbrev pub HasQueue : Circuit → queue-Queue → (bits places : ℕ) → Type 0

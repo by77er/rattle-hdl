@@ -1,0 +1,111 @@
+-- A sender and a receiver, each with a queue, from what their parts do on each clock.
+
+from Circuits.Fifo use put_in, queue_step, taken_out
+from Circuits.Plain use is_one
+from Circuits.Time use before
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Serial.Receive use Hears
+from Serial.Send use Sends, Small, left, level, next_ahead
+from Serial.Sender use Offers
+from native.Bool use eqb, ltb
+from native.List use drop, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- What a queue shows is what a sender wants to see.
+pub offered : (waiting : List ℕ) {valid word : ℕ} → valid ≡ cond (eqb (length waiting) 0) 0 1
+  → ((x : ℕ) (rest : List ℕ) → waiting ≡ x ∷ rest → word ≡ x) → Offers waiting valid word
+offered [] is _ = is
+offered (first ∷ rest) is oldest = (is ∙ grind, oldest first rest refl)
+
+pub fits : {bits : ℕ} (b : Bool) (v : ℕ) → v < 2 ^ bits → Small bits (cond b [ v ] [])
+fits true v h = (h, tt)
+fits false v h = tt
+pub stays : (waiting ahead : List ℕ) → cond (eqb (cond (eqb (length ahead) 0) 1 0) 1) (drop 1 waiting) waiting ≡ left waiting ahead
+stays [] [] = refl
+stays (_ ∷ _) [] = refl
+stays [] (_ ∷ ahead) = grind
+stays (_ ∷ _) (_ ∷ ahead) = grind
+
+abbrev pub sender_run : {period bits depth : ℕ} (waiting ahead : ℕ → List ℕ) (push value pop line : ℕ → ℕ)
+  → waiting 0 ≡ [] → ahead 0 ≡ []
+  → ((t : ℕ) → waiting (suc t) ≡ queue_step depth (waiting t) (push t) (value t) (pop t))
+  → ((t : ℕ) → pop t ≡ cond (eqb (length (ahead t)) 0) 1 0)
+  → ((t : ℕ) → ahead (suc t) ≡ next_ahead period bits (waiting t) (ahead t))
+  → ((t : ℕ) → line t ≡ level (ahead t)) → ((t : ℕ) → value t < 2 ^ bits)
+  → Sends period bits (λ t. put_in depth (waiting t) (push t) (value t)) line
+sender_run {period} {bits} {depth} waiting ahead push value pop line w a waits pops goes shows small = record {
+  waiting = waiting; ahead = ahead; starts = (w, a); goes = goes; shows = shows;
+  small = λ t. fits (eqb (push t) 1 && ltb (length (waiting t)) depth) (value t) (small t);
+  waits = λ t. waits t ∙ ap (λ l. l ++ put_in depth (waiting t) (push t) (value t)) (rw (pops t) (stays (waiting t) (ahead t))) }
+
+pub receiver_run : {period half bits : ℕ} (left ticks seen last line : ℕ → ℕ)
+  → left 0 ≡ 0 → last 0 ≡ 1 → ((t : ℕ) → line t < 2)
+  → ((t : ℕ) →
+      (left (suc t) ≡ cond (eqb (left t) 0) (cond (eqb (last t) 1 && eqb (line t) 0) (suc (suc bits)) 0)
+          (cond (eqb (ticks t) 0) (cond (eqb (left t) (suc (suc bits)) && eqb (line t) 1) 0 (left t - 1)) (left t)))
+      × (ticks (suc t) ≡ cond (eqb (left t) 0) (half - 1) (cond (eqb (ticks t) 0) (period - 1) (ticks t - 1)))
+      × (seen (suc t) ≡ cond (eqb (ticks t) 0) (line t * 2 ^ bits + (seen t / 2) % 2 ^ bits) (seen t))
+      × (last (suc t) ≡ line t))
+  → {valid word : ℕ → ℕ}
+  → ((t : ℕ) → valid t ≡ cond (eqb (left t) 1 && (eqb (ticks t) 0 && eqb (line t) 1)) 1 0)
+  → ((t : ℕ) → word t ≡ (seen t / 2) % 2 ^ bits)
+  → Hears period half bits line (λ t. cond (eqb (valid t) 1) [ word t ] [])
+receiver_run {bits = bits} left ticks seen last line l p bit moves valid_is word_is = record {
+  left = left; ticks = ticks; seen = seen; last = last; is_bit = bit; starts = (l, p);
+  left_is = λ t. (moves t).0; ticks_is = λ t. (moves t).1; seen_is = λ t. (moves t).2; last_is = λ t. (moves t).3;
+  heard_is = λ t. rw (valid_is t, word_is t) (given (eqb (left t) 1 && (eqb (ticks t) 0 && eqb (line t) 1)) ((seen t / 2) % 2 ^ bits)) }
+  where
+    given : (b : Bool) (w : ℕ) → cond (eqb (cond b 1 0) 1) [ w ] [] ≡ cond b [ w ] []
+    given true _ = refl
+    given false _ = refl
+
+-- When nothing is turned away, all that was offered was put in.
+pub none_lost : {depth : ℕ} (held : ℕ → List ℕ) (push value : ℕ → ℕ) (t : ℕ)
+  → ((i : ℕ) → i < t → eqb (push i) 1 ≡ true → length (held i) < depth)
+  → before (λ i. put_in depth (held i) (push i) (value i)) t ≡ before (λ i. cond (eqb (push i) 1) [ value i ] []) t
+none_lost held push value zero room = refl
+none_lost {depth} held push value (suc t) room =
+  rw (none_lost held push value t (λ i h. room i omega)) (ap (λ b. before (λ i. cond (eqb (push i) 1) [ value i ] []) t ++ cond b [ value t ] []) (both (eqb (push t) 1) (room t omega)))
+  where
+    both : (b : Bool) → (b ≡ true → length (held t) < depth) → (b && ltb (length (held t)) depth) ≡ b
+    both true h = (let less = h refl in grind)
+    both false h = refl
+
+-- A queue's own signals say what is put in and what is taken out.
+pub put_in_is : (depth : ℕ) (held : List ℕ) (push value : ℕ) {ready : ℕ} → ready ≡ cond (ltb (length held) depth) 1 0
+  → cond (eqb push 1 && eqb ready 1) [ value ] [] ≡ put_in depth held push value
+put_in_is depth held push value is = rw (is, is_one (ltb (length held) depth)) refl
+
+pub taken_out_is : (held : List ℕ) (pop : ℕ) {valid word : ℕ} → valid ≡ cond (eqb (length held) 0) 0 1
+  → ((x : ℕ) (rest : List ℕ) → held ≡ x ∷ rest → word ≡ x)
+  → taken_out held pop ≡ cond (eqb pop 1 && eqb valid 1) [ word ] []
+taken_out_is [] pop is _ = rw is (none (eqb pop 1))
+  where
+    none : (b : Bool) {x : ℕ} → cond b [] [] ≡ cond (b && false) [ x ] []
+    none true = refl
+    none false = refl
+taken_out_is (x ∷ rest) pop is oldest =
+  let some : eqb (length (x ∷ rest)) 0 ≡ false = grind in
+  rw (is, some, oldest x rest refl) (one (eqb pop 1))
+  where
+    one : (b : Bool) → cond b [ x ] [] ≡ cond (b && true) [ x ] []
+    one true = refl
+    one false = refl
+
+-- When a word is offered and none is lost, there is room.
+pub room_when_kept : (held : List ℕ) (depth : ℕ) {push ready lost : ℕ} → ready ≡ cond (ltb (length held) depth) 1 0
+  → lost ≡ bit_and push (2 ^ 1 - 1 - ready) → lost ≡ 0 → eqb push 1 ≡ true → length held < depth
+room_when_kept held depth {push} {ready} {lost} is lost_is none some = elim cases [
+  | inl less ↦ less
+  | inr more ↦
+      let full : ltb (length held) depth ≡ false = grind in
+      let one : push ≡ 1 = grind in
+      let still : lost ≡ bit_and 1 (2 ^ 1 - 1 - 0) = lost_is ∙ rw (one, is, full) refl in
+      absurd (let wrong : 0 ≡ 1 = sym none ∙ still in omega)
+]
+  where
+    cases : (length held < depth) ⊎ (depth ≤ length held)
+    cases = omega

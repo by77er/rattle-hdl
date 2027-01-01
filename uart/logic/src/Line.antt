@@ -35,11 +35,6 @@ pub length-repeat : (n level : ℕ) → length (repeat n level) ≡ n
 length-repeat zero _ = refl
 length-repeat (suc n) level = ap suc (length-repeat n level)
 
--- All that a signal gave before clock t, in order.
-abbrev pub before : (ℕ → List ℕ) → ℕ → List ℕ
-before _ zero = []
-before gives (suc t) = before gives t ++ gives t
-
 pub length-digits : (bits w : ℕ) → length (digits bits w) ≡ bits
 length-digits zero _ = refl
 length-digits (suc bits) w = ap suc (length-digits bits (w / 2))

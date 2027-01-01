@@ -5,6 +5,7 @@ use hdl::expr::{Expr, and, equal, join, less, lit, minus, mux, not, plus, slice}
 
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Fifo as fifo };
 ghost { from Circuits.Growth use Extends };
 
 /// The signals of a queue. Contracts see what it holds as the list `specs.contents`.
@@ -73,7 +74,7 @@ pub fn connect(circuit: &mut Circuit, queue: Queue, ends: Ends, push: Expr, valu
         now.value queue.valid.index ≡ cond (eqb (length (specs.contents queue now)) 0) 0 1 →
         specs.QueueKeeps queue depth now →
         specs.QueueKeeps queue depth next
-        × specs.contents queue next ≡ specs.queue_step depth (specs.contents queue now)
+        × specs.contents queue next ≡ fifo.queue_step depth (specs.contents queue now)
             (expr.meaning now push) (expr.meaning now value) (expr.meaning now pop)
     }
 {

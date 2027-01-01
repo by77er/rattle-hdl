@@ -5,6 +5,8 @@ pub mod Circuit
 pub mod Growth
 pub mod Bounds
 pub mod Runs
+pub mod Time
+pub mod Fifo
 pub mod Ring
 pub mod Plain
 pub mod Bits

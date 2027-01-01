@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Hears
 pub mod Sends
+pub mod Whole
 
 
 from Circuits.Bounds use deeper, one_fits, zero_fits

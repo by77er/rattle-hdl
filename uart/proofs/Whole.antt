@@ -1,0 +1,240 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Whole ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use value_fits
+from Circuits.Circuit use Circuit, Follows, Settled, Sound, Starts
+from Circuits.Expr use Moment, meaning, signal, width
+from Circuits.Fifo use first_in_first_out, put_in, queue_step, taken_out
+from Circuits.Growth use Extends, extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_register, still_settled, still_signal, still_starts
+from Circuits.Ring use length-ring
+from Circuits.Time use Run, always, before, before_same
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+use Rattle.uart.crate.needs as needs
+from Rattle.parts.specs use QueueKeeps, contents
+from Rattle.uart.specs use Offers, SenderKeeps, ahead, given
+from Serial.Pair use has_heard, near_same, passes_on
+from Serial.Receive use Hears
+from Serial.Send use Sends, level as level_of, next_ahead, sent
+from Serial.Whole use none_lost, offered, put_in_is, room_when_kept, taken_out_is, receiver_run, sender_run
+from native.Bool use eqb
+from native.Nat use mul-le-mul
+from native.List use length
+from std.Bool use cond
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+mod _ {𝓁} (known : needs.uart-uart-known-13 {𝓁}) where
+  abbrev final : Circuit
+  final = known.args.circuit.new
+
+  to_connect_2 : Extends known.borrow-connect-2.new final
+  to_connect_2 = known.wire-lost.ensures.grows
+  to_incoming : Extends known.borrow-queue-2.new final
+  to_incoming = extends_trans known.connect-2.ensures.grows to_connect_2
+  to_receiver : Extends known.borrow-receiver.new final
+  to_receiver = extends_trans known.queue-incoming.ensures.grows to_incoming
+  to_level : Extends known.borrow-synchronised.new final
+  to_level = extends_trans known.receiver-hearing.ensures.grows to_receiver
+  to_connect : Extends known.borrow-connect.new final
+  to_connect = extends_trans known.synchronised-level.ensures.grows to_level
+  to_sender : Extends known.borrow-sender.new final
+  to_sender = extends_trans known.connect.ensures.grows to_connect
+  to_outgoing : Extends known.borrow-queue.new final
+  to_outgoing = extends_trans known.sender-sending.ensures.grows to_sender
+  grown : Extends known.args.circuit.old final
+  grown = extends_trans known.queue-outgoing.ensures.grows to_outgoing
+
+  out_bits : width known.get-2.result ≡ known.args.settings.bits
+  out_bits = rw (known.get-2.ensures.value) known.queue-outgoing.ensures.has.5
+
+  out_deep : known.args.settings.depth ≤ 2 ^ known.queue-outgoing.result.0.memory.places
+  out_deep = rw (known.queue-outgoing.ensures.has.12) known.requires.settings.7
+
+  in_deep : known.args.settings.depth ≤ 2 ^ known.queue-incoming.result.0.memory.places
+  in_deep = rw (known.queue-incoming.ensures.has.12) known.requires.settings.7
+
+  sender_starts : (now : Moment) → Starts known.borrow-sender.new now
+    → SenderKeeps known.args.settings.period known.args.settings.bits known.sender-sending.result now
+      × (ahead known.args.settings.period known.args.settings.bits known.sender-sending.result now ≡ [])
+  sender_starts = rw out_bits at known.sender-sending.ensures.starts
+
+  sender_shows : (now : Moment) → Settled known.borrow-sender.new now
+    → SenderKeeps known.args.settings.period known.args.settings.bits known.sender-sending.result now
+    → (now.value known.sender-sending.result.line.index ≡ level_of (ahead known.args.settings.period known.args.settings.bits known.sender-sending.result now))
+      × (now.value known.sender-sending.result.idle.index ≡ cond (eqb (length (ahead known.args.settings.period known.args.settings.bits known.sender-sending.result now)) 0) 1 0)
+  sender_shows = rw out_bits at known.sender-sending.ensures.shows
+
+  sender_moves : (now next : Moment) (waiting : List ℕ) → Follows known.borrow-sender.new now next
+    → SenderKeeps known.args.settings.period known.args.settings.bits known.sender-sending.result now
+    → Offers waiting (meaning now known.get.result) (meaning now known.get-2.result)
+    → SenderKeeps known.args.settings.period known.args.settings.bits known.sender-sending.result next
+      × (ahead known.args.settings.period known.args.settings.bits known.sender-sending.result next
+        ≡ next_ahead known.args.settings.period known.args.settings.bits waiting (ahead known.args.settings.period known.args.settings.bits known.sender-sending.result now))
+  sender_moves = rw out_bits at known.sender-sending.ensures.moves
+
+  mod _ (moments : ℕ → Moment) (run : Run final moments) where
+    clock : (t : ℕ) → Follows final (moments t) (moments (suc t))
+    clock = run.1
+    cycle : (t : ℕ) → Settled final (moments t)
+    cycle t = follows_settled (clock t)
+
+    -- ---- The sender and its queue
+
+    abbrev waiting : ℕ → List ℕ
+    waiting t = contents known.queue-outgoing.result.0 (moments t)
+    abbrev coming : ℕ → List ℕ
+    coming t = ahead known.args.settings.period known.args.settings.bits known.sender-sending.result (moments t)
+
+    abbrev SendKeeps : ℕ → Type 0
+    SendKeeps t = QueueKeeps known.queue-outgoing.result.0 known.args.settings.depth (moments t)
+      × SenderKeeps known.args.settings.period known.args.settings.bits known.sender-sending.result (moments t)
+
+    out_step : (t : ℕ) → SendKeeps t
+      → SendKeeps (suc t)
+        × (waiting (suc t) ≡ queue_step known.args.settings.depth (waiting t) (meaning (moments t) known.args.gives) (meaning (moments t) known.args.word)
+            ((moments t).value known.sender-sending.result.idle.index))
+        × (coming (suc t) ≡ next_ahead known.args.settings.period known.args.settings.bits (waiting t) (coming t))
+    unfolding Offers
+    out_step t (queue, sending) =
+      let (ready, valid, oldest) = known.queue-outgoing.ensures.shows (moments t) (still_settled to_outgoing (cycle t)) queue in
+      let (queue', moved) = known.connect.ensures.moves (moments t) (moments (suc t)) known.args.settings.depth (still_follows to_connect (clock t)) out_deep ready valid queue in
+      let (sending', on) = sender_moves (moments t) (moments (suc t)) (waiting t) (still_follows to_sender (clock t)) sending
+            (rw (known.get.ensures.value, known.get-2.ensures.value) (offered (waiting t) valid oldest)) in
+      ((queue', sending'), rw (known.get-3.ensures.value) at moved, on)
+
+
+    out_starts : SendKeeps 0 × (waiting 0 ≡ []) × (coming 0 ≡ [])
+    out_starts =
+      let (queue, none) = known.queue-outgoing.ensures.starts (moments 0) (still_starts to_outgoing run.0) in
+      let (sending, quiet) = sender_starts (moments 0) (still_starts to_sender run.0) in
+      ((queue, sending), none, quiet)
+
+    sends : (t : ℕ) → SendKeeps t
+    sends = always SendKeeps out_starts.0 (λ t keeps. (out_step t keeps).0)
+
+    abbrev gives : ℕ → ℕ
+    gives t = meaning (moments t) known.args.gives
+    abbrev word : ℕ → ℕ
+    word t = meaning (moments t) known.args.word
+
+    abbrev sending : Sends known.args.settings.period known.args.settings.bits
+      (λ t. put_in known.args.settings.depth (waiting t) (gives t) (word t)) (λ t. (moments t).value known.sender-sending.result.line.index)
+    sending = sender_run waiting coming gives word (λ t. (moments t).value known.sender-sending.result.idle.index) _
+      out_starts.1 out_starts.2 (λ t. (out_step t (sends t)).1)
+      (λ t. (sender_shows (moments t) (still_settled to_sender (cycle t)) (sends t).1).1)
+      (λ t. (out_step t (sends t)).2)
+      (λ t. (sender_shows (moments t) (still_settled to_sender (cycle t)) (sends t).1).0)
+      (λ t. rw (sym known.requires.word.1) (value_fits _ known.wire-lost.ensures.sound (cycle t) known.args.word (still_fits known.args.word grown known.requires.word.0)))
+
+    few : (t : ℕ) → length (waiting t) ≤ known.args.settings.depth
+    unfolding QueueKeeps contents
+    few t = rw (length-ring ((moments t).word known.queue-outgoing.result.0.memory.index) (2 ^ known.queue-outgoing.result.0.memory.places)
+        ((moments t).value known.queue-outgoing.result.0.front.index) ((moments t).value known.queue-outgoing.result.0.count.index)) (sends t).0.1
+
+    given_is : (t : ℕ) → given known.queue-outgoing.result.0.ready known.args.gives known.args.word (moments t)
+      ≡ put_in known.args.settings.depth (waiting t) (gives t) (word t)
+    given_is t = put_in_is known.args.settings.depth (waiting t) (gives t) (word t)
+      (known.queue-outgoing.ensures.shows (moments t) (still_settled to_outgoing (cycle t)) (sends t).0).0
+
+    within : (t : ℕ) → suc (length (sending.waiting t)) * suc ((known.args.settings.bits + 2) * known.args.settings.period)
+      ≤ (known.args.settings.depth + 1) * ((known.args.settings.bits + 2) * known.args.settings.period + 1)
+    within t = mul-le-mul (omega (few t)) omega
+
+    -- ---- The receiver
+
+    abbrev line : ℕ → ℕ
+    line t = meaning (moments t) known.args.line
+    abbrev seen : ℕ → ℕ
+    seen t = (moments t).value known.synchronised-level.result.index
+
+    level_bits : known.synchronised-level.result.bits ≡ 1
+    level_bits = known.synchronised-level.ensures.at.1 ∙ known.requires.line.1
+
+    hearing : Hears known.args.settings.period known.args.settings.half known.args.settings.bits seen
+      (λ t. cond (eqb ((moments t).value known.receiver-hearing.result.valid.index) 1) [ (moments t).value known.receiver-hearing.result.word.index ] [])
+    hearing =
+      let (left, last) = known.receiver-hearing.ensures.starts (moments 0) (still_starts to_receiver run.0) in
+      receiver_run (λ t. (moments t).value known.receiver-hearing.result.left.index) (λ t. (moments t).value known.receiver-hearing.result.ticks.index)
+        (λ t. (moments t).value known.receiver-hearing.result.seen.index) (λ t. (moments t).value known.receiver-hearing.result.last.index) seen
+        left last (λ t. rw level_bits at (value_fits _ known.wire-lost.ensures.sound (cycle t) (signal known.synchronised-level.result.bits known.synchronised-level.result.index)
+          (still_signal to_level known.synchronised-level.ensures.at.0)))
+        (λ t. rw (known.get-4.ensures.value) at (known.receiver-hearing.ensures.moves (moments t) (moments (suc t)) (still_follows to_receiver (clock t))))
+        (λ t. rw (known.get-4.ensures.value) at (known.receiver-hearing.ensures.shows (moments t) (still_settled to_receiver (cycle t))).0)
+        (λ t. (known.receiver-hearing.ensures.shows (moments t) (still_settled to_receiver (cycle t))).2)
+
+    quiet : (t : ℕ) → t < 2 → seen t ≡ 1
+    quiet zero _ = (known.synchronised-level.ensures.starts (moments 0) (still_starts to_level run.0)).0
+    quiet (suc zero) _ = (known.synchronised-level.ensures.starts (moments 0) (still_starts to_level run.0)).1 (moments 1) (still_follows to_level (clock 0))
+    quiet (suc (suc _)) h = absurd omega
+
+    late : (t : ℕ) → seen (2 + t) ≡ line t
+    late t = (let two : 2 + t ≡ suc (suc t) = omega in
+      ap seen two ∙ known.synchronised-level.ensures.moves (moments t) (moments (suc t)) (moments (suc (suc t)))
+        (still_follows to_level (clock t)) (still_follows to_level (clock (suc t))))
+
+
+    -- ---- The receiver's queue
+
+    abbrev held : ℕ → List ℕ
+    held t = contents known.queue-incoming.result.0 (moments t)
+    abbrev hears : ℕ → ℕ
+    hears t = (moments t).value known.receiver-hearing.result.valid.index
+    abbrev heard_word : ℕ → ℕ
+    heard_word t = (moments t).value known.receiver-hearing.result.word.index
+    abbrev takes : ℕ → ℕ
+    takes t = meaning (moments t) known.args.takes
+
+    abbrev HoldKeeps : ℕ → Type 0
+    HoldKeeps t = QueueKeeps known.queue-incoming.result.0 known.args.settings.depth (moments t)
+
+    in_step : (t : ℕ) → HoldKeeps t
+      → HoldKeeps (suc t) × (held (suc t) ≡ queue_step known.args.settings.depth (held t) (hears t) (heard_word t) (takes t))
+    in_step t queue =
+      let (ready, valid, oldest) = known.queue-incoming.ensures.shows (moments t) (still_settled to_incoming (cycle t)) queue in
+      let (queue', moved) = known.connect-2.ensures.moves (moments t) (moments (suc t)) known.args.settings.depth (still_follows to_connect_2 (clock t)) in_deep ready valid queue in
+      (queue', rw (known.get-5.ensures.value, known.get-6.ensures.value) at moved)
+
+    holds : (t : ℕ) → HoldKeeps t
+    holds = always HoldKeeps (known.queue-incoming.ensures.starts (moments 0) (still_starts to_incoming run.0)).0 (λ t keeps. (in_step t keeps).0)
+
+    comes_out : (t : ℕ) → ((i : ℕ) → i < t → (moments i).value known.wire-lost.result.index ≡ 0)
+      → before (λ i. cond (eqb (hears i) 1) [ heard_word i ] []) t ≡ before (λ i. taken_out (held i) (takes i)) t ++ held t
+    comes_out t kept =
+      sym (none_lost {depth = known.args.settings.depth} held hears heard_word t (λ i h some. room_when_kept (held i) known.args.settings.depth
+          (known.queue-incoming.ensures.shows (moments i) (still_settled to_incoming (cycle i)) (holds i)).0
+          (lost_is i) (kept i h) some))
+        ∙ first_in_first_out held hears heard_word takes (known.queue-incoming.ensures.starts (moments 0) (still_starts to_incoming run.0)).1
+            (λ i. (in_step i (holds i)).1) t
+      where
+        lost_is : (i : ℕ) → (moments i).value known.wire-lost.result.index
+          ≡ bit_and (hears i) (2 ^ 1 - 1 - (moments i).value known.queue-incoming.result.0.ready.index)
+        lost_is i = rw (known.and.ensures.value, known.not.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value, known.queue-incoming.ensures.has.1)
+          at (known.wire-lost.ensures.holds (moments i) (cycle i))
+
+pub uart-uart-returns-clause-grows {𝓁} : needs.uart-uart-returns-clause-grows-goal {𝓁}
+uart-uart-returns-clause-grows known = grown known
+
+pub uart-uart-returns-clause-sends {𝓁} : needs.uart-uart-returns-clause-sends-goal {𝓁}
+uart-uart-returns-clause-sends known moments run t =
+  let (done, after, soon, carried) = sent (sending known moments run) t in
+  (done, after, omega (soon, within known moments run t),
+    rw (before_same _ _ (given_is known moments run) t) carried)
+
+pub uart-uart-returns-clause-hears {𝓁} : needs.uart-uart-returns-clause-hears-goal {𝓁}
+uart-uart-returns-clause-hears known moments run n other words near carried =
+  has_heard (hearing known moments run) known.requires.settings.2 (omega (known.requires.settings)) near (quiet known moments run) (late known moments run) n carried
+
+pub uart-uart-returns-clause-gives {𝓁} : needs.uart-uart-returns-clause-gives-goal {𝓁}
+uart-uart-returns-clause-gives known moments run t kept =
+  comes_out known moments run t kept
+    ∙ ap (λ l. l ++ held known moments run t) (before_same _ _ (λ i.
+        (let (_, valid, oldest) = known.queue-incoming.ensures.shows (moments i) (still_settled (to_incoming known) (cycle known moments run i)) (holds known moments run i) in
+         taken_out_is (held known moments run i) (takes known moments run i) valid oldest)) t)
+
+pub uart-uart-returns-clause-joined {𝓁} : needs.uart-uart-returns-clause-joined-goal {𝓁}
+uart-uart-returns-clause-joined known moments run same t =
+  let (done, after, soon, got) = passes_on (sending known moments run) (hearing known moments run) known.requires.settings.2 (omega (known.requires.settings))
+        (near_same known.args.settings.period known.args.settings.half known.args.settings.bits known.requires.settings.3)
+        (quiet known moments run) (λ i. late known moments run i ∙ same i) t in
+  (done, after, omega (soon, within known moments run t),
+    got ∙ sym (before_same _ _ (given_is known moments run) t))

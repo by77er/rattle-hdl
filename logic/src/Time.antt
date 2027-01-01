@@ -1,0 +1,24 @@
+-- A circuit's run: a moment for each clock, from a reset on.
+
+from Circuits.Circuit use Circuit, Follows, Starts
+from Circuits.Expr use Moment
+from Prim.Native.Nat use suc, zero, ℕ
+from std.List use List, [], ◌++◌
+from std.Path use refl, ◌≡◌
+
+abbrev pub Run : Circuit → (ℕ → Moment) → Type 0
+Run circuit moments = Starts circuit (moments 0) × ((t : ℕ) → Follows circuit (moments t) (moments (suc t)))
+
+-- What holds at the start, and after each clock if it held before it, holds at all times.
+pub always : (Keeps : ℕ → Type 0) → Keeps 0 → ((t : ℕ) → Keeps t → Keeps (suc t)) → (t : ℕ) → Keeps t
+always Keeps first step zero = first
+always Keeps first step (suc t) = step t (always Keeps first step t)
+
+-- All that a signal gave before clock t, in order.
+abbrev pub before : (ℕ → List ℕ) → ℕ → List ℕ
+before _ zero = []
+before gives (suc t) = before gives t ++ gives t
+
+pub before_same : (f g : ℕ → List ℕ) → ((t : ℕ) → f t ≡ g t) → (t : ℕ) → before f t ≡ before g t
+before_same f g same zero = refl
+before_same f g same (suc t) = rw (before_same f g same t, same t) refl

@@ -2,8 +2,9 @@
 --
 -- It waits for the line to fall, and looks at it `half` clocks later, and then once in each `period`.
 
+from Circuits.Time use before
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
-from Serial.Line use Carries, at_rest, before, digits, digits-give, digits-mod, digits-top, frame, frame-end, frame-length, held, held-at, length-digits, length-frame, no_word, one_word, repeat
+from Serial.Line use Carries, at_rest, digits, digits-give, digits-mod, digits-top, frame, frame-end, frame-length, held, held-at, length-digits, length-frame, no_word, one_word, repeat
 from native.Bool use eqb
 from native.Nat use mul-le-mul_right
 from native.List use drop, drop-append_of_le, drop_of_length-le, get_or, get_or-append, get_or-append_right, length, length-append, take, take-append_of_le, take-suc, take_of_length-le
@@ -88,6 +89,11 @@ nothing_seen bits w seen =
   let none : suc bits - suc bits ≡ 0 = omega in
   rw none (drop_of_length-le (digits (suc bits) seen) {i = suc bits} (omega (length-digits (suc bits) seen)))
 
+-- The receiver looks at each bit of a sender's frame while the sender holds it. It does when their periods are the
+-- same, and when they differ by little.
+abbrev pub Near : (period half bits other : ℕ) → Type 0
+Near period half bits other = (i : ℕ) → i ≤ suc bits → (i * other ≤ half + i * period) × (half + i * period < suc i * other)
+
 mod _ {period half bits : ℕ} {line : ℕ → ℕ} {heard : ℕ → List ℕ} (run : Hears period half bits line heard) where
 
   -- While the line is at 1, nothing is heard.
@@ -136,11 +142,6 @@ mod _ {period half bits : ℕ} {line : ℕ → ℕ} {heard : ℕ → List ℕ} (
             ap line here ∙ level (suc i) omega ∙ ap (λ n. get_or (frame bits w) n 1) there) grind in
     (idle, up, got ∙ rw (run.heard_is v, l', is', same) (ap (λ l. l ++ [ w ]) (ap (λ l. before heard t ++ l) (two_left k _) ∙ append-nil _)))
 
-  -- The receiver looks at each bit of a sender's frame while the sender holds it. It does when their periods are the
-  -- same, and when they differ by little.
-  abbrev pub Near : (other : ℕ) → Type 0
-  Near other = (i : ℕ) → i ≤ suc bits → (i * other ≤ half + i * period) × (half + i * period < suc i * other)
-
   -- What the line is at during what it carries last.
   last_part : (l part : List ℕ) (t : ℕ) → ((i : ℕ) → i < length (l ++ part) → line (t + i) ≡ get_or (l ++ part) i 1)
     → (i : ℕ) → i < length part → line (t + length l + i) ≡ get_or part i 1
@@ -154,7 +155,7 @@ mod _ {period half bits : ℕ} {line : ℕ → ℕ} {heard : ℕ → List ℕ} (
   first_part l part t on i h = on i (omega (length-append l part)) ∙ get_or-append l part 1 i h
 
   -- A receiver that waits hears the words that the line then carries, all of them and nothing else.
-  pub hears : {other : ℕ} {words levels : List ℕ} → 0 < half → 0 < period → Near other → Carries other bits words levels → (t u : ℕ)
+  pub hears : {other : ℕ} {words levels : List ℕ} → 0 < half → 0 < period → Near period half bits other → Carries other bits words levels → (t u : ℕ)
     → run.left t ≡ 0 → run.last t ≡ 1 → ((i : ℕ) → i < length levels → line (t + i) ≡ get_or levels i 1) → u ≡ t + length levels
     → (run.left u ≡ 0) × (run.last u ≡ 1) × (before heard u ≡ before heard t ++ words)
   hears _ _ _ no_word t u idle up on at =

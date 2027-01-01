@@ -1,7 +1,8 @@
 -- A sender and a receiver on one line.
 
+from Circuits.Time use before
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
-from Serial.Line use Carries, before
+from Serial.Line use Carries
 from Serial.Receive use Hears, Near, hears, rests
 from Serial.Send use Sends, sent
 from native.List use get_or, get_or-append, get_or-append_right, length, length-append
@@ -26,26 +27,34 @@ at-before line (suc n) i h = elim cases [
     cases : (i ≡ n) ⊎ (i < n)
     cases = omega
 
+-- From a reset on, a receiver hears the words that its line has carried. It sees the line `delay` clocks late.
+pub has_heard : {period other half bits delay : ℕ} {line seen : ℕ → ℕ} {heard : ℕ → List ℕ} {words : List ℕ}
+  → (receiver : Hears period half bits seen heard)
+  → 0 < half → 0 < period → Near period half bits other
+  → ((t : ℕ) → t < delay → seen t ≡ 1) → ((t : ℕ) → seen (delay + t) ≡ line t)
+  → (n : ℕ) → Carries other bits words (before (λ t. [ line t ]) n) → before heard (delay + n) ≡ words
+has_heard {delay = delay} {line} {seen} {heard} receiver some often near quiet late n carried =
+  let (idle, up, none) = rests receiver delay 0 delay omega receiver.starts.0 receiver.starts.1 (λ i h. (let same : 0 + i ≡ i = omega in ap seen same ∙ quiet i h)) in
+  let (_, _, got) = hears receiver some often near carried delay (delay + n) idle up
+        (λ i h. late i ∙ sym (at-before line n i (omega (length-before line n)))) (omega (length-before line n)) in
+  got ∙ rw none refl
+
 -- Whatever a sender is given, a receiver on its line gives, in order, each word once and nothing else; and no later
--- than `delay` and the time that the words waiting at clock t need to be sent. The receiver sees the line `delay`
--- clocks late.
+-- than `delay` and the time that the words waiting at clock t need to be sent.
 pub passes_on : {period other half bits delay : ℕ} {line seen : ℕ → ℕ} {given heard : ℕ → List ℕ}
   → (sender : Sends other bits given line) (receiver : Hears period half bits seen heard)
-  → 0 < half → 0 < period → Near receiver other
+  → 0 < half → 0 < period → Near period half bits other
   → ((t : ℕ) → t < delay → seen t ≡ 1) → ((t : ℕ) → seen (delay + t) ≡ line t)
   → (t : ℕ) → (u : ℕ) × (t ≤ u) × (u ≤ t + delay + suc (length (sender.waiting t)) * suc ((bits + 2) * other))
     × (before heard u ≡ before given t)
-passes_on {delay = delay} {line} {seen} {given} {heard} sender receiver some often near quiet late t =
+passes_on {delay = delay} sender receiver some often near quiet late t =
   let (done, after, soon, carried) = sent sender t in
-  let (idle, up, none) = rests receiver delay 0 delay omega receiver.starts.0 receiver.starts.1 (λ i h. (let same : 0 + i ≡ i = omega in ap seen same ∙ quiet i h)) in
-  let (_, _, got) = hears receiver some often near carried delay (delay + done) idle up
-        (λ i h. late i ∙ sym (at-before line done i (omega (length-before line done)))) (omega (length-before line done)) in
-  (delay + done, omega, omega, got ∙ rw none refl)
+  (delay + done, omega, omega, has_heard receiver some often near quiet late done carried)
 
 -- It is enough to look at the first and the last bit.
-pub near_ends : {period half bits : ℕ} {line : ℕ → ℕ} {heard : ℕ → List ℕ} (run : Hears period half bits line heard) (other : ℕ)
-  → half < other → suc bits * other ≤ half + suc bits * period → half + suc bits * period < suc (suc bits) * other → Near run other
-near_ends {period} {half} {bits} run other first slow fast i few = elim cases [
+pub near_ends : (period half bits other : ℕ)
+  → half < other → suc bits * other ≤ half + suc bits * period → half + suc bits * period < suc (suc bits) * other → Near period half bits other
+near_ends period half bits other first slow fast i few = elim cases [
   | inl slower ↦ (
       (let least = mul-le-mul_right {m = i} {n = suc bits} (other - period) few in
        omega (spread slower i, spread slower (suc bits), least)),
@@ -60,3 +69,7 @@ near_ends {period} {half} {bits} run other first slow fast i few = elim cases [
     cases = omega
     spread : {a b : ℕ} → a ≤ b → (n : ℕ) → n * b ≡ n * a + n * (b - a)
     spread {a} {b} h n = (let whole : b ≡ a + (b - a) = omega in ap (λ x. n * x) whole ∙ mul-add n a (b - a))
+
+-- A receiver looks at the middle of the bits of a sender with its own period.
+pub near_same : (period half bits : ℕ) → half < period → Near period half bits period
+near_same period half bits h = near_ends period half bits period h omega omega

@@ -1,10 +1,11 @@
-from Circuits.Expr use Moment
-from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
-from Rattle.uart.types use receive-Receiver, send-Sender
+from Circuits.Expr use Expr, Moment, meaning
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.uart.types use receive-Receiver, send-Sender, uart-Settings, uart-Uart
 use Serial.Sender as sender
 from native.Bool use eqb
 from std.Bool use Bool, cond, ◌&&◌
-from std.List use List
+from std.List use List, [], ◌∷◌
+from Rattle.hdl.types use circuit-Signal
 from std.Path use ◌≡◌
 
 -- The levels of the line that are still to come of the word being sent.
@@ -41,3 +42,23 @@ Listens period half bits r now next line =
   × (next.value r.ticks.index ≡ cond (eqb left 0) (half - 1) (cond (eqb ticks 0) (period - 1) (ticks - 1)))
   × (next.value r.seen.index ≡ cond (eqb ticks 0) (line * 2 ^ bits + (seen / 2) % 2 ^ bits) seen)
   × (next.value r.last.index ≡ line)
+
+-- ---- Both
+
+-- Settings that a UART can be built from.
+abbrev pub Possible : uart-Settings → Type 0
+Possible s =
+  (0 < s.bits) × (s.bits ≤ 32) × (0 < s.half) × (s.half < s.period)
+  × (0 < s.places) × (s.places ≤ 32) × (0 < s.depth) × (s.depth ≤ 2 ^ s.places)
+
+-- The word that it is given in a clock, if it is given one and there is room.
+abbrev pub given : (room : circuit-Signal) → (gives word : Expr) → Moment → List ℕ
+given room gives word now = cond (eqb (meaning now gives) 1 && eqb (now.value room.index) 1) [ meaning now word ] []
+
+-- The word that it hears in a clock, if it hears one.
+abbrev pub heard : uart-Uart → Moment → List ℕ
+heard u now = cond (eqb (now.value u.hears.index) 1) [ now.value u.heard.index ] []
+
+-- The word that is taken out in a clock, if one waits and it is asked for.
+abbrev pub taken : uart-Uart → (takes : Expr) → Moment → List ℕ
+taken u takes now = cond (eqb (meaning now takes) 1 && eqb (now.value u.ready.index) 1) [ now.value u.word.index ] []

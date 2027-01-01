@@ -1,0 +1,119 @@
+//! A UART: a sender and a receiver, each with a queue.
+
+use crate::receive::{Receiver, receiver};
+use crate::send::{Sender, sender};
+use hdl::circuit::{Circuit, Signal};
+use hdl::expr::{Expr, and, not};
+use parts::queue::{Queue, connect, queue};
+use parts::sync::synchronised;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Time as time };
+ghost { from Circuits.Growth use Extends };
+ghost { use Serial.Line as serial };
+ghost { use Serial.Receive as listening };
+ghost { use Rattle.parts.specs as queues };
+
+/// How a UART is built.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    /// The bits of a word.
+    pub bits: u32,
+    /// The clocks for which a bit is on the line.
+    pub period: u64,
+    /// The clocks from a word's first falling edge to the first look at it. Half of the period is best.
+    pub half: u64,
+    /// Each queue's memory has 2^places words.
+    pub places: u32,
+    /// How many words each queue holds.
+    pub depth: u64,
+}
+
+/// The signals of a UART.
+#[derive(Clone, Copy)]
+pub struct Uart {
+    /// The line out.
+    pub line: Signal,
+    /// 1 when there is room for a word to send.
+    pub room: Signal,
+    /// 1 when a received word waits.
+    pub ready: Signal,
+    /// The oldest of the received words.
+    pub word: Signal,
+    /// 1 on the clock at which the line in was at 0 where a word should end.
+    pub broken: Signal,
+    /// 1 on the clock at which a received word is lost, because the queue is full.
+    pub lost: Signal,
+    /// 1 on the clock at which a word has been received.
+    pub hears: Signal,
+    /// That word.
+    pub heard: Signal,
+    /// The words that wait to be received.
+    pub incoming: Queue,
+}
+
+/// Sends the words that it is given on a clock when `gives` is 1 and there is room, and receives words from `line`. The
+/// oldest received word is taken out on a clock when `takes` is 1.
+pub fn uart(circuit: &mut Circuit, settings: Settings, line: Expr, gives: Expr, word: Expr, takes: Expr) -> Uart
+    requires settings { specs.Possible settings }
+    requires line { logic.Fits circuit.old line × expr.width line ≡ 1 }
+    requires gives { logic.Fits circuit.old gives × expr.width gives ≡ 1 }
+    requires word { logic.Fits circuit.old word × expr.width word ≡ settings.bits }
+    requires takes { logic.Fits circuit.old takes × expr.width takes ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    /// By some clock, the line has carried the words given before clock t, each one whole and in order, and nothing else.
+    ensures sends {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →
+        (done : ℕ) × (t ≤ done)
+        × (done ≤ t + (settings.depth + 1) * ((settings.bits + 2) * settings.period + 1))
+        × serial.Carries settings.period settings.bits
+            (time.before (λ i. specs.given result.room gives word (moments i)) t)
+            (time.before (λ i. [ (moments i).value result.line.index ]) done)
+    }
+    /// The words that the line in has carried by clock n, from a sender whose bits last for `other` clocks, have been
+    /// heard two clocks later, and no others. `Near` says how far that sender's clock may be off.
+    ensures hears {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments →
+        (n other : ℕ) (words : List ℕ) → listening.Near settings.period settings.half settings.bits other →
+        serial.Carries other settings.bits words (time.before (λ i. [ expr.meaning (moments i) line ]) n) →
+        time.before (λ i. specs.heard result (moments i)) (2 + n) ≡ words
+    }
+    /// The words heard come out in their order, or still wait, as long as none was lost for want of room.
+    ensures gives {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →
+        ((i : ℕ) → i < t → (moments i).value result.lost.index ≡ 0) →
+        time.before (λ i. specs.heard result (moments i)) t
+            ≡ time.before (λ i. specs.taken result takes (moments i)) t ++ queues.contents result.incoming (moments t)
+    }
+    /// With its line out joined to its line in, it hears the words that it was given, all of them and no others.
+    ensures joined {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments →
+        ((i : ℕ) → expr.meaning (moments i) line ≡ (moments i).value result.line.index) → (t : ℕ) →
+        (done : ℕ) × (t ≤ done)
+        × (done ≤ t + 2 + (settings.depth + 1) * ((settings.bits + 2) * settings.period + 1))
+        × time.before (λ i. specs.heard result (moments i)) done
+            ≡ time.before (λ i. specs.given result.room gives word (moments i)) t
+    }
+{
+    let Settings { bits, period, half, places, depth } = settings;
+    let (outgoing, outgoing_ends) = queue(circuit, "out", bits, places, depth);
+    let sending = sender(circuit, period, outgoing.valid.get(), outgoing.data.get());
+    connect(circuit, outgoing, outgoing_ends, gives, word, sending.idle.get());
+    let level = synchronised(circuit, "line", 1, line);
+    let hearing = receiver(circuit, bits, period, half, level.get());
+    let (incoming, incoming_ends) = queue(circuit, "in", bits, places, depth);
+    connect(circuit, incoming, incoming_ends, hearing.valid.get(), hearing.word.get(), takes);
+    let lost = circuit.wire("lost", and(hearing.valid.get(), not(incoming.ready.get())));
+    Uart {
+        line: sending.line,
+        room: outgoing.ready,
+        ready: incoming.valid,
+        word: incoming.data,
+        broken: hearing.broken,
+        lost,
+        hears: hearing.valid,
+        heard: hearing.word,
+        incoming,
+    }
+}
