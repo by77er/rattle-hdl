@@ -187,7 +187,7 @@ others, they go into the check that names differ. `Nets` in `Verilog.antt` needs
 | Bazel | 9.3.1 | its GitHub releases; `.bazelversion` names it |
 | Rattle, AnTT | 3237c1496bb7566637d2bacf51c67d8c984d4e56 | `tools/setup.sh` |
 | Yosys, Verilator, Icarus Verilog | 0.33, 5.020, 12.0 | Ubuntu 24.04: `apt install yosys verilator iverilog` |
-| Python 3, for the scripts | 3.12 | Ubuntu |
+| Python 3, for the scripts | 3.13 | any recent one |
 
 **Rattle's compiler.** `tools/setup.sh` downloads a build of exactly that commit from `rattle.bitcru.sh` and checks its hash. From source:
 `../ext/rattle/rattle/bootstrap.sh`, four to six hours on 12 cores with 32 GB. Put the result at `../ext/rattle/rattle/build/rattle`.
