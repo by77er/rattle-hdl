@@ -1,0 +1,15 @@
+load("@rattle//bazel:proofs.bzl", "rattle_logic")
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_logic(
+    name = "circuits",
+    libraries = {"//logic": "Circuits"},
+    visibility = ["//visibility:public"],
+)
+
+rattle_library(
+    name = "hdl",
+    logic = ":circuits",
+    visibility = ["//visibility:public"],
+    deps = ["@rattle//library/std"],
+)

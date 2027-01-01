@@ -1,0 +1,7 @@
+//! Circuits as values, with contracts on what they do.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod expr;
+pub mod circuit;

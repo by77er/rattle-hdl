@@ -1,0 +1,84 @@
+-- Combinational logic: an expression over the signals of a circuit, and the number that it stands for.
+
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, false, true
+from std.Path use refl, ◌≡◌
+
+-- Two operands of one width, and a result of that width. Adding, subtracting and multiplying wrap around.
+pub data Math : Type 0 where
+  both : Math
+  either : Math
+  differ : Math
+  add : Math
+  sub : Math
+  mul : Math
+
+-- Two operands of one width, and a result of one bit. Numbers have no sign.
+pub data Test : Type 0 where
+  equal : Test
+  less : Test
+
+pub data Shift : Type 0 where
+  left : Shift
+  right : Shift
+
+-- A signal is named by its place in the circuit's list of items. Each leaf says how many bits it has.
+pub data Expr : Type 0 where
+  signal : (bits index : ℕ) → Expr
+  literal : (bits value : ℕ) → Expr
+  read : (bits memory : ℕ) → (address : Expr) → Expr
+  invert : Expr → Expr
+  math : Math → (a b : Expr) → Expr
+  test : Test → (a b : Expr) → Expr
+  choose : (when then otherwise : Expr) → Expr
+  join : (high low : Expr) → Expr
+  slice : (low bits : ℕ) → Expr → Expr
+  shift : Shift → (value amount : Expr) → Expr
+
+-- How many bits an expression has.
+abbrev pub width : Expr → ℕ
+width (signal bits _) = bits
+width (literal bits _) = bits
+width (read bits _ _) = bits
+width (invert a) = width a
+width (math _ a _) = width a
+width (test _ _ _) = 1
+width (choose _ then _) = width then
+width (join high low) = width high + width low
+width (slice _ bits _) = bits
+width (shift _ value _) = width value
+
+-- What a circuit holds during one clock cycle: the value of each signal, and the words of each memory.
+pub record Moment : Type 0 where
+  pub value : ℕ → ℕ
+  pub word : ℕ → ℕ → ℕ
+
+abbrev pub compute : Math → (bits a b : ℕ) → ℕ
+compute both _ a b = bit_and a b
+compute either _ a b = bit_or a b
+compute differ _ a b = bit_xor a b
+compute add bits a b = (a + b) % 2 ^ bits
+compute sub bits a b = (a + (2 ^ bits - b)) % 2 ^ bits
+compute mul bits a b = a * b % 2 ^ bits
+
+abbrev pub holds : Test → (a b : ℕ) → Bool
+holds equal a b = eqb a b
+holds less a b = ltb a b
+
+abbrev pub moved : Shift → (bits a by : ℕ) → ℕ
+moved left bits a by = a * 2 ^ by % 2 ^ bits
+moved right _ a by = a / 2 ^ by
+
+-- The number that an expression stands for in a moment.
+abbrev pub meaning : Moment → Expr → ℕ
+meaning now (signal _ index) = now.value index
+meaning _ (literal _ value) = value
+meaning now (read _ memory address) = now.word memory (meaning now address)
+meaning now (invert a) = 2 ^ width a - 1 - meaning now a
+meaning now (math op a b) = compute op (width a) (meaning now a) (meaning now b)
+meaning now (test op a b) = cond (holds op (meaning now a) (meaning now b)) 1 0
+meaning now (choose when then otherwise) = cond (eqb (meaning now when) 1) (meaning now then) (meaning now otherwise)
+meaning now (join high low) = meaning now high * 2 ^ width low + meaning now low
+meaning now (slice low bits a) = meaning now a / 2 ^ low % 2 ^ bits
+meaning now (shift way value amount) = moved way (width value) (meaning now value) (meaning now amount)

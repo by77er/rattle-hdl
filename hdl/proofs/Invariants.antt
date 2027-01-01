@@ -1,0 +1,27 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Expr use
+    Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
+from Circuits.Circuit use Item, drive, input, memory, output, register, wire, write
+from Prim.Native.Nat use ℕ, ◌+◌
+from RattleOwnership.References use RefValue
+
+-- How many operations an expression has.
+abbrev pub size : Expr → ℕ
+size (signal _ _) = 0
+size (literal _ _) = 0
+size (read _ _ address) = size address + 1
+size (invert a) = size a + 1
+size (math _ a b) = size a + size b + 1
+size (test _ a b) = size a + size b + 1
+size (choose when then otherwise) = size when + size then + size otherwise + 1
+size (join high low) = size high + size low + 1
+size (slice _ _ a) = size a + 1
+size (shift _ value amount) = size value + size amount + 1
+
+abbrev pub expr-Expr-impl-Drop-drop-size : Expr → ℕ
+expr-Expr-impl-Drop-drop-size = size
+
+abbrev pub expr-impl-Expr-width-size : RefValue Expr → ℕ
+expr-impl-Expr-width-size self = size self.now

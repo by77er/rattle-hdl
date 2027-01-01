@@ -1,0 +1,145 @@
+-- What was true of a circuit stays true as it grows.
+
+from Circuits.Circuit use
+    Allows, Circuit, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, memory, register, signal_bits
+from Circuits.Expr use
+    Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
+from native.List use get_elem?, get_elem?-eq-none, length, length-append, take, take-append_of_le
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod _ {A : Type 0} where
+  pub at_bound : (list : List A) (i : ℕ) {x : A} → get_elem? list i ≡ some x → i < length list
+  at_bound [] _ e = cc
+  at_bound (_ ∷ _) zero _ = omega
+  at_bound (_ ∷ rest) (suc i) e = omega (at_bound rest i e)
+
+  pub at_front : (front back : List A) (i : ℕ) → i < length front → get_elem? (front ++ back) i ≡ get_elem? front i
+  at_front [] _ _ h = absurd omega
+  at_front (_ ∷ _) _ zero _ = refl
+  at_front (_ ∷ front) back (suc i) h = at_front front back i omega
+
+  pub at_end : (front : List A) (x : A) → get_elem? (front ++ [ x ]) (length front) ≡ some x
+  at_end [] _ = refl
+  at_end (_ ∷ front) x = at_end front x
+
+  pub stays_at : (front back : List A) (i : ℕ) {x : A} → get_elem? front i ≡ some x → get_elem? (front ++ back) i ≡ some x
+  stays_at front back i e = at_front front back i (at_bound front i e) ∙ e
+
+  -- An element of a longer list was there before, or is the one that was added.
+  pub old_or_last : (front : List A) (x : A) (i : ℕ) {y : A} → get_elem? (front ++ [ x ]) i ≡ some y
+      → (get_elem? front i ≡ some y) ⊎ ((i ≡ length front) × (y ≡ x))
+  old_or_last [] x zero e = inr (refl, cc)
+  old_or_last [] x (suc i) e = absurd cc
+  old_or_last (_ ∷ _) _ zero e = inl e
+  old_or_last (_ ∷ front) x (suc i) e = elim (old_or_last front x i e) [
+    | inl was ↦ inl was
+    | inr last ↦ inr (ap suc last.0, last.1)
+  ]
+
+-- One circuit is the start of another.
+unfoldable pub Extends : (old new : Circuit) → Type 0
+Extends old new = (more : Circuit) × (new ≡ old ++ more)
+
+pub extends_refl : (c : Circuit) → Extends c c
+unfolding Extends
+extends_refl c = ([], sym (append-nil c))
+  where
+    append-nil : (c : Circuit) → c ++ [] ≡ c
+    append-nil [] = refl
+    append-nil (x ∷ c) = ap (λ r. x ∷ r) (append-nil c)
+
+pub extends_trans : {a b c : Circuit} → Extends a b → Extends b c → Extends a c
+unfolding Extends
+extends_trans {a} (m, p) (n, q) = (m ++ n, q ∙ ap (λ r. r ++ n) p ∙ append_assoc a m n)
+
+pub bits_stay : (c more : Circuit) (i : ℕ) {bits : ℕ} → signal_bits c i ≡ some bits → signal_bits (c ++ more) i ≡ some bits
+bits_stay c more i {bits} e = go (get_elem? c i) refl e
+  where
+    go : (it : Option Item) → get_elem? c i ≡ it → item_bits it ≡ some bits → signal_bits (c ++ more) i ≡ some bits
+    go none _ e = absurd cc
+    go (some x) is e = ap item_bits (stays_at c more i is) ∙ e
+
+pub fits_stay : (c more : Circuit) (e : Expr) → Fits c e → Fits (c ++ more) e
+fits_stay c more (signal _ i) f = bits_stay c more i f
+fits_stay _ _ (literal _ _) f = f
+fits_stay c more (read _ i a) (f, name_at) = (fits_stay c more a f, (name_at.0, stays_at c more i name_at.1))
+fits_stay c more (invert a) f = fits_stay c more a f
+fits_stay c more (math _ a b) (f, g, w) = (fits_stay c more a f, fits_stay c more b g, w)
+fits_stay c more (test _ a b) (f, g, w) = (fits_stay c more a f, fits_stay c more b g, w)
+fits_stay c more (choose s a b) (h, f, g, one, w) =
+  (fits_stay c more s h, fits_stay c more a f, fits_stay c more b g, one, w)
+fits_stay c more (join a b) (f, g, w) = (fits_stay c more a f, fits_stay c more b g, w)
+fits_stay c more (slice _ _ a) (f, some_bits, within) = (fits_stay c more a f, some_bits, within)
+fits_stay c more (shift _ a b) (f, g) = (fits_stay c more a f, fits_stay c more b g)
+
+pub still_fits : {old new : Circuit} (e : Expr) → Extends old new → Fits old e → Fits new e
+unfolding Extends
+still_fits {old} e (more, is) f = subst (λ c. Fits c e) (sym is) (fits_stay old more e f)
+
+pub still_at : {old new : Circuit} (i : ℕ) {item : Item} → Extends old new → get_elem? old i ≡ some item → get_elem? new i ≡ some item
+unfolding Extends
+still_at {old} i {item} (more, is) at = subst (λ c. get_elem? c i ≡ some item) (sym is) (stays_at old more i at)
+
+pub still_signal : {old new : Circuit} {i bits : ℕ} → Extends old new → signal_bits old i ≡ some bits → signal_bits new i ≡ some bits
+unfolding Extends
+still_signal {old} {i = i} {bits = bits} (more, is) at = subst (λ c. signal_bits c i ≡ some bits) (sym is) (bits_stay old more i at)
+
+pub still_register : {old new : Circuit} {i bits : ℕ} → Extends old new → IsRegister old i bits → IsRegister new i bits
+unfolding IsRegister
+still_register {i = i} more (name, first, at) = (name, first, still_at i more at)
+
+-- A clock of the longer circuit is one of the shorter.
+pub still_follows : {old new : Circuit} {now next : Moment} → Extends old new → Follows new now next → Follows old now next
+unfolding Follows
+still_follows more f i item at = f i item (still_at i more at)
+
+pub still_settled : {old new : Circuit} {now : Moment} → Extends old new → Settled new now → Settled old now
+unfolding Settled
+still_settled more f i item at = f i item (still_at i more at)
+
+pub follows_settled : {c : Circuit} {now next : Moment} → Follows c now next → Settled c now
+unfolding Follows Settled
+follows_settled f i item at = (f i item at).0
+
+pub still_starts : {old new : Circuit} {now : Moment} → Extends old new → Starts new now → Starts old now
+unfolding Starts
+still_starts more f i name bits first at = f i name bits first (still_at i more at)
+
+pub last_follows : (c : Circuit) (item : Item) {now next : Moment} → Follows (c ++ [ item ]) now next → Holds item (length c) now × Moves item now next
+unfolding Follows
+last_follows c item f = f (length c) item (at_end c item)
+
+pub last_settled : (c : Circuit) (item : Item) {now : Moment} → Settled (c ++ [ item ]) now → Holds item (length c) now
+unfolding Settled
+last_settled c item f = f (length c) item (at_end c item)
+
+pub grows : (c : Circuit) (item : Item) → Extends c (c ++ [ item ])
+unfolding Extends
+grows _ item = ([ item ], refl)
+
+pub last_register : (c : Circuit) (name : List ℕ) (bits : ℕ) (first : Option ℕ) → IsRegister (c ++ [ register name bits first ]) (length c) bits
+unfolding IsRegister
+last_register c name bits first = (name, first, at_end c _)
+
+pub last_starts : (c : Circuit) (name : List ℕ) (bits first : ℕ) {now : Moment}
+    → Starts (c ++ [ register name bits (some first) ]) now → now.value (length c) ≡ first
+unfolding Starts
+last_starts c name bits first s = s (length c) name bits first (at_end c _)
+
+pub sound_grows : (c : Circuit) (item : Item) → Sound c → Allows c item → Sound (c ++ [ item ])
+sound_grows c item sound allowed i x at = elim (old_or_last c item i at) [
+  | inl was ↦ subst (λ front. Allows front x) (sym (take-append_of_le i c [ item ] (le (at_bound c i was)))) (sound i x was)
+  | inr (last, is) ↦
+      let front : take i (c ++ [ item ]) ≡ c = ap (λ n. take n (c ++ [ item ])) last ∙ take_all c item in
+      subst (λ front. Allows front x) (sym front) (subst (Allows c) (sym is) allowed)
+]
+  where
+    le : {a b : ℕ} → a < b → a ≤ b
+    le h = omega
+    take_all : (c : Circuit) (x : Item) → take (length c) (c ++ [ x ]) ≡ c
+    take_all [] _ = refl
+    take_all (y ∷ c) x = ap (λ r. y ∷ r) (take_all c x)

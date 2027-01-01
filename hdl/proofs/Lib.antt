@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use width_fits
+from Circuits.Circuit use Circuit, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
+from Circuits.Expr use width
+from Circuits.Growth use
+    at_end, grows, last_follows, last_register, last_settled, last_starts, sound_grows
+from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.hdl.crate.needs as needs
+from std.List use ◌++◌, [], ◌∷◌
+from std.Option use none, some, Option
+from std.Path use refl, subst, sym, ap, ◌≡◌
+from std.Logic use ◌⊎◌, inl, inr
+
+pub ruleset default_tactic = (auto, sound_grows, at_end, grows, last_follows, last_register, last_settled, last_starts)
+
+pub circuit-impl-Circuit-wire-width-bits-requires {𝓁} : needs.circuit-impl-Circuit-wire-width-bits-requires-goal {𝓁}
+circuit-impl-Circuit-wire-width-bits-requires known =
+  let sound = subst Sound (sym known.fields_of-self.is) known.invariant_of-self.sound in
+  omega ((width_fits known.args.self.old sound known.args.value known.requires).1)

@@ -1,0 +1,6 @@
+//! The standard library of circuits.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod count;

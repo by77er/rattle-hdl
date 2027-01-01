@@ -1,0 +1,141 @@
+//! A circuit: a list of items that only grows.
+
+use crate::expr::Expr;
+use std::marker::Model;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+
+#[derive(Drop)]
+#[total]
+pub enum Item {
+    Input(String, u32),
+    Output(String, Expr),
+    Wire(String, Expr),
+    Register(String, u32, Option<u64>),
+    Memory(String, u32, u32),
+    Drive(usize, Expr),
+    Write(usize, Expr, Expr, Expr),
+}
+
+impl Model for Item {
+    ghost Value = { logic.Item };
+    ghost Input = { logic.input };
+    ghost Output = { logic.output };
+    ghost Wire = { logic.wire };
+    ghost Register = { logic.register };
+    ghost Memory = { logic.memory };
+    ghost Drive = { logic.drive };
+    ghost Write = { logic.write };
+}
+
+/// A signal of a circuit, by its place in the list of items.
+#[derive(Clone, Copy)]
+pub struct Signal {
+    pub bits: u32,
+    pub index: usize,
+}
+
+impl Signal {
+    /// The expression that reads it.
+    pub fn get(self) -> Expr
+        ensures { result ≡ expr.signal self.bits self.index }
+    {
+        Expr::Signal(self.bits, self.index)
+    }
+}
+
+/// What a register still lacks: what it holds next. It can't be dropped, so a register can't be forgotten, and it is
+/// used up when the register is driven, so it can't be driven twice.
+pub struct Next {
+    pub bits: u32,
+    pub index: usize,
+}
+
+#[derive(Drop)]
+#[total]
+pub struct Circuit {
+    items: Vec<Item>,
+    ghost sound: { logic.Sound items },
+}
+
+impl Model for Circuit {
+    ghost Value = { logic.Circuit };
+    ghost Circuit = { λ items. items };
+}
+
+impl Circuit {
+    pub fn new() -> Circuit
+        ensures { result ≡ [] }
+    {
+        Circuit { items: Vec::new() }
+    }
+
+    pub fn input(&mut self, name: &str, bits: u32) -> Signal
+        requires { logic.IsWidth bits }
+        ensures { self.new ≡ self.old ++ [ logic.input name.now bits ] }
+        ensures grows { Extends self.old self.new }
+        ensures fits { logic.signal_bits self.new result.index ≡ Some bits }
+        ensures at { (result.index ≡ length self.old) × (result.bits ≡ bits) }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Input(String::from(name), bits));
+        Signal { bits, index }
+    }
+
+    pub fn output(&mut self, name: &str, value: Expr)
+        requires { logic.Fits self.old value }
+        ensures { self.new ≡ self.old ++ [ logic.output name.now value ] }
+        ensures grows { Extends self.old self.new }
+    {
+        self.items.push(Item::Output(String::from(name), value));
+    }
+
+    pub fn wire(&mut self, name: &str, value: Expr) -> Signal
+        requires { logic.Fits self.old value }
+        ensures { self.new ≡ self.old ++ [ logic.wire name.now value ] }
+        ensures grows { Extends self.old self.new }
+        ensures fits { logic.signal_bits self.new result.index ≡ Some (expr.width value) }
+        ensures holds {
+            (now : expr.Moment) → logic.Settled self.new now → now.value result.index ≡ expr.meaning now value
+        }
+        ensures at { (result.index ≡ length self.old) × (result.bits ≡ expr.width value) }
+    {
+        let index = self.items.len();
+        let bits = value.width();
+        self.items.push(Item::Wire(String::from(name), value));
+        Signal { bits, index }
+    }
+
+    pub fn register(&mut self, name: &str, bits: u32, first: Option<u64>) -> (Signal, Next)
+        requires { logic.IsWidth bits }
+        requires { (v : ℕ) → first ≡ Some v → v < 2 ^ bits }
+        ensures { self.new ≡ self.old ++ [ logic.register name.now bits first ] }
+        ensures grows { Extends self.old self.new }
+        ensures fits { logic.signal_bits self.new result.0.index ≡ Some bits }
+        ensures drives { logic.IsRegister self.new result.1.index bits }
+        ensures starts {
+            (v : ℕ) → first ≡ Some v → (now : expr.Moment) → logic.Starts self.new now → now.value result.0.index ≡ v
+        }
+        ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) }
+        ensures next { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Register(String::from(name), bits, first));
+        (Signal { bits, index }, Next { bits, index })
+    }
+
+    pub fn drive(&mut self, next: Next, value: Expr)
+        requires { logic.Fits self.old value }
+        requires { logic.IsRegister self.old next.index (expr.width value) }
+        ensures { self.new ≡ self.old ++ [ logic.drive next.index value ] }
+        ensures grows { Extends self.old self.new }
+        ensures moves {
+            (now next' : expr.Moment) → logic.Follows self.new now next' → next'.value next.index ≡ expr.meaning now value
+        }
+    {
+        let Next { bits: _, index } = next;
+        self.items.push(Item::Drive(index, value));
+    }
+}

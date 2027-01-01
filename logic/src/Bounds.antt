@@ -1,0 +1,169 @@
+-- Every value fits into its bits: in a sound circuit nothing overflows unseen.
+
+from Circuits.Circuit use
+    Allows, Circuit, Fits, Follows, IsWidth, Item, Settled, Sound, input, item_bits, memory, output, register, signal_bits, wire,
+    write, drive
+from Circuits.Expr use
+    Expr, Math, Moment, Shift, Test, add, both, choose, compute, differ, either, equal, holds, invert, join, left, less,
+    literal, math, meaning, moved, mul, read, right, shift, signal, slice, sub, test, width
+from Circuits.Growth use at_bound, at_front
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow, two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
+from native.Bool use eqb, ltb
+from native.Nat use mul-le-mul_right, pow-add
+from native.List use get_elem?, length, take, take-append-drop, drop, length-take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+mod_lt : (a k : ℕ) → a % 2 ^ k < 2 ^ k
+mod_lt a k = grind (two-pow-pos k)
+
+pub zero_fits : (k : ℕ) → 0 < 2 ^ k
+zero_fits = two-pow-pos
+
+pub one_fits : (k : ℕ) → 0 < k → 1 < 2 ^ k
+one_fits k some_bits = two-pow-lt-two-pow 0 k some_bits
+
+compute_fits : (op : Math) (k a b : ℕ) → a < 2 ^ k → b < 2 ^ k → compute op k a b < 2 ^ k
+compute_fits both k a b f g = omega (bit_and-le_left a b)
+compute_fits either k a b f g = bit_or-lt-two-pow k a b f g
+compute_fits differ k a b f g = bit_xor-lt-two-pow k a b f g
+compute_fits add k a b _ _ = mod_lt _ k
+compute_fits sub k a b _ _ = mod_lt _ k
+compute_fits mul k a b _ _ = mod_lt _ k
+
+bit_fits : (b : Bool) → cond b 1 0 < 2 ^ 1
+bit_fits true = omega
+bit_fits false = omega
+
+cond_fits : (b : Bool) (x y k : ℕ) → x < 2 ^ k → y < 2 ^ k → cond b x y < 2 ^ k
+cond_fits true _ _ _ f _ = f
+cond_fits false _ _ _ _ g = g
+
+moved_fits : (way : Shift) (k a by : ℕ) → a < 2 ^ k → moved way k a by < 2 ^ k
+moved_fits left k a by _ = mod_lt _ k
+moved_fits right k a by f = grind
+
+join_fits : (m n a b : ℕ) → a < 2 ^ m → b < 2 ^ n → a * 2 ^ n + b < 2 ^ (m + n)
+join_fits m n a b f g =
+  let step : suc a * 2 ^ n ≤ 2 ^ m * 2 ^ n = mul-le-mul_right (2 ^ n) f in
+  let power : 2 ^ (m + n) ≡ 2 ^ m * 2 ^ n = pow-add 2 m n in
+  grind only (step, power, g)
+
+-- Signals that fit give expressions that fit.
+mod _ (c : Circuit) (now : Moment)
+    (signals : (i bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits)
+    (words : (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → (at : ℕ) → now.word i at < 2 ^ bits)
+    where
+  meaning_fits : (e : Expr) → Fits c e → meaning now e < 2 ^ width e
+  meaning_fits (signal bits i) f = signals i bits f
+  meaning_fits (literal _ _) f = f.1
+  meaning_fits (read bits i a) (_, name_at) = words i bits (width a) name_at.0 name_at.1 (meaning now a)
+  meaning_fits (invert a) f = omega (two-pow-pos (width a))
+  meaning_fits (math op a b) (f, g, w) =
+    compute_fits op (width a) _ _ (meaning_fits a f) (subst (λ k. meaning now b < 2 ^ k) (sym w) (meaning_fits b g))
+  meaning_fits (test op a b) _ = bit_fits (holds op (meaning now a) (meaning now b))
+  meaning_fits (choose s a b) (_, f, g, _, w) =
+    cond_fits _ _ _ (width a) (meaning_fits a f) (subst (λ k. meaning now b < 2 ^ k) (sym w) (meaning_fits b g))
+  meaning_fits (join a b) (f, g, _) = join_fits (width a) (width b) _ _ (meaning_fits a f) (meaning_fits b g)
+  meaning_fits (slice low bits a) _ = mod_lt _ bits
+  meaning_fits (shift way a b) (f, _) = moved_fits way (width a) _ _ (meaning_fits a f)
+
+-- What stands before a place is in the circuit.
+before : (c : Circuit) (n i : ℕ) {item : Item} → get_elem? (take n c) i ≡ some item → get_elem? c i ≡ some item
+before c n i {item} at =
+  subst (λ list. get_elem? list i ≡ some item) (take-append-drop n c)
+    (at_front (take n c) (drop n c) i (at_bound (take n c) i at) ∙ at)
+
+pub at_or_not : (list : Circuit) (j : ℕ)
+    → (get_elem? list j ≡ none) ⊎ ((item : Item) × (get_elem? list j ≡ some item))
+at_or_not list j = go (get_elem? list j) refl
+  where
+    go : (it : Option Item) → get_elem? list j ≡ it → (get_elem? list j ≡ none) ⊎ ((item : Item) × (get_elem? list j ≡ some item))
+    go none e = inl e
+    go (some x) e = inr (x, e)
+
+earlier : (c : Circuit) (i j : ℕ) {item : Item} → get_elem? (take i c) j ≡ some item → {n : ℕ} → i < suc n → j < n
+earlier c i j at h = omega (at_bound (take i c) j at, length-take i c)
+
+-- Every signal of a sound circuit fits into its bits.
+pub signal_fits : (c : Circuit) {now : Moment} → Sound c → Settled c now
+    → (i bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits
+unfolding Settled
+signal_fits c {now} sound follows i bits is = below (suc i) i omega bits is
+  where
+    place : (i : ℕ) (it : Option Item) → get_elem? c i ≡ it → ((e : Expr) → Fits (take i c) e → meaning now e < 2 ^ width e)
+        → (bits : ℕ) → item_bits it ≡ some bits → now.value i < 2 ^ bits
+    place i none _ _ bits e = absurd cc
+    place i (some (input name k)) at _ bits e = subst (λ n. now.value i < 2 ^ n) cc (follows i _ at)
+    place i (some (output _ _)) _ _ bits e = absurd cc
+    place i (some (wire name x)) at fits bits e =
+      subst (λ n. now.value i < 2 ^ n) cc (subst (λ v. v < 2 ^ width x) (sym (follows i _ at)) (fits x (sound i _ at)))
+    place i (some (register name k first)) at _ bits e = subst (λ n. now.value i < 2 ^ n) cc (follows i _ at)
+    place i (some (memory _ _ _)) _ _ bits e = absurd cc
+    place i (some (drive _ _)) _ _ bits e = absurd cc
+    place i (some (write _ _ _ _)) _ _ bits e = absurd cc
+
+    below : (n i : ℕ) → i < n → (bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits
+    below zero i h = absurd omega
+    below (suc n) i h = place i (get_elem? c i) refl
+      (meaning_fits (take i c) now
+        (λ j k at. elim (at_or_not (take i c) j) [
+          | inl none_there ↦ absurd (grind only (at, none_there))
+          | inr (item, there) ↦ below n j (earlier c i j there h) k (ap item_bits (before c i j there) ∙ sym (ap item_bits there) ∙ at)
+        ])
+        (λ j k places name at place. follows j _ (before c i j at) place))
+
+-- Every expression that fits a sound circuit gives a number that fits into its bits.
+pub value_fits : (c : Circuit) {now : Moment} → Sound c → Settled c now → (e : Expr) → Fits c e → meaning now e < 2 ^ width e
+unfolding Settled
+value_fits c {now} sound follows = meaning_fits c now (signal_fits c sound follows) (λ i _ _ _ at place. follows i _ at place)
+
+mod _ (c : Circuit) (signals : (i bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits)
+    (words : (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → IsWidth bits) where
+  width_of : (e : Expr) → Fits c e → IsWidth (width e)
+  width_of (signal bits i) f = signals i bits f
+  width_of (literal _ _) f = f.0
+  width_of (read bits i a) (_, name_at) = words i bits (width a) name_at.0 name_at.1
+  width_of (invert a) f = width_of a f
+  width_of (math _ a _) f = width_of a f.0
+  width_of (test _ _ _) _ = (omega, omega)
+  width_of (choose _ a _) f = width_of a f.1
+  width_of (join a b) (f, g, w) = (omega ((width_of a f).0), w)
+  width_of (slice low bits a) (f, some_bits, within) = (some_bits, omega (within, (width_of a f).1))
+  width_of (shift _ a _) f = width_of a f.0
+
+memory_width : (c : Circuit) → Sound c → (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → IsWidth bits
+memory_width c sound i bits places name at = (sound i _ at).0
+
+pub signal_width : (c : Circuit) → Sound c → (i bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits
+signal_width c sound i bits is = below (suc i) i omega bits is
+  where
+    place : (i : ℕ) (it : Option Item) → get_elem? c i ≡ it → ((e : Expr) → Fits (take i c) e → IsWidth (width e))
+        → (bits : ℕ) → item_bits it ≡ some bits → IsWidth bits
+    place i none _ _ bits e = absurd cc
+    place i (some (input name k)) at _ bits e = subst IsWidth cc (sound i _ at)
+    place i (some (output _ _)) _ _ bits e = absurd cc
+    place i (some (wire name x)) at of bits e = subst IsWidth cc (of x (sound i _ at))
+    place i (some (register name k none)) at _ bits e = subst IsWidth cc (sound i _ at)
+    place i (some (register name k (some first))) at _ bits e = subst IsWidth cc (sound i _ at).0
+    place i (some (memory _ _ _)) _ _ bits e = absurd cc
+    place i (some (drive _ _)) _ _ bits e = absurd cc
+    place i (some (write _ _ _ _)) _ _ bits e = absurd cc
+
+    below : (n i : ℕ) → i < n → (bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits
+    below zero i h = absurd omega
+    below (suc n) i h = place i (get_elem? c i) refl
+      (width_of (take i c)
+        (λ j k at. elim (at_or_not (take i c) j) [
+          | inl none_there ↦ absurd (grind only (at, none_there))
+          | inr (item, there) ↦ below n j (earlier c i j there h) k (ap item_bits (before c i j there) ∙ sym (ap item_bits there) ∙ at)
+        ])
+        (λ j k places name at. memory_width c sound j k places name (before c i j at)))
+
+-- Every expression that fits a sound circuit has a proper width.
+pub width_fits : (c : Circuit) → Sound c → (e : Expr) → Fits c e → IsWidth (width e)
+width_fits c sound = width_of c (signal_width c sound) (memory_width c sound)

@@ -1,0 +1,206 @@
+//! Combinational logic: expressions over a circuit's signals.
+
+use std::marker::Model;
+
+ghost { use Circuits.Expr as logic };
+
+/// What two operands of one width give, with that width.
+#[derive(Clone, Copy)]
+pub enum Math {
+    Both,
+    Either,
+    Differ,
+    Add,
+    Sub,
+    Mul,
+}
+
+impl Model for Math {
+    ghost Value = { logic.Math };
+    ghost Both = { logic.both };
+    ghost Either = { logic.either };
+    ghost Differ = { logic.differ };
+    ghost Add = { logic.add };
+    ghost Sub = { logic.sub };
+    ghost Mul = { logic.mul };
+}
+
+/// What two operands of one width give as a single bit.
+#[derive(Clone, Copy)]
+pub enum Test {
+    Equal,
+    Less,
+}
+
+impl Model for Test {
+    ghost Value = { logic.Test };
+    ghost Equal = { logic.equal };
+    ghost Less = { logic.less };
+}
+
+#[derive(Clone, Copy)]
+pub enum Shift {
+    Left,
+    Right,
+}
+
+impl Model for Shift {
+    ghost Value = { logic.Shift };
+    ghost Left = { logic.left };
+    ghost Right = { logic.right };
+}
+
+#[derive(Drop)]
+#[total]
+pub enum Expr {
+    Signal(u32, usize),
+    Literal(u32, u64),
+    Read(u32, usize, Box<Expr>),
+    Invert(Box<Expr>),
+    Math(Math, Box<Expr>, Box<Expr>),
+    Test(Test, Box<Expr>, Box<Expr>),
+    Choose(Box<Expr>, Box<Expr>, Box<Expr>),
+    Join(Box<Expr>, Box<Expr>),
+    Slice(u32, u32, Box<Expr>),
+    Shift(Shift, Box<Expr>, Box<Expr>),
+}
+
+impl Model for Expr {
+    ghost Value = { logic.Expr };
+    ghost Signal = { logic.signal };
+    ghost Literal = { logic.literal };
+    ghost Read = { logic.read };
+    ghost Invert = { logic.invert };
+    ghost Math = { logic.math };
+    ghost Test = { logic.test };
+    ghost Choose = { logic.choose };
+    ghost Join = { logic.join };
+    ghost Slice = { logic.slice };
+    ghost Shift = { logic.shift };
+}
+
+/// A number of so many bits.
+pub fn lit(bits: u32, value: u64) -> Expr
+    ensures { result ≡ logic.literal bits value }
+{
+    Expr::Literal(bits, value)
+}
+
+/// Each bit turned over.
+pub fn not(a: Expr) -> Expr
+    ensures { result ≡ logic.invert a }
+{
+    Expr::Invert(Box::new(a))
+}
+
+/// The bits that both have.
+pub fn and(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.both a b }
+{
+    Expr::Math(Math::Both, Box::new(a), Box::new(b))
+}
+
+/// The bits that either has.
+pub fn or(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.either a b }
+{
+    Expr::Math(Math::Either, Box::new(a), Box::new(b))
+}
+
+/// The bits in which they differ.
+pub fn xor(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.differ a b }
+{
+    Expr::Math(Math::Differ, Box::new(a), Box::new(b))
+}
+
+/// The sum. It wraps around.
+pub fn plus(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.add a b }
+{
+    Expr::Math(Math::Add, Box::new(a), Box::new(b))
+}
+
+/// The difference. It wraps around.
+pub fn minus(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.sub a b }
+{
+    Expr::Math(Math::Sub, Box::new(a), Box::new(b))
+}
+
+/// The product's low bits.
+pub fn times(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.math logic.mul a b }
+{
+    Expr::Math(Math::Mul, Box::new(a), Box::new(b))
+}
+
+/// 1 if they are equal, else 0.
+pub fn equal(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.test logic.equal a b }
+{
+    Expr::Test(Test::Equal, Box::new(a), Box::new(b))
+}
+
+/// 1 if `a` is less than `b`, else 0. Numbers have no sign.
+pub fn less(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.test logic.less a b }
+{
+    Expr::Test(Test::Less, Box::new(a), Box::new(b))
+}
+
+/// `a` moved up by `b` places. What no longer fits is lost.
+pub fn left(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.shift logic.left a b }
+{
+    Expr::Shift(Shift::Left, Box::new(a), Box::new(b))
+}
+
+/// `a` moved down by `b` places.
+pub fn right(a: Expr, b: Expr) -> Expr
+    ensures { result ≡ logic.shift logic.right a b }
+{
+    Expr::Shift(Shift::Right, Box::new(a), Box::new(b))
+}
+
+/// `then` if `when` is 1, else `otherwise`.
+pub fn mux(when: Expr, then: Expr, otherwise: Expr) -> Expr
+    ensures { result ≡ logic.choose when then otherwise }
+{
+    Expr::Choose(Box::new(when), Box::new(then), Box::new(otherwise))
+}
+
+/// The bits of `high` above those of `low`.
+pub fn join(high: Expr, low: Expr) -> Expr
+    ensures { result ≡ logic.join high low }
+{
+    Expr::Join(Box::new(high), Box::new(low))
+}
+
+/// So many bits of `a`, from the one at `low` up.
+pub fn slice(a: Expr, low: u32, bits: u32) -> Expr
+    ensures { result ≡ logic.slice low bits a }
+{
+    Expr::Slice(low, bits, Box::new(a))
+}
+
+impl Expr {
+    /// How many bits it has.
+    pub fn width(&self) -> u32
+        requires { logic.width self.now < 2 ^ 32 }
+        ensures { result ≡ logic.width self.now }
+    {
+        match self {
+            Expr::Signal(bits, _) => *bits,
+            Expr::Literal(bits, _) => *bits,
+            Expr::Read(bits, _, _) => *bits,
+            Expr::Invert(a) => a.width(),
+            Expr::Math(_, a, _) => a.width(),
+            Expr::Test(_, _, _) => 1,
+            Expr::Choose(_, then, _) => then.width(),
+            Expr::Join(high, low) => high.width() + low.width(),
+            Expr::Slice(_, bits, _) => *bits,
+            Expr::Shift(_, value, _) => value.width(),
+        }
+    }
+}

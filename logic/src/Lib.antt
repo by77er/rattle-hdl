@@ -1,0 +1,6 @@
+-- Circuits, what they do on each clock, and what is proved of every one of them.
+
+pub mod Expr
+pub mod Circuit
+pub mod Growth
+pub mod Bounds
