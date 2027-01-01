@@ -1,0 +1,243 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Times ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Circuit use IsWidth, signal_bits
+from Circuits.Bounds use signal_fits
+from Circuits.Growth use extends_trans, follows_settled, still_follows, still_settled, still_signal
+from Circuits.Multiply use
+    busy_is, cond_bit, dec_choice, goes_acc, goes_full, goes_is, goes_left, goes_shifted, idle_is, is_busy, is_idle,
+    is_last, is_load, last_is, not_is
+from Circuits.Plain use as_bit, both_bit, down, is_one
+from Rattle.budget.specs use Times
+use Rattle.budget.crate.needs as needs
+from Prim.Native.Nat use bit_and, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from native.Bool use eqb
+from std.Bool use cond, not, ◌&&◌
+from std.Option use some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- Where the machine is
+--
+-- The four one-bit signals of `control`, each said as a choice rather than as the arithmetic a builder writes. Three
+-- of them are one rewrite: a comparison against nothing or against one is `is_busy` or `is_last` by `busy_is` and
+-- `last_is`, and nothing else is needed. The other two are about one-bit values, where `as_bit` says a value of one
+-- bit is 1 or 0 and `idle_is` and `both_bit` say what inverting and anding them come to.
+
+pub times-control-returns-clause-says {𝓁} : needs.times-control-returns-clause-says-goal {𝓁}
+times-control-returns-clause-says known =
+  λ now settled.
+    let grew = extends_trans (extends_trans (extends_trans known.wire-working.ensures.grows
+          known.wire-last.ensures.grows) known.wire-idle.ensures.grows) known.wire-load.ensures.grows in
+    let at_idle = still_settled known.wire-load.ensures.grows settled in
+    let at_last = still_settled known.wire-idle.ensures.grows at_idle in
+    let at_working = still_settled known.wire-last.ensures.grows at_last in
+    let at_old = still_settled known.wire-working.ensures.grows at_working in
+    let working_says = rw (known.less.ensures.value, known.lit.ensures.value, known.get.ensures.value)
+      at (known.wire-working.ensures.holds now at_working) in
+    let last_says = rw (known.equal.ensures.value, known.lit-2.ensures.value, known.get-2.ensures.value)
+      at (known.wire-last.ensures.holds now at_last) in
+    let working_bits : known.wire-working.result.bits ≡ 1
+      = rw (known.less.ensures.value) at known.wire-working.ensures.at.1 in
+    let idle_says = rw (known.and.ensures.value, known.not.ensures.value, known.or.ensures.value,
+        known.lit-3.ensures.value, known.get-3.ensures.value, known.get-4.ensures.value, working_bits)
+      at (known.wire-idle.ensures.holds now at_idle) in
+    let load_says = rw (known.and-2.ensures.value, known.get-5.ensures.value, known.get-6.ensures.value)
+      at (known.wire-load.ensures.holds now settled) in
+    let working_is = working_says ∙ ap (λ b. cond b 1 0) (busy_is (now.value known.args.held.left.index)) in
+    let last_is_one = last_says ∙ ap (λ b. cond b 1 0) (last_is (now.value known.args.held.left.index)) in
+    let full_fits = signal_fits known.args.circuit.old known.requires.sound at_old
+      known.args.held.full.index 1 (rw (known.requires.held.5) at known.requires.held.1) in
+    let offer_fits = signal_fits known.args.circuit.old known.requires.sound at_old
+      known.args.offer.index 1 known.requires.offer.0 in
+    let idle_is_one = idle_says
+      ∙ idle_is (now.value known.wire-working.result.index) (now.value known.args.held.full.index)
+          (is_busy (now.value known.args.held.left.index)) (eqb (now.value known.args.held.full.index) 1)
+          working_is (as_bit (now.value known.args.held.full.index) full_fits) in
+    let idle_chose = is_idle (now.value known.args.held.left.index)
+      (eqb (now.value known.args.held.full.index) 1) in
+    let load_is_one = load_says
+      ∙ ap (λ x. bit_and x (now.value known.args.offer.index)) idle_is_one
+      ∙ ap (λ y. bit_and (cond idle_chose 1 0) y)
+          (as_bit (now.value known.args.offer.index) offer_fits)
+      ∙ both_bit idle_chose (eqb (now.value known.args.offer.index) 1) in
+    (working_is, last_is_one, idle_is_one, load_is_one)
+
+-- ---- What a step works out
+--
+-- The five values of `datapath`, each said over plain numbers rather than over powers of two. Four are arithmetic a
+-- rewrite settles; the decrement is `Plain.down`, which says that adding all ones in so many bits takes one off a
+-- number that is not already nothing, and that is why the clause says nothing about a counter at rest.
+
+pub times-datapath-returns-clause-says {𝓁} : needs.times-datapath-returns-clause-says-goal {𝓁}
+times-datapath-returns-clause-says known =
+  λ now settled.
+    let at_down = still_settled known.wire-dec.ensures.grows settled in
+    let at_up = still_settled known.wire-down.ensures.grows at_down in
+    let at_sum = still_settled known.wire-up.ensures.grows at_up in
+    let at_low = still_settled known.wire-sum.ensures.grows at_sum in
+    let at_old = still_settled known.wire-low.ensures.grows at_low in
+    let size = known.args.held.acc.bits in
+    let low_says = rw (known.slice.ensures.value, known.get.ensures.value)
+      at (known.wire-low.ensures.holds now at_low) in
+    let sum_says = rw (known.plus.ensures.value, known.get-2.ensures.value, known.get-3.ensures.value)
+      at (known.wire-sum.ensures.holds now at_sum) in
+    let up_says = rw (known.left.ensures.value, known.get-4.ensures.value, known.lit.ensures.value,
+        known.requires.held.6)
+      at (known.wire-up.ensures.holds now at_up) in
+    let down_says = rw (known.right.ensures.value, known.get-5.ensures.value, known.lit-2.ensures.value)
+      at (known.wire-down.ensures.holds now at_down) in
+    let dec_says = rw (known.minus.ensures.value, known.get-6.ensures.value, known.lit-3.ensures.value)
+      at (known.wire-dec.ensures.holds now settled) in
+    let left_fits = signal_fits known.args.circuit.old known.requires.sound at_old
+      known.args.held.left.index known.args.held.left.bits known.requires.held.0 in
+    (low_says ∙ omega,
+     sum_says,
+     up_says ∙ omega,
+     down_says ∙ omega,
+     λ busy. dec_says ∙ down (now.value known.args.held.left.index) (2 ^ known.args.held.left.bits) busy left_fits)
+
+-- ---- The whole multiplier
+--
+-- Two clauses. `has` carries the registers' widths forward over the items the rest of the builder added, which is
+-- what `still_signal` is for. `times` is the one that matters: it takes the four signals `control` works out, the
+-- five values `datapath` works out and the five moves the drives promise, reads each of them as a choice on a
+-- one-bit value, and hands the five choices to `goes_is`, which says they are the machine's step. Nothing here is
+-- about multiplying; that was settled in `Circuits.Multiply` before any of this was written.
+
+pub times-multiplier-returns-clause-has {𝓁} : needs.times-multiplier-returns-clause-has-goal {𝓁}
+times-multiplier-returns-clause-has known =
+  let made = known.state-held.ensures in
+  let held = known.state-held.result.0 in
+  let grew = extends_trans (extends_trans (extends_trans known.control-working.ensures.grows
+        known.datapath-low.ensures.grows) known.steer_control.ensures.grows) known.steer_data.ensures.grows in
+  let left_w = made.wide_as.0 in
+  let full_w = made.wide_as.1 in
+  let acc_w = made.wide_as.2 in
+  let shifted_w = made.wide_as.3 in
+  let rest_w = made.wide_as.4 in
+  let left_at : signal_bits known.args.circuit.new held.left.index ≡ some held.left.bits
+    = rw (left_w) (still_signal grew made.at.0) in
+  let full_at : signal_bits known.args.circuit.new held.full.index ≡ some held.full.bits
+    = rw (full_w) (still_signal grew made.at.1) in
+  let acc_at : signal_bits known.args.circuit.new held.acc.index ≡ some held.acc.bits
+    = rw (acc_w) (still_signal grew made.at.2) in
+  let shifted_at : signal_bits known.args.circuit.new held.shifted.index ≡ some held.shifted.bits
+    = rw (shifted_w) (still_signal grew made.at.3) in
+  let rest_at : signal_bits known.args.circuit.new held.rest.index ≡ some held.rest.bits
+    = rw (rest_w) (still_signal grew made.at.4) in
+  let acc_width : IsWidth held.acc.bits = rw (acc_w) known.requires.widths.0 in
+  let rest_width : IsWidth held.rest.bits = rw (rest_w) known.requires.widths.1 in
+  let left_width : IsWidth held.left.bits = rw (left_w) known.requires.widths.2 in
+  let room : 1 < 2 ^ held.left.bits = rw (left_w) known.requires.widths.3 in
+  (left_at, full_at, acc_at, shifted_at, rest_at, full_w, shifted_w ∙ sym acc_w,
+   acc_width, rest_width, left_width, room)
+
+pub times-multiplier-returns-clause-times {𝓁} : needs.times-multiplier-returns-clause-times-goal {𝓁}
+unfolding Times
+times-multiplier-returns-clause-times known =
+  λ now next follows.
+    let made = known.state-held.ensures in
+    let held = known.state-held.result.0 in
+    let ctrl = known.control-working.ensures in
+    let steps_of = known.datapath-low.ensures in
+    let sc = known.steer_control.ensures in
+    let sd = known.steer_data.ensures in
+    let working = known.control-working.result.0 in
+    let lastly = known.control-working.result.1 in
+    let load = known.control-working.result.3 in
+    let low = known.datapath-low.result.0 in
+    let sum = known.datapath-low.result.1 in
+    let up = known.datapath-low.result.2 in
+    let down = known.datapath-low.result.3 in
+    let dec = known.datapath-low.result.4 in
+    let settled = follows_settled follows in
+    let at_datapath = still_settled (extends_trans sc.grows sd.grows) settled in
+    let at_control = still_settled (extends_trans steps_of.grows (extends_trans sc.grows sd.grows)) settled in
+    let says = ctrl.says now at_control in
+    let works = steps_of.says now at_datapath in
+    let moves = sc.moves now next (still_follows sd.grows follows) in
+    let shifts = sd.moves now next follows in
+    let size = known.args.wide in
+    let place = now.value held.left.index in
+    let held_full = eqb (now.value held.full.index) 1 in
+    let offered = eqb (now.value known.args.offer.index) 1 in
+    let takes = eqb (now.value known.args.taken.index) 1 in
+    let lowest = eqb (now.value held.rest.index % 2) 1 in
+    let two : now.value held.rest.index % 2 < 2 ^ 1 = omega in
+    let rest_low : now.value held.rest.index % 2 ≡ cond lowest 1 0
+      = as_bit (now.value held.rest.index % 2) two in
+    let full_fits = signal_fits known.args.circuit.new known.steer_data.ensures.sound settled
+      held.full.index 1 (still_signal (extends_trans ctrl.grows
+        (extends_trans steps_of.grows (extends_trans sc.grows sd.grows))) made.at.1) in
+    let taken_fits = signal_fits known.args.circuit.new known.steer_data.ensures.sound settled
+      known.args.taken.index 1 (still_signal (extends_trans (extends_trans (extends_trans (extends_trans
+        made.grows ctrl.grows) steps_of.grows) sc.grows) sd.grows) known.requires.ports.1.0) in
+    let acc_fits = signal_fits known.args.circuit.new known.steer_data.ensures.sound settled
+      held.acc.index size (still_signal (extends_trans ctrl.grows
+        (extends_trans steps_of.grows (extends_trans sc.grows sd.grows))) made.at.2) in
+    let load_is = ap (λ x. eqb x 1) says.3 ∙ is_one (is_load place held_full offered) in
+    let working_is = ap (λ x. eqb x 1) says.0 ∙ is_one (is_busy place) in
+    let low_bit = works.0 ∙ rest_low in
+    let both_is = ap (λ x. eqb x 1)
+        (ap (λ x. bit_and x (now.value low.index)) says.0
+          ∙ ap (λ y. bit_and (cond (is_busy place) 1 0) y) low_bit
+          ∙ both_bit (is_busy place) lowest)
+      ∙ is_one (is_busy place && lowest) in
+    let taken_not = not_is (now.value known.args.taken.index) takes
+      (as_bit (now.value known.args.taken.index) taken_fits) in
+    let kept = ap (λ x. bit_and x (2 ^ 1 - 1 - now.value known.args.taken.index))
+        (as_bit (now.value held.full.index) full_fits)
+      ∙ ap (λ y. bit_and (cond held_full 1 0) y) taken_not
+      ∙ both_bit held_full (not takes) in
+    let left_next = moves.0
+      ∙ ap (λ c. cond c known.args.steps (cond (eqb (now.value working.index) 1) (now.value dec.index) 0)) load_is
+      ∙ ap (λ x. cond (is_load place held_full offered) known.args.steps x)
+          (ap (λ c. cond c (now.value dec.index) 0) working_is
+            ∙ dec_choice place (now.value dec.index) works.4) in
+    let full_next = ap (λ x. eqb x 1)
+        (moves.1
+          ∙ ap (λ c. cond c (now.value lastly.index)
+                (bit_and (now.value held.full.index) (2 ^ 1 - 1 - now.value known.args.taken.index))) working_is
+          ∙ ap (λ x. cond (is_busy place) x
+                (bit_and (now.value held.full.index) (2 ^ 1 - 1 - now.value known.args.taken.index))) says.1
+          ∙ ap (λ y. cond (is_busy place) (cond (is_last place) 1 0) y) kept
+          ∙ cond_bit (is_busy place) (is_last place) (held_full && not takes))
+      ∙ is_one (goes_full place held_full takes) in
+    let sum_is : now.value sum.index ≡ (now.value held.acc.index + now.value held.shifted.index) % 2 ^ size
+      = rw (made.wide_as.2) at works.1 in
+    let up_is : now.value up.index ≡ now.value held.shifted.index * 2 % 2 ^ size
+      = rw (made.wide_as.2) at works.2 in
+    let acc_next = shifts.0
+      ∙ ap (λ c. cond c 0 (cond (eqb (bit_and (now.value working.index) (now.value low.index)) 1)
+            (now.value sum.index) (now.value held.acc.index))) load_is
+      ∙ ap (λ x. cond (is_load place held_full offered) 0 x)
+          (ap (λ c. cond c (now.value sum.index) (now.value held.acc.index)) both_is
+            ∙ ap (λ x. cond (is_busy place && lowest) x (now.value held.acc.index)) sum_is) in
+    let shifted_next = shifts.1
+      ∙ ap (λ c. cond c (now.value known.args.a.index)
+            (cond (eqb (now.value working.index) 1) (now.value up.index) (now.value held.shifted.index))) load_is
+      ∙ ap (λ x. cond (is_load place held_full offered) (now.value known.args.a.index) x)
+          (ap (λ c. cond c (now.value up.index) (now.value held.shifted.index)) working_is
+            ∙ ap (λ x. cond (is_busy place) x (now.value held.shifted.index)) up_is) in
+    let rest_next = shifts.2
+      ∙ ap (λ c. cond c (now.value known.args.b.index)
+            (cond (eqb (now.value working.index) 1) (now.value down.index) (now.value held.rest.index))) load_is
+      ∙ ap (λ x. cond (is_load place held_full offered) (now.value known.args.b.index) x)
+          (ap (λ c. cond c (now.value down.index) (now.value held.rest.index)) working_is
+            ∙ ap (λ x. cond (is_busy place) x (now.value held.rest.index)) works.3) in
+    let gone_left = goes_left known.args.steps place held_full offered in
+    let gone_full = goes_full place held_full takes in
+    let gone_acc = goes_acc size place (now.value held.acc.index) (now.value held.shifted.index)
+      held_full offered lowest in
+    let gone_shifted = goes_shifted size place (now.value held.shifted.index) (now.value known.args.a.index)
+      held_full offered in
+    ap (λ x. (x, eqb (next.value held.full.index) 1, next.value held.acc.index, next.value held.shifted.index,
+         next.value held.rest.index)) left_next
+      ∙ ap (λ x. (gone_left, x, next.value held.acc.index, next.value held.shifted.index,
+           next.value held.rest.index)) full_next
+      ∙ ap (λ x. (gone_left, gone_full, x, next.value held.shifted.index, next.value held.rest.index)) acc_next
+      ∙ ap (λ x. (gone_left, gone_full, gone_acc, x, next.value held.rest.index)) shifted_next
+      ∙ ap (λ x. (gone_left, gone_full, gone_acc, gone_shifted, x)) rest_next
+      ∙ goes_is size known.args.steps place (now.value held.acc.index) (now.value held.shifted.index)
+          (now.value held.rest.index) (now.value known.args.a.index) (now.value known.args.b.index)
+          held_full offered takes lowest acc_fits rest_low

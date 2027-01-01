@@ -1,0 +1,287 @@
+//! A multiplier that takes its time: one adder, one shifter, and a clock for each bit of the multiplier.
+//!
+//! This is the other half of the experiment. `adder.rt` and `pick.rt` buy depth with gates inside one clock; this
+//! buys gates with clocks. The same product is either one wide multiplier, paid for in gates and had in one clock,
+//! or one narrow adder used eight times over, paid for in clocks and in the registers that hold the work.
+//!
+//! **What the registers are.** `left` counts the steps of work still to do, so `0` means not working. `full` is 1
+//! while a product is being held for the consumer. `acc` is the product so far, `shifted` the multiplicand moved up
+//! by as many places as have been done, and `rest` what is left of the multiplier, moved down by the same. What
+//! those numbers mean, and what eight steps of them leave, is `Circuits.Multiply`, which says it without a circuit.
+//!
+//! **The handshake.** The convention is the one `parts/src/flow.rt` fixes: a word moves on a clock at which both
+//! `valid` and `ready` are 1, and neither side waits on the other to speak first. A request is taken when `ready`
+//! is 1, which is when nothing is being worked on and nothing is being held; a product is offered while `valid` is
+//! 1, and it does not move until it is taken. A `stage` of `flow.rt` is a buffer between two parts and there is
+//! nothing here for it to buffer, so the handshake is wired straight to the registers rather than through one.
+//!
+//! **The clock.** A moment `t` is what the circuit shows while clock `t` is given, and an edge carries it to moment
+//! `t + 1`. A request taken in moment `t` is loaded by that edge, so the first step is worked in moment `t + 1` and
+//! the product is held from moment `t + 1 + steps`.
+
+use hdl::circuit::{Circuit, Next, Signal};
+use hdl::expr::{and, equal, left, less, lit, minus, mux, not, or, plus, right, slice};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Multiply as mul };
+ghost { use Rattle.budget.specs as specs };
+ghost { from Circuits.Growth use Extends };
+
+/// What the multiplier holds between clocks.
+#[derive(Clone, Copy)]
+pub struct Held {
+    /// How many steps of work are left; 0 is not working.
+    pub left: Signal,
+    /// 1 while a product is being held for the consumer.
+    pub full: Signal,
+    /// The product so far.
+    pub acc: Signal,
+    /// The multiplicand, moved up by as many places as have been done.
+    pub shifted: Signal,
+    /// What is left of the multiplier, moved down by the same.
+    pub rest: Signal,
+}
+
+/// What those registers still need told.
+pub struct Ends {
+    pub left: Next,
+    pub full: Next,
+    pub acc: Next,
+    pub shifted: Next,
+    pub rest: Next,
+}
+
+/// The five registers, all starting at zero, which is idle and holding nothing.
+pub fn state(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32) -> (Held, Ends)
+    requires widths { logic.IsWidth wide × logic.IsWidth narrow × logic.IsWidth count }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        (logic.signal_bits circuit.new result.0.left.index ≡ Some count)
+        × (logic.signal_bits circuit.new result.0.full.index ≡ Some 1)
+        × (logic.signal_bits circuit.new result.0.acc.index ≡ Some wide)
+        × (logic.signal_bits circuit.new result.0.shifted.index ≡ Some wide)
+        × (logic.signal_bits circuit.new result.0.rest.index ≡ Some narrow)
+    }
+    ensures wide_as {
+        (result.0.left.bits ≡ count) × (result.0.full.bits ≡ 1) × (result.0.acc.bits ≡ wide)
+        × (result.0.shifted.bits ≡ wide) × (result.0.rest.bits ≡ narrow)
+    }
+    ensures drives {
+        (logic.IsRegisterOn circuit.new result.1.left.index None count)
+        × (logic.IsRegisterOn circuit.new result.1.full.index None 1)
+        × (logic.IsRegisterOn circuit.new result.1.acc.index None wide)
+        × (logic.IsRegisterOn circuit.new result.1.shifted.index None wide)
+        × (logic.IsRegisterOn circuit.new result.1.rest.index None narrow)
+    }
+    ensures ends {
+        (result.1.left.bits ≡ count) × (result.1.full.bits ≡ 1) × (result.1.acc.bits ≡ wide)
+        × (result.1.shifted.bits ≡ wide) × (result.1.rest.bits ≡ narrow)
+    }
+    ensures same {
+        (result.1.left.index ≡ result.0.left.index) × (result.1.full.index ≡ result.0.full.index)
+        × (result.1.acc.index ≡ result.0.acc.index) × (result.1.shifted.index ≡ result.0.shifted.index)
+        × (result.1.rest.index ≡ result.0.rest.index)
+    }
+    ensures sound { logic.Sound circuit.new }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.0.left.index ≡ 0) × (now.value result.0.full.index ≡ 0)
+        × (now.value result.0.acc.index ≡ 0) × (now.value result.0.shifted.index ≡ 0)
+        × (now.value result.0.rest.index ≡ 0)
+    }
+{
+    let (left, left_end) = circuit.register("left", count, Some(0));
+    let (full, full_end) = circuit.register("full", 1, Some(0));
+    let (acc, acc_end) = circuit.register("acc", wide, Some(0));
+    let (shifted, shifted_end) = circuit.register("shifted", wide, Some(0));
+    let (rest, rest_end) = circuit.register("rest", narrow, Some(0));
+    (
+        Held { left, full, acc, shifted, rest },
+        Ends { left: left_end, full: full_end, acc: acc_end, shifted: shifted_end, rest: rest_end },
+    )
+}
+
+/// Where the machine is: working while steps are left, on its last step, ready for a request, taking one.
+pub fn control(circuit: &mut Circuit, held: Held, offer: Signal) -> (Signal, Signal, Signal, Signal)
+    requires held { specs.HasWork circuit.old held }
+    requires sound { logic.Sound circuit.old }
+    requires offer { logic.signal_bits circuit.old offer.index ≡ Some 1 × offer.bits ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        (logic.signal_bits circuit.new result.0.index ≡ Some 1 × result.0.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.1.index ≡ Some 1 × result.1.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.2.index ≡ Some 1 × result.2.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.3.index ≡ Some 1 × result.3.bits ≡ 1)
+    }
+    ensures sound { logic.Sound circuit.new }
+    ensures says {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ cond (mul.is_busy (now.value held.left.index)) 1 0)
+        × (now.value result.1.index ≡ cond (mul.is_last (now.value held.left.index)) 1 0)
+        × (now.value result.2.index
+            ≡ cond (mul.is_idle (now.value held.left.index) (eqb (now.value held.full.index) 1)) 1 0)
+        × (now.value result.3.index
+            ≡ cond (mul.is_load (now.value held.left.index) (eqb (now.value held.full.index) 1)
+                    (eqb (now.value offer.index) 1)) 1 0)
+    }
+{
+    let working = circuit.wire("working", less(lit(held.left.bits, 0), held.left.get()));
+    let last = circuit.wire("last", equal(held.left.get(), lit(held.left.bits, 1)));
+    let idle = circuit.wire("idle", and(not(or(working.get(), held.full.get())), lit(1, 1)));
+    let load = circuit.wire("load", and(idle.get(), offer.get()));
+    (working, last, idle, load)
+}
+
+/// What the datapath works out in a step: the lowest bit left, the sum, and the two shifts.
+pub fn datapath(circuit: &mut Circuit, held: Held) -> (Signal, Signal, Signal, Signal, Signal)
+    requires held { specs.HasWork circuit.old held }
+    requires sound { logic.Sound circuit.old }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        (logic.signal_bits circuit.new result.0.index ≡ Some 1 × result.0.bits ≡ 1)
+        × (logic.signal_bits circuit.new result.1.index ≡ Some held.acc.bits × result.1.bits ≡ held.acc.bits)
+        × (logic.signal_bits circuit.new result.2.index ≡ Some held.acc.bits × result.2.bits ≡ held.acc.bits)
+        × (logic.signal_bits circuit.new result.3.index ≡ Some held.rest.bits × result.3.bits ≡ held.rest.bits)
+        × (logic.signal_bits circuit.new result.4.index ≡ Some held.left.bits × result.4.bits ≡ held.left.bits)
+    }
+    ensures sound { logic.Sound circuit.new }
+    ensures says {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.0.index ≡ now.value held.rest.index % 2)
+        × (now.value result.1.index
+            ≡ (now.value held.acc.index + now.value held.shifted.index) % 2 ^ held.acc.bits)
+        × (now.value result.2.index ≡ now.value held.shifted.index * 2 % 2 ^ held.acc.bits)
+        × (now.value result.3.index ≡ now.value held.rest.index / 2)
+        × (0 < now.value held.left.index
+            → now.value result.4.index ≡ now.value held.left.index - 1)
+    }
+{
+    let low = circuit.wire("low", slice(held.rest.get(), 0, 1));
+    let sum = circuit.wire("sum", plus(held.acc.get(), held.shifted.get()));
+    let up = circuit.wire("up", left(held.shifted.get(), lit(held.acc.bits, 1)));
+    let down = circuit.wire("down", right(held.rest.get(), lit(held.rest.bits, 1)));
+    let dec = circuit.wire("dec", minus(held.left.get(), lit(held.left.bits, 1)));
+    (low, sum, up, down, dec)
+}
+
+/// Says where the two control registers go next: the counter and the flag that a product is being held.
+///
+/// Loading puts `steps` in the counter; a step takes one off it, and raises `full` on the step that takes it to
+/// one. Standing still keeps the counter at nothing, and lets `full` fall when the consumer takes the product.
+pub fn steer_control(circuit: &mut Circuit, held: Held, left_end: Next, full_end: Next, working: Signal,
+                     last: Signal, load: Signal, dec: Signal, taken: Signal, steps: u64)
+    requires held { specs.HasWork circuit.old held }
+    requires ends {
+        logic.IsRegisterOn circuit.old left_end.index None held.left.bits × (left_end.index ≡ held.left.index)
+        × (left_end.bits ≡ held.left.bits)
+        × logic.IsRegisterOn circuit.old full_end.index None 1 × (full_end.index ≡ held.full.index)
+        × (full_end.bits ≡ 1)
+    }
+    requires bits {
+        specs.OneBit circuit.old working × specs.OneBit circuit.old last × specs.OneBit circuit.old load
+        × specs.OneBit circuit.old taken
+    }
+    requires words { specs.Wordy circuit.old dec held.left.bits }
+    requires room { steps < 2 ^ held.left.bits }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value held.left.index
+            ≡ cond (eqb (now.value load.index) 1) steps
+                (cond (eqb (now.value working.index) 1) (now.value dec.index) 0))
+        × (next.value held.full.index
+            ≡ cond (eqb (now.value working.index) 1) (now.value last.index)
+                (bit_and (now.value held.full.index) (2 ^ 1 - 1 - now.value taken.index)))
+    }
+    ensures sound { logic.Sound circuit.new }
+{
+    circuit.drive(left_end, mux(load.get(), lit(held.left.bits, steps),
+        mux(working.get(), dec.get(), lit(held.left.bits, 0))));
+    circuit.drive(full_end, mux(working.get(), last.get(), and(held.full.get(), not(taken.get()))));
+}
+
+/// Says where the three working registers go next: the accumulator, the shifted multiplicand, and what is left of
+/// the multiplier.
+///
+/// Loading puts nothing in the accumulator, the multiplicand in `shifted` and the multiplier in `rest`. A step adds
+/// the shifted multiplicand into the accumulator when the lowest bit left is set, moves the multiplicand up a place
+/// and the multiplier down one. Standing still keeps all three, which is what holds a product still for a consumer.
+pub fn steer_data(circuit: &mut Circuit, held: Held, acc_end: Next, shifted_end: Next, rest_end: Next,
+                  working: Signal, load: Signal, low: Signal, sum: Signal, up: Signal, down: Signal,
+                  a: Signal, b: Signal)
+    requires held { specs.HasWork circuit.old held }
+    requires ends {
+        logic.IsRegisterOn circuit.old acc_end.index None held.acc.bits × (acc_end.index ≡ held.acc.index)
+        × (acc_end.bits ≡ held.acc.bits)
+        × logic.IsRegisterOn circuit.old shifted_end.index None held.acc.bits
+        × (shifted_end.index ≡ held.shifted.index) × (shifted_end.bits ≡ held.acc.bits)
+        × logic.IsRegisterOn circuit.old rest_end.index None held.rest.bits × (rest_end.index ≡ held.rest.index)
+        × (rest_end.bits ≡ held.rest.bits)
+    }
+    requires bits {
+        specs.OneBit circuit.old working × specs.OneBit circuit.old load × specs.OneBit circuit.old low
+    }
+    requires words {
+        specs.Wordy circuit.old sum held.acc.bits × specs.Wordy circuit.old up held.acc.bits
+        × specs.Wordy circuit.old a held.acc.bits × specs.Wordy circuit.old down held.rest.bits
+        × specs.Wordy circuit.old b held.rest.bits
+    }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        (next.value held.acc.index
+            ≡ cond (eqb (now.value load.index) 1) 0
+                (cond (eqb (bit_and (now.value working.index) (now.value low.index)) 1)
+                    (now.value sum.index) (now.value held.acc.index)))
+        × (next.value held.shifted.index
+            ≡ cond (eqb (now.value load.index) 1) (now.value a.index)
+                (cond (eqb (now.value working.index) 1) (now.value up.index) (now.value held.shifted.index)))
+        × (next.value held.rest.index
+            ≡ cond (eqb (now.value load.index) 1) (now.value b.index)
+                (cond (eqb (now.value working.index) 1) (now.value down.index) (now.value held.rest.index)))
+    }
+    ensures sound { logic.Sound circuit.new }
+{
+    circuit.drive(acc_end, mux(load.get(), lit(held.acc.bits, 0),
+        mux(and(working.get(), low.get()), sum.get(), held.acc.get())));
+    circuit.drive(shifted_end, mux(load.get(), a.get(), mux(working.get(), up.get(), held.shifted.get())));
+    circuit.drive(rest_end, mux(load.get(), b.get(), mux(working.get(), down.get(), held.rest.get())));
+}
+
+/// The whole multiplier: the registers, the control, the datapath, and the drives that tie them together.
+///
+/// `a` is the multiplicand and goes into the wide path, `b` the multiplier and goes into the narrow one; `steps` is
+/// how many steps a request takes, which must be at least the bits of `b` for the product to be finished. `offer`
+/// and `taken` are the handshake coming in. What comes back is the five registers: `left` and `full` are the
+/// handshake going out — a request is taken while `left` is 0 and `full` is 0, and a product is offered while
+/// `full` is 1 — and `acc` is the product.
+pub fn multiplier(circuit: &mut Circuit, wide: u32, narrow: u32, count: u32, steps: u64,
+                  offer: Signal, taken: Signal, a: Signal, b: Signal) -> Held
+    requires widths { logic.IsWidth wide × logic.IsWidth narrow × logic.IsWidth count × 1 < 2 ^ count }
+    requires sound { logic.Sound circuit.old }
+    requires ports {
+        specs.OneBit circuit.old offer × specs.OneBit circuit.old taken
+        × specs.Wordy circuit.old a wide × specs.Wordy circuit.old b narrow
+    }
+    requires room { steps < 2 ^ count }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures sound { logic.Sound circuit.new }
+    ensures has { specs.HasWork circuit.new result }
+    ensures shape {
+        (result.left.bits ≡ count) × (result.full.bits ≡ 1) × (result.acc.bits ≡ wide)
+        × (result.rest.bits ≡ narrow)
+    }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now → specs.work_of now result ≡ mul.start
+    }
+    ensures times { specs.Times circuit.new result offer taken a b wide steps }
+{
+    let (held, ends) = state(circuit, wide, narrow, count);
+    let (working, last, _idle, load) = control(circuit, held, offer);
+    let (low, sum, up, down, dec) = datapath(circuit, held);
+    let Ends { left: left_end, full: full_end, acc: acc_end, shifted: shifted_end, rest: rest_end } = ends;
+    steer_control(circuit, held, left_end, full_end, working, last, load, dec, taken, steps);
+    steer_data(circuit, held, acc_end, shifted_end, rest_end, working, load, low, sum, up, down, a, b);
+    held
+}

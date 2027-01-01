@@ -22,11 +22,12 @@
 -- which a request is taken. A result is held from the edge that finishes the work until the edge on which the
 -- consumer takes it, and the accumulator does not move while it is held.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-false_iff, ltb, ltb-eq-true_iff
 from native.Nat use
     add-mod-mod, div-eq_of_lt, div-div-eq-div-mul, mod-add-mod, mod-eq_of_lt, mod-lt, mod-mul-mod, mul-add,
     mul_assoc, pow-suc
-from std.Bool use Bool, cond, false, true
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- ---- One step, as numbers
@@ -243,3 +244,118 @@ again w m offer taken first second t acc shifted rest is offered takes =
   let when = suc t + suc m in
   ap (λ s. next_state w (suc m) (offer when) (taken when) (first when) (second when) s) standing
     ∙ ap (λ x. cond x (0, false, numbers.0, numbers.1, numbers.2) (0, true, numbers.0, numbers.1, numbers.2)) takes
+
+-- ---- The step as a builder makes it
+
+-- A builder does not match on its registers; it works out one-bit signals and chooses by them. These are those
+-- signals, and `goes_is` below says that choosing by them is the step the machine takes. Everything from here on is
+-- about how a circuit is written, and still not about any circuit.
+
+-- There is work left to do. Written by matching rather than as `0 < left`, so that the step below computes on a
+-- counter the caller has taken apart; `busy_is` says a builder's comparison is the same.
+abbrev pub is_busy : ℕ → Bool
+is_busy zero = false
+is_busy (suc _) = true
+
+-- This is the last step of the work.
+abbrev pub is_last : ℕ → Bool
+is_last zero = false
+is_last (suc zero) = true
+is_last (suc (suc _)) = false
+
+-- What a builder writes for those two: a comparison against nothing, and one against one.
+pub busy_is : (left : ℕ) → ltb 0 left ≡ is_busy left
+busy_is zero = refl
+busy_is (suc n) = (ltb-eq-true_iff 0 (suc n)).1 omega
+
+pub last_is : (left : ℕ) → eqb left 1 ≡ is_last left
+last_is zero = refl
+last_is (suc zero) = refl
+last_is (suc (suc n)) = (eqb-eq-false_iff (suc (suc n)) 1).1 (λ p. absurd (omega p))
+
+-- Nothing is being worked on and nothing is being held, so a request would be taken.
+abbrev pub is_idle : (left : ℕ) → Bool → Bool
+is_idle left full = not (is_busy left) && not full
+
+-- A request is being taken in this moment.
+abbrev pub is_load : (left : ℕ) → (full offered : Bool) → Bool
+is_load left full offered = is_idle left full && offered
+
+abbrev pub goes_left : (steps left : ℕ) → (full offered : Bool) → ℕ
+goes_left steps left full offered = cond (is_load left full offered) steps (cond (is_busy left) (left - 1) 0)
+
+abbrev pub goes_full : (left : ℕ) → (full taken : Bool) → Bool
+goes_full left full taken = cond (is_busy left) (is_last left) (full && not taken)
+
+abbrev pub goes_acc : (w left acc shifted : ℕ) → (full offered low : Bool) → ℕ
+goes_acc w left acc shifted full offered low =
+  cond (is_load left full offered) 0 (cond (is_busy left && low) ((acc + shifted) % 2 ^ w) acc)
+
+abbrev pub goes_shifted : (w left shifted a : ℕ) → (full offered : Bool) → ℕ
+goes_shifted w left shifted a full offered =
+  cond (is_load left full offered) a (cond (is_busy left) (shifted * 2 % 2 ^ w) shifted)
+
+abbrev pub goes_rest : (left rest b : ℕ) → (full offered : Bool) → ℕ
+goes_rest left rest b full offered =
+  cond (is_load left full offered) b (cond (is_busy left) (rest / 2) rest)
+
+-- Choosing by those signals is the machine's step. The accumulator is the only one that takes any work: a circuit
+-- adds or does not add by the lowest bit left, and `gathered_choice` says that is the same number.
+pub goes_is : (w steps left acc shifted rest a b : ℕ) (full offered taken low : Bool)
+    → acc < 2 ^ w → rest % 2 ≡ cond low 1 0
+    → (goes_left steps left full offered, goes_full left full taken,
+       goes_acc w left acc shifted full offered low, goes_shifted w left shifted a full offered,
+       goes_rest left rest b full offered)
+      ≡ next_state w steps offered taken a b (left, full, acc, shifted, rest)
+goes_is _ _ zero _ _ _ _ _ false true _ _ _ _ = refl
+goes_is _ _ zero _ _ _ _ _ false false _ _ _ _ = refl
+goes_is _ _ zero _ _ _ _ _ true _ true _ _ _ = refl
+goes_is _ _ zero _ _ _ _ _ true _ false _ _ _ = refl
+goes_is w _ (suc zero) acc shifted rest _ _ _ _ _ low fits says =
+  let one : suc zero - 1 ≡ 0 = omega in
+  rw (one) (ap (λ x. (0, true, x, lifted w shifted, rest / 2)) (gathered_choice w acc shifted rest low fits says))
+goes_is w _ (suc (suc k)) acc shifted rest _ _ _ _ _ low fits says =
+  let one : suc (suc k) - 1 ≡ suc k = omega in
+  rw (one) (ap (λ x. (suc k, false, x, lifted w shifted, rest / 2)) (gathered_choice w acc shifted rest low fits says))
+
+-- ---- One-bit signals, as a builder writes them
+
+-- A builder's `not (working or full)`: 1 exactly when neither is.
+pub idle_is : (working full : ℕ) (busy held : Bool) → working ≡ cond busy 1 0 → full ≡ cond held 1 0
+    → bit_and (2 ^ 1 - 1 - bit_or working full) 1 ≡ cond (not busy && not held) 1 0
+idle_is _ _ true true p q = rw (p, q) refl
+idle_is _ _ true false p q = rw (p, q) refl
+idle_is _ _ false true p q = rw (p, q) refl
+idle_is _ _ false false p q = rw (p, q) refl
+
+-- A builder's `not taken` on one bit.
+pub not_is : (v : ℕ) (b : Bool) → v ≡ cond b 1 0 → 2 ^ 1 - 1 - v ≡ cond (not b) 1 0
+not_is _ true p = rw (p) refl
+not_is _ false p = rw (p) refl
+
+-- A builder works out `left - 1` whether or not it is working, and its value is only the one the step wants where
+-- there is work left. Where there is none both choices are nothing, so the difference does not show.
+pub dec_choice : (left dec : ℕ) → (0 < left → dec ≡ left - 1)
+    → ◌≡◌ {A = ℕ} (cond (is_busy left) dec 0) (cond (is_busy left) (left - 1) 0)
+dec_choice zero _ _ = refl
+dec_choice (suc n) _ says = says omega
+
+-- Choosing between two one-bit values is the one-bit value of choosing between them.
+pub cond_bit : (b x y : Bool) → ◌≡◌ {A = ℕ} (cond b (cond x 1 0) (cond y 1 0)) (cond (cond b x y) 1 0)
+cond_bit true _ _ = refl
+cond_bit false _ _ = refl
+
+-- ---- A whole run
+
+-- A run that starts where the machine starts and steps the way the machine steps *is* the machine, at every clock.
+-- This is the only place a circuit's run meets the theory: a builder proves the two hypotheses about its registers,
+-- and everything above — the product, that nothing is shown early, that a held product does not move, the latency
+-- and the interval — holds of the circuit without another word about it.
+pub runs : (w steps : ℕ) (offer taken : ℕ → Bool) (first second : ℕ → ℕ) (state : ℕ → ℕ × Bool × ℕ × ℕ × ℕ)
+    → state 0 ≡ start
+    → ((t : ℕ) → state (suc t) ≡ next_state w steps (offer t) (taken t) (first t) (second t) (state t))
+    → (t : ℕ) → state t ≡ machine w steps offer taken first second t
+runs _ _ _ _ _ _ _ begins _ zero = begins
+runs w steps offer taken first second state begins each (suc t) =
+  each t ∙ ap (λ s. next_state w steps (offer t) (taken t) (first t) (second t) s)
+    (runs w steps offer taken first second state begins each t)

@@ -5,3 +5,4 @@
 
 pub mod adder;
 pub mod pick;
+pub mod times;

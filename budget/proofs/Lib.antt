@@ -3,6 +3,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 
 pub mod Adders
 pub mod Picks
+pub mod Times
 
 from Circuits.Bounds use deeper, one_fits, zero_fits
 from Circuits.Cost use still_within

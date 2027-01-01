@@ -6,13 +6,17 @@
 -- that reading, and `adds_of_ripple` turns one into the other, once, for whichever candidate was chosen.
 
 from Circuits.Bits use bit, last_carry, number, number-ripple, ripple
-from Circuits.Circuit use Circuit, Settled
+from Circuits.Circuit use Circuit, Follows, IsRegisterOn, IsWidth, Settled, signal_bits
 from Circuits.Cost use Deep, arrival, flop_count, gate_count
 from Circuits.Expr use Moment
+from Circuits.Multiply use next_state
+from native.Bool use eqb
 from Circuits.Gates use AreBits, IsBit, Reads, length-levels, levels, level, reads_bits, reads_say
-from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌≤◌
-from Rattle.budget.types use pick-Adder
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌^◌, ◌<◌, ◌≤◌
+from Rattle.budget.types use pick-Adder, times-Ends, times-Held
+from Rattle.hdl.types use circuit-Signal
 from native.List use length
+from std.Bool use Bool
 from std.List use List, ◌++◌
 from std.Option use Option, none, some
 from std.Path use ap, sym, ◌∙◌, ◌≡◌
@@ -60,3 +64,53 @@ Chosen old new (some made) a b carry ready gates levels =
   × Deep new made.sum (ready + levels)
   × (arrival new made.carry_out ≤ ready + levels)
   × (more : Circuit) × (new ≡ old ++ more) × (gate_count more ≤ gates) × (flop_count more ≡ 0)
+
+-- ---- A multiplier that takes its time
+
+-- A signal of the circuit, of one bit or of so many.
+abbrev pub OneBit : Circuit → circuit-Signal → Type 0
+OneBit c s = (signal_bits c s.index ≡ some 1) × (s.bits ≡ 1)
+
+abbrev pub Wordy : Circuit → circuit-Signal → ℕ → Type 0
+Wordy c s n = (signal_bits c s.index ≡ some n) × (s.bits ≡ n)
+
+-- The five registers of `times.rt` are in the circuit, with widths the builders can work with: the accumulator and
+-- the shifted multiplicand the same width, the full flag one bit, and every width one a literal may be made at.
+abbrev pub HasWork : Circuit → times-Held → Type 0
+HasWork c h =
+  (signal_bits c h.left.index ≡ some h.left.bits) × (signal_bits c h.full.index ≡ some h.full.bits)
+  × (signal_bits c h.acc.index ≡ some h.acc.bits) × (signal_bits c h.shifted.index ≡ some h.shifted.bits)
+  × (signal_bits c h.rest.index ≡ some h.rest.bits)
+  × (h.full.bits ≡ 1) × (h.shifted.bits ≡ h.acc.bits)
+  × IsWidth h.acc.bits × IsWidth h.rest.bits × IsWidth h.left.bits
+  × (1 < 2 ^ h.left.bits)
+
+-- What those registers still need told is their own.
+abbrev pub LacksWork : Circuit → times-Held → times-Ends → Type 0
+LacksWork c h ends =
+  IsRegisterOn c ends.left.index none h.left.bits × (ends.left.index ≡ h.left.index)
+    × (ends.left.bits ≡ h.left.bits)
+  × IsRegisterOn c ends.full.index none 1 × (ends.full.index ≡ h.full.index) × (ends.full.bits ≡ 1)
+  × IsRegisterOn c ends.acc.index none h.acc.bits × (ends.acc.index ≡ h.acc.index)
+    × (ends.acc.bits ≡ h.acc.bits)
+  × IsRegisterOn c ends.shifted.index none h.acc.bits × (ends.shifted.index ≡ h.shifted.index)
+    × (ends.shifted.bits ≡ h.acc.bits)
+  × IsRegisterOn c ends.rest.index none h.rest.bits × (ends.rest.index ≡ h.rest.index)
+    × (ends.rest.bits ≡ h.rest.bits)
+
+-- What the five registers hold in a moment, read as the machine's state: the counter, whether a product is being
+-- held, and the three numbers.
+abbrev pub work_of : Moment → times-Held → ℕ × Bool × ℕ × ℕ × ℕ
+work_of now h =
+  (now.value h.left.index, eqb (now.value h.full.index) 1, now.value h.acc.index,
+   now.value h.shifted.index, now.value h.rest.index)
+
+-- Every clock of the circuit is a clock of `Circuits.Multiply.machine`. Everything the machine promises — the
+-- product, that nothing is shown early, that a held product does not move, the latency and the interval — follows
+-- from this and from nothing else about the circuit.
+unfoldable pub Times : Circuit → times-Held → (offer taken a b : circuit-Signal) → (wide steps : ℕ) → Type 0
+Times c h offer taken a b wide steps =
+  (now next : Moment) → Follows c now next →
+  work_of next h
+    ≡ next_state wide steps (eqb (now.value offer.index) 1) (eqb (now.value taken.index) 1)
+        (now.value a.index) (now.value b.index) (work_of now h)
