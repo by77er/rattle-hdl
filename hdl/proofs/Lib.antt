@@ -1,22 +1,81 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from Circuits.Bounds use width_fits
-from Circuits.Circuit use Circuit, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
+from Circuits.Bounds use power_fits, proper_item, width_fits, zero_fits
+from Circuits.Circuit use Circuit, Complete, Fits, IsWidth, Item, Sound, drive, input, output, register, wire
+from Circuits.Declared use is_same
 from Circuits.Expr use width
+from Circuits.Written use DiffersBefore, Legal, all_differ, name_at
 from Circuits.Growth use
-    at_end, grows, last_follows, last_register, last_settled, last_starts, sound_grows
-from Prim.Native.Nat use ℕ, ◌<◌, ◌^◌
+    at_end, at_front, grows, last_follows, last_register, last_settled, last_starts, sound_grows
+from Circuits.Text use decimal_step
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 use Rattle.hdl.crate.needs as needs
-from std.List use ◌++◌, [], ◌∷◌
+from Circuits.Verilog use body_text-append, is_legal, taken, ports_text-append
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, drop_next
+from native.List use get_elem?, get_elem?-eq-none, length, length-append
+from std.List use List, append-nil, append_assoc, ◌++◌, [], ◌∷◌
 from std.Option use none, some, Option
-from std.Path use refl, subst, sym, ap, ◌≡◌
+from std.Path use refl, subst, sym, ap, ◌∙◌, ◌≡◌
 from std.Logic use ◌⊎◌, inl, inr
 
-pub ruleset default_tactic = (auto, sound_grows, at_end, grows, last_follows, last_register, last_settled, last_starts)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, sound_grows, at_end, grows, last_follows, last_register, last_settled, last_starts,
+    get_elem?-eq-none, decimal_step, power_fits, zero_fits, proper_item, drop_next, at_bound, is_same, ports_text-append, body_text-append)
 
 pub circuit-impl-Circuit-wire-width-bits-requires {𝓁} : needs.circuit-impl-Circuit-wire-width-bits-requires-goal {𝓁}
 circuit-impl-Circuit-wire-width-bits-requires known =
   let sound = subst Sound (sym known.fields_of-self.is) known.invariant_of-self.sound in
   omega ((width_fits known.args.self.old sound known.args.value known.requires).1)
+
+pub verilog-taken-returns {𝓁} : needs.verilog-taken-returns-goal {𝓁}
+unfolding taken
+verilog-taken-returns known = refl
+
+pub verilog-is_legal-returns {𝓁} : needs.verilog-is_legal-returns-goal {𝓁}
+unfolding is_legal
+verilog-is_legal-returns known = grind
+
+pub verilog-bad_name-returns {𝓁} : needs.verilog-bad_name-returns-goal {𝓁}
+unfolding Legal
+verilog-bad_name-returns known _ i item at is = known.loop-i.invariant i item (grind (at_bound known.args.circuit.now i at)) at is
+
+pub verilog-same_name-returns {𝓁} : needs.verilog-same_name-returns-goal {𝓁}
+verilog-same_name-returns known _ =
+  all_differ known.args.circuit.now
+    (λ i item at is. known.loop-i.invariant i item (grind (at_bound known.args.circuit.now i at)) at is)
+
+pub verilog-named_before-returns {𝓁} : needs.verilog-named_before-returns-goal {𝓁}
+unfolding DiffersBefore
+verilog-named_before-returns known _ j item before at is = known.loop-j.invariant j item (grind) at is
+
+pub verilog-unset-returns {𝓁} : needs.verilog-unset-returns-goal {𝓁}
+unfolding Complete
+verilog-unset-returns known _ i item at is = known.loop-i.invariant i item (grind (at_bound known.args.circuit.now i at)) at is
+
+-- What is true of the names so far, and of one more.
+named_so_far : (c : Circuit) (all : List (List ℕ)) (n : ℕ) → length all ≡ n
+    → ((k : ℕ) → k < n → get_elem? all k ≡ some (name_at c k))
+    → (k : ℕ) → k < n + 1 → get_elem? (all ++ [ name_at c n ]) k ≡ some (name_at c k)
+named_so_far c all n size so_far k within = elim cases [
+  | inl earlier ↦ at_front all [ name_at c n ] k (omega (earlier, size)) ∙ so_far k earlier
+  | inr last ↦
+      subst (λ m. get_elem? (all ++ [ name_at c n ]) m ≡ some (name_at c m)) {x = n} {y = k} omega
+        (subst (λ m. get_elem? (all ++ [ name_at c n ]) m ≡ some (name_at c n)) size (at_end all (name_at c n)))
+]
+  where
+    cases : (k < n) ⊎ (k ≡ n)
+    cases = omega
+
+pub verilog-names-loop-i-preserved {𝓁} : needs.verilog-names-loop-i-preserved-goal {𝓁}
+verilog-names-loop-i-preserved known =
+  let (_, size, so_far) = known.loop-i.invariant in
+  let pushed : known.borrow-push.new ≡ known.loop-i.all ++ [ name_at known.args.circuit.now known.loop-i.i ] =
+        grind only (known.push.ensures.value, known.push_name.ensures.value, known.new-name.ensures.value) in
+  let whole : length known.args.circuit.now ≡ length known.fields_of-circuit.items = ap length known.fields_of-circuit.is in
+  (omega (whole, known.len.ensures.value, known.loop-i-test.is, known.i.is),
+    omega (ap length pushed, length-append known.loop-i.all [ name_at known.args.circuit.now known.loop-i.i ], size, known.i.is),
+    λ k within.
+    subst (λ all. get_elem? all k ≡ some (name_at known.args.circuit.now k)) (sym pushed)
+      (named_so_far known.args.circuit.now known.loop-i.all known.loop-i.i size so_far k
+        (subst (λ n. k < n) known.i.is within)))

@@ -3,9 +3,22 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Expr use
     Expr, choose, invert, join, literal, math, read, shift, signal, slice, test
-from Circuits.Circuit use Item, drive, input, memory, output, register, wire, write
-from Prim.Native.Nat use ℕ, ◌+◌
-from RattleOwnership.References use RefValue
+from Circuits.Circuit use Circuit, Item, drive, input, memory, output, register, wire, write
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from std.List use List
+from RattleOwnership.References use MutValue, RefValue
+
+from Circuits.Verilog use body_text, ports_text
+from Circuits.Written use DiffersBefore, body_from, name_at, named, ports_from
+from Circuits.Circuit use keeps, times_set
+from Circuits.Verilog use is_legal
+from std.Bool use true
+from std.Logic use ◌≢◌
+from Rattle.hdl.crate.given use verilog-push_body-given, verilog-push_ports-given, verilog-times_set-given, verilog-bad_name-given, verilog-named_before-given, verilog-names-given, verilog-same_name-given, verilog-unset-given
+from native.List use drop, get_elem?, length
+from std.List use ◌++◌
+from std.Option use some
+from std.Path use ◌≡◌
 
 -- How many operations an expression has.
 abbrev pub size : Expr → ℕ
@@ -25,3 +38,81 @@ expr-Expr-impl-Drop-drop-size = size
 
 abbrev pub expr-impl-Expr-width-size : RefValue Expr → ℕ
 expr-impl-Expr-width-size self = size self.now
+
+-- The pair's function calls back with each half.
+abbrev pub verilog-push_code-size : MutValue (List ℕ) → RefValue Circuit → RefValue Expr → ℕ
+verilog-push_code-size _ _ e = size e.now * 2
+
+abbrev pub verilog-push_pair-size : MutValue (List ℕ) → RefValue Circuit → RefValue Expr → RefValue (List ℕ) → RefValue Expr → ℕ
+verilog-push_pair-size _ _ a _ b = (size a.now + size b.now) * 2 + 1
+
+abbrev pub verilog-push_number-size : MutValue (List ℕ) → ℕ → ℕ
+verilog-push_number-size _ n = n
+
+abbrev pub verilog-push_ports {𝓁} : verilog-push_ports-given {𝓁, _}
+verilog-push_ports = record {
+  loop-i = λ now. (now.i ≤ length now.circuit.now)
+    × (now.out.old ++ ports_text (ports_from (drop now.i now.circuit.now)) ≡ now.args.out.old ++ ports_text (ports_from now.circuit.now));
+  loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub verilog-push_body {𝓁} : verilog-push_body-given {𝓁, _}
+verilog-push_body = record {
+  loop-i = λ now. (now.i ≤ length now.circuit.now)
+    × (now.out.old ++ body_text (body_from now.circuit.now now.i (drop now.i now.circuit.now))
+       ≡ now.args.out.old ++ body_text (body_from now.circuit.now 0 now.circuit.now));
+  loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub verilog-begins-size : RefValue (List ℕ) → RefValue (List ℕ) → ℕ
+verilog-begins-size word _ = length word.now
+
+abbrev pub verilog-occurs-size : RefValue (List ℕ) → RefValue (List ℕ) → ℕ
+verilog-occurs-size _ text = length text.now
+
+abbrev pub verilog-are_inner-size : RefValue (List ℕ) → ℕ
+verilog-are_inner-size text = length text.now
+
+abbrev pub verilog-same-size : RefValue (List ℕ) → RefValue (List ℕ) → ℕ
+verilog-same-size a _ = length a.now
+
+abbrev pub verilog-times_set {𝓁} : verilog-times_set-given {𝓁, _}
+verilog-times_set = record {
+  loop-item = λ now. (now.count + times_set now.item-iterator now.i ≡ times_set now.items.now now.i)
+    × (now.count + length now.item-iterator ≤ length now.items.now);
+}
+
+abbrev pub verilog-names {𝓁} : verilog-names-given {𝓁, _}
+verilog-names = record {
+  loop-i = λ now. (now.i ≤ length now.circuit.now) × (length now.all ≡ now.i)
+    × ((k : ℕ) → k < now.i → get_elem? now.all k ≡ some (name_at now.circuit.now k));
+  loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub verilog-bad_name {𝓁} : verilog-bad_name-given {𝓁, _}
+verilog-bad_name = record {
+  loop-i = λ now. (k : ℕ) (item : Item) → k < now.i → get_elem? now.circuit.now k ≡ some item → named item ≡ true
+    → is_legal (name_at now.circuit.now k) ≡ true;
+  loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub verilog-same_name {𝓁} : verilog-same_name-given {𝓁, _}
+verilog-same_name = record {
+  loop-i = λ now. (k : ℕ) (item : Item) → k < now.i → get_elem? now.circuit.now k ≡ some item → named item ≡ true
+    → DiffersBefore now.circuit.now k;
+  loop-i-measure = λ now. length now.circuit - now.i;
+}
+
+abbrev pub verilog-named_before {𝓁} : verilog-named_before-given {𝓁, _}
+verilog-named_before = record {
+  loop-j = λ now. (k : ℕ) (item : Item) → k < now.j → get_elem? now.circuit.now k ≡ some item → named item ≡ true
+    → name_at now.circuit.now k ≢ name_at now.circuit.now now.i;
+  loop-j-measure = λ now. now.i - now.j;
+}
+
+abbrev pub verilog-unset {𝓁} : verilog-unset-given {𝓁, _}
+verilog-unset = record {
+  loop-i = λ now. (k : ℕ) (item : Item) → k < now.i → get_elem? now.circuit.now k ≡ some item → keeps item ≡ true
+    → times_set now.circuit.now k ≡ 1;
+  loop-i-measure = λ now. length now.circuit - now.i;
+}

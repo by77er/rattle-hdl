@@ -56,7 +56,7 @@ pub struct Next {
 #[derive(Drop)]
 #[total]
 pub struct Circuit {
-    items: Vec<Item>,
+    pub(crate) items: Vec<Item>,
     ghost sound: { logic.Sound items },
 }
 

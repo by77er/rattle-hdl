@@ -1,0 +1,108 @@
+-- The SystemVerilog module that a circuit is written as.
+
+from Circuits.Circuit use Circuit, Complete, Item, drive, input, memory, output, register, wire, write
+from Circuits.Expr use Expr, choose, invert, join, literal, math, read, right, shift, signal, slice, test, width
+from Circuits.Text use ascii, decimal
+from Circuits.Verilog use Code, Module, Name, Port, Statement
+use Circuits.Verilog as verilog
+from Prim.Native.Nat use suc, zero, ℕ, ◌<◌
+from native.List use get_elem?
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use sym, ◌≡◌
+
+-- A port has its own name. Any other item's ends in its place, so that no two are the same.
+abbrev pub numbered : Name → ℕ → Name
+numbered n i = n ++ ascii "_" ++ decimal i
+
+abbrev pub item_name : ℕ → Option Item → Name
+item_name _ (some (input n _)) = n
+item_name _ (some (output n _)) = n
+item_name i (some (wire n _)) = numbered n i
+item_name i (some (register n _ _)) = numbered n i
+item_name i (some (memory n _ _)) = numbered n i
+item_name _ _ = []
+
+abbrev pub name_at : Circuit → ℕ → Name
+name_at circuit i = item_name i (get_elem? circuit i)
+
+-- SystemVerilog takes bits only from a name, so a slice of an expression is moved down and then cut.
+abbrev pub code_of : Circuit → Expr → Code
+code_of c (signal _ i) = verilog.name (name_at c i)
+code_of _ (literal bits value) = verilog.number bits value
+code_of c (read _ i address) = verilog.element (name_at c i) (code_of c address)
+code_of c (invert a) = verilog.invert (code_of c a)
+code_of c (math op a b) = verilog.math op (code_of c a) (code_of c b)
+code_of c (test op a b) = verilog.test op (code_of c a) (code_of c b)
+code_of c (choose when then otherwise) = verilog.choose (code_of c when) (code_of c then) (code_of c otherwise)
+code_of c (join high low) = verilog.join (code_of c high) (code_of c low)
+code_of c (slice low bits a) = verilog.cast bits (verilog.shift right (code_of c a) (verilog.number 32 low))
+code_of c (shift way a amount) = verilog.shift way (code_of c a) (code_of c amount)
+
+abbrev pub first_of : Option Item → Option (ℕ × ℕ)
+first_of (some (register _ bits (some first))) = some (bits, first)
+first_of _ = none
+
+abbrev pub statements_of : Circuit → ℕ → Item → List Statement
+statements_of _ _ (input _ _) = []
+statements_of c _ (output n e) = [ verilog.assign n (code_of c e) ]
+statements_of c i (wire n e) = [ verilog.declare (width e) (numbered n i), verilog.assign (numbered n i) (code_of c e) ]
+statements_of _ i (register n bits _) = [ verilog.declare bits (numbered n i) ]
+statements_of _ i (memory n bits places) = [ verilog.declare_memory bits places (numbered n i) ]
+statements_of c _ (drive r e) = [ verilog.clocked (name_at c r) (first_of (get_elem? c r)) (code_of c e) ]
+statements_of c _ (write m enable address value) =
+  [ verilog.clocked_write (name_at c m) (code_of c enable) (code_of c address) (code_of c value) ]
+
+abbrev pub port_of : Item → List Port
+port_of (input n bits) = [ verilog.input bits n ]
+port_of (output n e) = [ verilog.output (width e) n ]
+port_of _ = []
+
+abbrev pub ports_from : List Item → List Port
+ports_from [] = []
+ports_from (item ∷ rest) = port_of item ++ ports_from rest
+
+abbrev pub body_from : Circuit → ℕ → List Item → List Statement
+body_from _ _ [] = []
+body_from c i (item ∷ rest) = statements_of c i item ++ body_from c (suc i) rest
+
+abbrev pub written : (title : Name) → Circuit → Module
+written title c = record { title = title; ports = ports_from c; body = body_from c 0 c }
+
+-- Each port, wire, register and memory declares a name.
+abbrev pub named : Item → Bool
+named (drive _ _) = false
+named (write _ _ _ _) = false
+named (input _ _) = true
+named (output _ _) = true
+named (wire _ _) = true
+named (register _ _ _) = true
+named (memory _ _ _) = true
+
+-- No two items declare the same name.
+unfoldable pub Distinct : Circuit → Type 0
+Distinct c = (i j : ℕ) (a b : Item) → get_elem? c i ≡ some a → get_elem? c j ≡ some b
+  → named a ≡ true → named b ≡ true → name_at c i ≡ name_at c j → i ≡ j
+
+-- No item before a place has the name of the one there.
+unfoldable pub DiffersBefore : Circuit → ℕ → Type 0
+DiffersBefore c i = (j : ℕ) (b : Item) → j < i → get_elem? c j ≡ some b → named b ≡ true → name_at c j ≢ name_at c i
+
+pub all_differ : (c : Circuit) → ((i : ℕ) (a : Item) → get_elem? c i ≡ some a → named a ≡ true → DiffersBefore c i) → Distinct c
+unfolding Distinct DiffersBefore
+all_differ c before i j a b at there is its same = elim (lt_trichotomy i j) [
+  | inl less ↦ absurd (before j b there its i a less at is same)
+  | inr rest ↦ elim rest [ inl equal ↦ equal | inr more ↦ absurd (before i a at is j b more there its (sym same)) ]
+]
+  where
+    lt_trichotomy : (i j : ℕ) → (i < j) ⊎ ((i ≡ j) ⊎ (j < i))
+    lt_trichotomy i j = omega
+
+unfoldable pub Legal : Circuit → Type 0
+Legal c = (i : ℕ) (item : Item) → get_elem? c i ≡ some item → named item ≡ true → verilog.is_legal (name_at c i) ≡ true
+
+-- Nothing keeps the circuit from being written under that title.
+abbrev pub Writable : (title : Name) → Circuit → Type 0
+Writable title c = (verilog.is_legal title ≡ true) × Legal c × Distinct c × Complete c

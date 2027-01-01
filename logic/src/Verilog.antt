@@ -1,0 +1,261 @@
+-- The small part of SystemVerilog that circuits are written in: its syntax, its text, and what it means.
+--
+-- The meaning follows IEEE 1800-2017 for these forms: sizes of expressions from table 11-21, and what `always_ff` and
+-- nonblocking assignments do at a clock's edge from clauses 9 and 10. It has two values for a bit, and not x or z.
+
+from Circuits.Expr use Math, Shift, Test, add, both, compute, differ, either, equal, holds, left, less, moved, mul, right, sub
+from Circuits.Text use ascii, decimal
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub Name : Type 0
+Name = List ℕ
+
+pub data Code : Type 0 where
+  name : Name → Code
+  number : (bits value : ℕ) → Code
+  element : Name → (address : Code) → Code
+  invert : Code → Code
+  math : Math → (a b : Code) → Code
+  test : Test → (a b : Code) → Code
+  choose : (when then otherwise : Code) → Code
+  join : (high low : Code) → Code
+  cast : (bits : ℕ) → Code → Code
+  shift : Shift → (value amount : Code) → Code
+
+pub data Statement : Type 0 where
+  declare : (bits : ℕ) → Name → Statement
+  declare_memory : (bits places : ℕ) → Name → Statement
+  assign : Name → Code → Statement
+  clocked : Name → (first : Option (ℕ × ℕ)) → Code → Statement
+  clocked_write : Name → (enable address value : Code) → Statement
+
+pub data Port : Type 0 where
+  input : (bits : ℕ) → Name → Port
+  output : (bits : ℕ) → Name → Port
+
+pub record Module : Type 0 where
+  pub title : Name
+  pub ports : List Port
+  pub body : List Statement
+
+-- ---- Text
+
+abbrev pub math_sign : Math → List ℕ
+math_sign both = ascii " & "
+math_sign either = ascii " | "
+math_sign differ = ascii " ^ "
+math_sign add = ascii " + "
+math_sign sub = ascii " - "
+math_sign mul = ascii " * "
+
+abbrev pub test_sign : Test → List ℕ
+test_sign equal = ascii " == "
+test_sign less = ascii " < "
+
+abbrev pub shift_sign : Shift → List ℕ
+shift_sign left = ascii " << "
+shift_sign right = ascii " >> "
+
+abbrev pub number_text : (bits value : ℕ) → List ℕ
+number_text bits value = decimal bits ++ ascii "'d" ++ decimal value
+
+abbrev pub code_text : Code → List ℕ
+code_text (name n) = n
+code_text (number bits value) = number_text bits value
+code_text (element n address) = n ++ ascii "[" ++ code_text address ++ ascii "]"
+code_text (invert a) = ascii "(~" ++ code_text a ++ ascii ")"
+code_text (math op a b) = ascii "(" ++ code_text a ++ math_sign op ++ code_text b ++ ascii ")"
+code_text (test op a b) = ascii "(" ++ code_text a ++ test_sign op ++ code_text b ++ ascii ")"
+code_text (choose when then otherwise) =
+  ascii "(" ++ code_text when ++ ascii " ? " ++ code_text then ++ ascii " : " ++ code_text otherwise ++ ascii ")"
+code_text (join high low) = ascii "{" ++ code_text high ++ ascii ", " ++ code_text low ++ ascii "}"
+code_text (cast bits a) = decimal bits ++ ascii "'(" ++ code_text a ++ ascii ")"
+code_text (shift way a amount) = ascii "(" ++ code_text a ++ shift_sign way ++ code_text amount ++ ascii ")"
+
+-- `logic [7:0] `
+abbrev pub logic_text : (bits : ℕ) → List ℕ
+logic_text bits = ascii "logic [" ++ decimal (bits - 1) ++ ascii ":0] "
+
+abbrev pub edge_text : List ℕ
+edge_text = ascii "  always_ff @(posedge clock) "
+
+abbrev pub statement_text : Statement → List ℕ
+statement_text (declare bits n) = ascii "  " ++ logic_text bits ++ n ++ ascii ";\n"
+statement_text (declare_memory bits places n) =
+  ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" ++ decimal (2 ^ places - 1) ++ ascii "];\n"
+statement_text (assign n a) = ascii "  assign " ++ n ++ ascii " = " ++ code_text a ++ ascii ";\n"
+statement_text (clocked n none a) = edge_text ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
+statement_text (clocked n (some first) a) =
+  edge_text ++ ascii "if (reset) " ++ n ++ ascii " <= " ++ number_text first.0 first.1
+  ++ ascii "; else " ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
+statement_text (clocked_write n enable address value) =
+  edge_text ++ ascii "if (" ++ code_text enable ++ ascii ") " ++ n ++ ascii "[" ++ code_text address ++ ascii "] <= "
+  ++ code_text value ++ ascii ";\n"
+
+abbrev pub port_text : Port → List ℕ
+port_text (input bits n) = ascii ",\n  input " ++ logic_text bits ++ n
+port_text (output bits n) = ascii ",\n  output " ++ logic_text bits ++ n
+
+abbrev pub body_text : List Statement → List ℕ
+body_text [] = []
+body_text (s ∷ rest) = statement_text s ++ body_text rest
+
+abbrev pub ports_text : List Port → List ℕ
+ports_text [] = []
+ports_text (p ∷ rest) = port_text p ++ ports_text rest
+
+abbrev pub module_text : Module → List ℕ
+module_text m =
+  ascii "module " ++ m.title ++ ascii " (\n  input logic clock,\n  input logic reset" ++ ports_text m.ports ++ ascii "\n);\n"
+  ++ body_text m.body ++ ascii "endmodule\n"
+
+pub ports_text-append : (one two : List Port) → ports_text (one ++ two) ≡ ports_text one ++ ports_text two
+ports_text-append [] _ = refl
+ports_text-append (p ∷ one) two = ap (λ r. port_text p ++ r) (ports_text-append one two) ∙ sym (append_assoc (port_text p) _ _)
+
+pub body_text-append : (one two : List Statement) → body_text (one ++ two) ≡ body_text one ++ body_text two
+body_text-append [] _ = refl
+body_text-append (s ∷ one) two = ap (λ r. statement_text s ++ r) (body_text-append one two) ∙ sym (append_assoc (statement_text s) _ _)
+
+-- ---- Names
+
+-- The reserved words of IEEE 1800-2017, annex B, and the two ports that each module has, with a space before and after
+-- each one.
+unfoldable pub taken : List ℕ
+taken = ascii " clock reset accept_on alias always always_comb always_ff always_latch and assert assign assume automatic before begin bind bins binsof bit break buf bufif0 bufif1 byte case casex casez cell chandle checker class clocking cmos config const constraint context continue cover covergroup coverpoint cross deassign default defparam design disable dist do edge else end endcase endchecker endclass endclocking endconfig endfunction endgenerate endgroup endinterface endmodule endpackage endprimitive endprogram endproperty endspecify endsequence endtable endtask enum event eventually expect export extends extern final first_match for force foreach forever fork forkjoin function generate genvar global highz0 highz1 if iff ifnone ignore_bins illegal_bins implements implies import incdir include initial inout input inside instance int integer interconnect interface intersect join join_any join_none large let liblist library local localparam logic longint macromodule matches medium modport module nand negedge nettype new nexttime nmos nor noshowcancelled not notif0 notif1 null or output package packed parameter pmos posedge primitive priority program property protected pull0 pull1 pulldown pullup pulsestyle_ondetect pulsestyle_onevent pure rand randc randcase randsequence rcmos real realtime ref reg reject_on release repeat restrict return rnmos rpmos rtran rtranif0 rtranif1 s_always s_eventually s_nexttime s_until s_until_with scalared sequence shortint shortreal showcancelled signed small soft solve specify specparam static string strong strong0 strong1 struct super supply0 supply1 sync_accept_on sync_reject_on table tagged task this throughout time timeprecision timeunit tran tranif0 tranif1 tri tri0 tri1 triand trior trireg type typedef union unique unique0 unsigned until until_with untyped use uwire var vectored virtual void wait wait_order wand weak weak0 weak1 while wildcard wire with within wor xnor xor "
+
+abbrev pub begins : (word text : List ℕ) → Bool
+begins [] _ = true
+begins (_ ∷ _) [] = false
+begins (x ∷ word) (y ∷ text) = eqb x y && begins word text
+
+abbrev pub occurs : (word text : List ℕ) → Bool
+occurs word [] = begins word []
+occurs word (y ∷ text) = begins word (y ∷ text) || occurs word text
+
+abbrev pub is_letter : ℕ → Bool
+is_letter c = (leb 97 c && leb c 122) || (leb 65 c && leb c 90) || eqb c 95
+
+abbrev pub is_digit : ℕ → Bool
+is_digit c = leb 48 c && leb c 57
+
+abbrev pub are_inner : List ℕ → Bool
+are_inner [] = true
+are_inner (c ∷ rest) = (is_letter c || is_digit c) && are_inner rest
+
+abbrev pub is_identifier : Name → Bool
+is_identifier [] = false
+is_identifier (c ∷ rest) = is_letter c && are_inner rest
+
+-- A name that a module may declare: an identifier that isn't taken.
+unfoldable pub is_legal : Name → Bool
+is_legal n = is_identifier n && not (occurs (ascii " " ++ n ++ ascii " ") taken)
+
+-- ---- Meaning
+
+-- The value that each variable has, and the words that each memory holds.
+pub record Nets : Type 0 where
+  pub value : Name → ℕ
+  pub word : Name → ℕ → ℕ
+
+abbrev pub same : Name → Name → Bool
+same [] [] = true
+same [] (_ ∷ _) = false
+same (_ ∷ _) [] = false
+same (x ∷ xs) (y ∷ ys) = eqb x y && same xs ys
+
+-- How a name is declared: a variable or a memory of so many bits.
+abbrev pub port_bits : List Port → Name → Option ℕ
+port_bits [] _ = none
+port_bits (input bits n ∷ rest) x = cond (same n x) (some bits) (port_bits rest x)
+port_bits (output bits n ∷ rest) x = cond (same n x) (some bits) (port_bits rest x)
+
+abbrev pub body_bits : List Statement → Name → Option ℕ
+body_bits [] _ = none
+body_bits (declare bits n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
+body_bits (declare_memory bits _ n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
+body_bits (assign _ _ ∷ rest) x = body_bits rest x
+body_bits (clocked _ _ _ ∷ rest) x = body_bits rest x
+body_bits (clocked_write _ _ _ _ ∷ rest) x = body_bits rest x
+
+-- A module that uses a name that it doesn't declare isn't legal. It gets size 0 here.
+abbrev pub size_from : Option ℕ → Option ℕ → ℕ
+size_from (some bits) _ = bits
+size_from none (some bits) = bits
+size_from none none = 0
+
+abbrev pub size_in : Module → Name → ℕ
+size_in m x = size_from (port_bits m.ports x) (body_bits m.body x)
+
+-- The size that an expression has by itself.
+abbrev pub own_size : (Name → ℕ) → Code → ℕ
+own_size sizes (name n) = sizes n
+own_size _ (number bits _) = bits
+own_size sizes (element n _) = sizes n
+own_size sizes (invert a) = own_size sizes a
+own_size sizes (math _ a b) = max (own_size sizes a) (own_size sizes b)
+own_size _ (test _ _ _) = 1
+own_size sizes (choose _ a b) = max (own_size sizes a) (own_size sizes b)
+own_size sizes (join a b) = own_size sizes a + own_size sizes b
+own_size _ (cast bits _) = bits
+own_size sizes (shift _ a _) = own_size sizes a
+
+-- What an expression gives where its surroundings ask for so many bits, which is never less than its own size. All
+-- variables are unsigned, so a smaller operand is extended with zeros, which doesn't change its number.
+abbrev pub gives : (Name → ℕ) → Nets → (bits : ℕ) → Code → ℕ
+gives _ now _ (name n) = now.value n
+gives _ _ _ (number _ value) = value
+gives sizes now _ (element n a) = now.word n (gives sizes now (own_size sizes a) a)
+gives sizes now bits (invert a) = 2 ^ bits - 1 - gives sizes now bits a
+gives sizes now bits (math op a b) = compute op bits (gives sizes now bits a) (gives sizes now bits b)
+gives sizes now _ (test op a b) =
+  cond (holds op
+      (gives sizes now (max (own_size sizes a) (own_size sizes b)) a)
+      (gives sizes now (max (own_size sizes a) (own_size sizes b)) b))
+    1 0
+gives sizes now bits (choose when then otherwise) =
+  cond (eqb (gives sizes now (own_size sizes when) when) 0) (gives sizes now bits otherwise) (gives sizes now bits then)
+gives sizes now _ (join a b) =
+  gives sizes now (own_size sizes a) a * 2 ^ own_size sizes b + gives sizes now (own_size sizes b) b
+gives sizes now _ (cast bits a) = gives sizes now (own_size sizes a) a % 2 ^ bits
+gives sizes now bits (shift way a amount) =
+  moved way bits (gives sizes now bits a) (gives sizes now (own_size sizes amount) amount)
+
+-- What an assignment to a variable of so many bits stores. An expression that is wider is cut.
+abbrev pub stores : (Name → ℕ) → Nets → (bits : ℕ) → Code → ℕ
+stores sizes now bits a = gives sizes now (max bits (own_size sizes a)) a % 2 ^ bits
+
+-- What a statement says of a clock cycle, and of the clock's edge after it.
+abbrev pub Says : (Name → ℕ) → Statement → (now next : Nets) → Type 0
+Says _ (declare bits n) now _ = now.value n < 2 ^ bits
+Says _ (declare_memory bits _ n) now _ = (place : ℕ) → now.word n place < 2 ^ bits
+Says sizes (assign n a) now _ = now.value n ≡ stores sizes now (sizes n) a
+Says sizes (clocked n none a) now next = next.value n ≡ stores sizes now (sizes n) a
+Says sizes (clocked n (some first) a) now next =
+  next.value n ≡ cond (eqb (now.value (ascii "reset")) 0) (stores sizes now (sizes n) a) (first.1 % 2 ^ sizes n)
+Says sizes (clocked_write n enable address value) now next =
+  (place : ℕ) → next.word n place ≡
+    cond (eqb (gives sizes now (own_size sizes enable) enable) 0)
+      (now.word n place)
+      (cond (eqb place (gives sizes now (own_size sizes address) address)) (stores sizes now (sizes n) value) (now.word n place))
+
+abbrev pub PortSays : Port → (now : Nets) → Type 0
+PortSays (input bits n) now = now.value n < 2 ^ bits
+PortSays (output bits n) now = now.value n < 2 ^ bits
+
+abbrev pub AllSay : (Name → ℕ) → List Statement → (now next : Nets) → Type 0
+AllSay _ [] _ _ = Unit
+AllSay sizes (s ∷ rest) now next = Says sizes s now next × AllSay sizes rest now next
+
+abbrev pub AllPortsSay : List Port → (now : Nets) → Type 0
+AllPortsSay [] _ = Unit
+AllPortsSay (p ∷ rest) now = PortSays p now × AllPortsSay rest now
+
+-- One clock of a module.
+abbrev pub Runs : Module → (now next : Nets) → Type 0
+Runs m now next = AllPortsSay m.ports now × AllSay (size_in m) m.body now next

@@ -1,0 +1,23 @@
+//! Writes a counter as SystemVerilog.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use parts::count::counter;
+use std::io::Write;
+
+#[unconfined]
+fn main() -> u8 {
+    let mut circuit = Circuit::new();
+    let enable = circuit.input("enable", 1);
+    let count = counter(&mut circuit, "count", 4, 9, enable.get());
+    circuit.output("value", count.get());
+    match verilog::write(&circuit, "decade") {
+        Ok(text) => match std::io::stdout().write_all(&text) {
+            Ok(()) => 0,
+            Err(_) => 1,
+        },
+        Err(_) => 2,
+    }
+}

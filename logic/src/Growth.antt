@@ -1,11 +1,12 @@
 -- What was true of a circuit stays true as it grows.
 
 from Circuits.Circuit use
-    Allows, Circuit, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, memory, register, signal_bits
+    Allows, Circuit, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, sets, times_set, memory, register, signal_bits
 from Circuits.Expr use
     Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
-from native.List use get_elem?, get_elem?-eq-none, length, length-append, take, take-append_of_le
+from native.List use get_elem?, get_elem?-eq-none, length, length-append, take, take-append-drop, take-append_of_le, drop
+from std.Bool use Bool, cond, false, true
 from std.List use List, [], append_assoc, ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use Option, none, some
@@ -143,3 +144,30 @@ sound_grows c item sound allowed i x at = elim (old_or_last c item i at) [
     take_all : (c : Circuit) (x : Item) → take (length c) (c ++ [ x ]) ≡ c
     take_all [] _ = refl
     take_all (y ∷ c) x = ap (λ r. y ∷ r) (take_all c x)
+
+-- What an item was allowed to read when it was added, it still reads.
+pub fits_whole : (c : Circuit) (n : ℕ) (e : Expr) → Fits (take n c) e → Fits c e
+fits_whole c n e f = subst (λ list. Fits list e) (take-append-drop n c) (fits_stay (take n c) (drop n c) e f)
+
+pub at_whole : (c : Circuit) (n i : ℕ) {item : Item} → get_elem? (take n c) i ≡ some item → get_elem? c i ≡ some item
+at_whole c n i {item} at = subst (λ list. get_elem? list i ≡ some item) (take-append-drop n c) (stays_at (take n c) (drop n c) i at)
+
+pub register_whole : (c : Circuit) (n i bits : ℕ) → IsRegister (take n c) i bits → IsRegister c i bits
+unfolding IsRegister
+register_whole c n i _ (name, first, at) = (name, first, at_whole c n i at)
+
+set_by : (item : Item) (rest : Circuit) (i : ℕ) → 0 < times_set (item ∷ rest) i
+    → (0 < times_set rest i → (j : ℕ) × (it : Item) × (get_elem? rest j ≡ some it) × (sets it i ≡ true))
+    → (j : ℕ) × (it : Item) × (get_elem? (item ∷ rest) j ≡ some it) × (sets it i ≡ true)
+set_by item rest i h later = go (sets item i) refl
+  where
+    go : (b : Bool) → sets item i ≡ b → (j : ℕ) × (it : Item) × (get_elem? (item ∷ rest) j ≡ some it) × (sets it i ≡ true)
+    go true e = (0, item, refl, e)
+    go false e =
+      let (j, it, at, is) = later (let some_set : 1 ≤ cond false 1 0 + times_set rest i = rw e at h in omega) in
+      (suc j, it, at, is)
+
+-- What is set at least once has an item that sets it.
+pub setter : (c : Circuit) (i : ℕ) → 0 < times_set c i → (j : ℕ) × (item : Item) × (get_elem? c j ≡ some item) × (sets item i ≡ true)
+setter [] _ h = absurd omega
+setter (item ∷ rest) i h = set_by item rest i h (setter rest i)

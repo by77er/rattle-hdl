@@ -5,3 +5,4 @@
 
 pub mod expr;
 pub mod circuit;
+pub mod verilog;

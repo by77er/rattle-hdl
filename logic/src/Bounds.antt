@@ -6,7 +6,7 @@ from Circuits.Circuit use
 from Circuits.Expr use
     Expr, Math, Moment, Shift, Test, add, both, choose, compute, differ, either, equal, holds, invert, join, left, less,
     literal, math, meaning, moved, mul, read, right, shift, signal, slice, sub, test, width
-from Circuits.Growth use at_bound, at_front
+from Circuits.Growth use at_bound, at_front, fits_whole
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bits use bit_and-le_left, bit_or-lt-two-pow, bit_xor-lt-two-pow, two-pow-le-two-pow, two-pow-lt-two-pow, two-pow-pos
 from native.Bool use eqb, ltb
@@ -58,7 +58,7 @@ mod _ (c : Circuit) (now : Moment)
     (signals : (i bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits)
     (words : (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → (at : ℕ) → now.word i at < 2 ^ bits)
     where
-  meaning_fits : (e : Expr) → Fits c e → meaning now e < 2 ^ width e
+  pub meaning_fits : (e : Expr) → Fits c e → meaning now e < 2 ^ width e
   meaning_fits (signal bits i) f = signals i bits f
   meaning_fits (literal _ _) f = f.1
   meaning_fits (read bits i a) (_, name_at) = words i bits (width a) name_at.0 name_at.1 (meaning now a)
@@ -167,3 +167,26 @@ signal_width c sound i bits is = below (suc i) i omega bits is
 -- Every expression that fits a sound circuit has a proper width.
 pub width_fits : (c : Circuit) → Sound c → (e : Expr) → Fits c e → IsWidth (width e)
 width_fits c sound = width_of c (signal_width c sound) (memory_width c sound)
+
+-- What an item declares has a proper size.
+abbrev pub IsProper : Item → Type 0
+IsProper (input _ bits) = IsWidth bits
+IsProper (output _ e) = IsWidth (width e)
+IsProper (wire _ e) = IsWidth (width e)
+IsProper (register _ bits _) = IsWidth bits
+IsProper (memory _ bits places) = IsWidth bits × (places ≤ 32)
+IsProper (drive _ _) = Unit
+IsProper (write _ _ _ _) = Unit
+
+pub proper_item : (c : Circuit) → Sound c → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → IsProper item
+proper_item c sound i (input _ _) at = sound i _ at
+proper_item c sound i (output _ e) at = width_fits c sound e (fits_whole c i e (sound i _ at))
+proper_item c sound i (wire _ e) at = width_fits c sound e (fits_whole c i e (sound i _ at))
+proper_item c sound i (register _ _ none) at = sound i _ at
+proper_item c sound i (register _ _ (some _)) at = (sound i _ at).0
+proper_item c sound i (memory _ _ _) at = let (w, _, within) = sound i _ at in (w, within)
+proper_item c sound i (drive _ _) at = tt
+proper_item c sound i (write _ _ _ _) at = tt
+
+pub power_fits : (p : ℕ) → p ≤ 32 → 1 * 2 ^ p % 2 ^ 64 ≡ 2 ^ p
+power_fits p h = grind only (two-pow-lt-two-pow p 64 omega)

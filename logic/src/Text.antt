@@ -1,0 +1,51 @@
+-- Text as bytes.
+
+use Prim.Native.Char as char
+from Prim.Native.Char use Char
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌/◌, ◌≤◌
+from Prim.Native.String use String
+use Prim.Native.String as string
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌≡◌
+
+-- The bytes of a text that is all ASCII.
+abbrev pub ascii : String → List ℕ
+ascii string.[] = []
+ascii (string.◌∷◌ c rest) = char.code c ∷ ascii rest
+
+-- A number in decimal.
+abbrev pub digits : (fuel n : ℕ) → List ℕ
+digits zero n = [ 48 + n ]
+digits (suc fuel) n = cond (ltb n 10) [] (digits fuel (n / 10)) ++ [ 48 + n % 10 ]
+
+abbrev pub decimal : ℕ → List ℕ
+decimal n = digits n n
+
+enough : (f g n : ℕ) → n ≤ f → n ≤ g → digits f n ≡ digits g n
+enough zero zero _ _ _ = refl
+enough zero (suc g) n h _ = few g n omega
+  where
+    few : (g n : ℕ) → n ≡ 0 → [ 48 + n ] ≡ digits (suc g) n
+    few g n is = rw is refl
+enough (suc f) zero n _ h = few f n omega
+  where
+    few : (f n : ℕ) → n ≡ 0 → digits (suc f) n ≡ [ 48 + n ]
+    few f n is = rw is refl
+enough (suc f) (suc g) n h k = go (ltb n 10) refl (enough f g (n / 10))
+  where
+    go : (b : Bool) → ltb n 10 ≡ b → (n / 10 ≤ f → n / 10 ≤ g → digits f (n / 10) ≡ digits g (n / 10))
+        → cond b [] (digits f (n / 10)) ++ [ 48 + n % 10 ] ≡ cond b [] (digits g (n / 10)) ++ [ 48 + n % 10 ]
+    go true _ _ = refl
+    go false big rest = ap (λ front. front ++ [ 48 + n % 10 ]) (rest (grind only (big, h)) (grind only (big, k)))
+
+-- The last digit of a number, after those of the rest if there is a rest.
+pub decimal_step : (n : ℕ) → decimal n ≡ cond (ltb n 10) [] (decimal (n / 10)) ++ [ 48 + n % 10 ]
+decimal_step zero = refl
+decimal_step (suc n) = go (ltb (suc n) 10) refl
+  where
+    go : (b : Bool) → ltb (suc n) 10 ≡ b
+        → cond b [] (digits n (suc n / 10)) ++ [ 48 + suc n % 10 ] ≡ cond b [] (decimal (suc n / 10)) ++ [ 48 + suc n % 10 ]
+    go true _ = refl
+    go false big = ap (λ front. front ++ [ 48 + suc n % 10 ]) (enough n (suc n / 10) (suc n / 10) omega omega)

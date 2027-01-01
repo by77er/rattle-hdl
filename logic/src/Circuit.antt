@@ -110,7 +110,7 @@ Allows circuit (output _ expr) = Fits circuit expr
 Allows circuit (wire _ expr) = Fits circuit expr
 Allows _ (register _ bits none) = IsWidth bits
 Allows _ (register _ bits (some first)) = IsWidth bits × (first < 2 ^ bits)
-Allows _ (memory _ bits places) = IsWidth bits × IsWidth places
+Allows _ (memory _ bits places) = IsWidth bits × (0 < places) × (places ≤ 32)
 Allows circuit (drive index expr) =
   Fits circuit expr × IsRegister circuit index (width expr)
 Allows circuit (write index enable address value) =
@@ -120,3 +120,30 @@ Allows circuit (write index enable address value) =
 -- A sound circuit is one that was built by adding only what is allowed.
 abbrev pub Sound : Circuit → Type 0
 Sound circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Allows (take i circuit) item
+
+-- Whether an item says what becomes of the register or memory at a place.
+abbrev pub sets : Item → ℕ → Bool
+sets (drive index _) i = eqb index i
+sets (write index _ _ _) i = eqb index i
+sets (input _ _) _ = false
+sets (output _ _) _ = false
+sets (wire _ _) _ = false
+sets (register _ _ _) _ = false
+sets (memory _ _ _) _ = false
+
+abbrev pub times_set : Circuit → ℕ → ℕ
+times_set [] _ = 0
+times_set (item ∷ rest) i = cond (sets item i) 1 0 + times_set rest i
+
+abbrev pub keeps : Item → Bool
+keeps (register _ _ _) = true
+keeps (memory _ _ _) = true
+keeps (input _ _) = false
+keeps (output _ _) = false
+keeps (wire _ _) = false
+keeps (drive _ _) = false
+keeps (write _ _ _ _) = false
+
+-- Each register is driven exactly once, and each memory is written by exactly one item.
+unfoldable pub Complete : Circuit → Type 0
+Complete circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → keeps item ≡ true → times_set circuit i ≡ 1

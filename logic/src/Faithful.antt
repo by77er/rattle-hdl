@@ -1,0 +1,290 @@
+-- What a circuit is written as means what the circuit means.
+
+from Circuits.Bounds use at_or_not, meaning_fits
+from Circuits.Circuit use
+    Allows, Circuit, Complete, Fits, Follows, Holds, Item, Moves, Settled, Sound, Starts, drive, input, item_bits, memory, output,
+    register, signal_bits, sets, wire, write, IsRegister
+from Circuits.Declared use body_size, declared_size, port_size
+from Circuits.Growth use at_whole, fits_whole, register_whole, setter
+from Circuits.Expr use
+    Expr, Math, Moment, Shift, Test, choose, compute, holds, invert, join, left, less, literal, math, meaning, moved, read,
+    right, shift, signal, slice, test, width
+from Circuits.Text use ascii
+from Circuits.Verilog use AllPortsSay, AllSay, Code, Module, Name, Nets, PortSays, Runs, Says, Statement, gives, own_size, size_in, stores
+use Circuits.Verilog as verilog
+from Circuits.Written use Distinct, body_from, code_of, first_of, item_name, name_at, numbered, port_of, ports_from, statements_of, written
+from Prim.Native.Nat use max, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from native.List use get_elem?, length, take
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The moment of a circuit that a module's variables show.
+abbrev pub shown : Circuit → Nets → Moment
+shown c nets = record { value = λ i. nets.value (name_at c i); word = λ i. nets.word (name_at c i) }
+
+ap2 : {A B C : Type 0} (f : A → B → C) {a a' : A} {b b' : B} → a ≡ a' → b ≡ b' → f a b ≡ f a' b'
+ap2 f p q = rw (p, q) refl
+
+max_same : (a : ℕ) → max a a ≡ a
+max_same a = omega
+
+bit_choice : (s : ℕ) (x y : ℕ) → s < 2 ^ 1 → cond (eqb s 0) y x ≡ cond (eqb s 1) x y
+bit_choice zero x y h = refl
+bit_choice (suc zero) x y h = refl
+bit_choice (suc (suc s)) x y h = absurd omega
+
+write_choice : (s : ℕ) (here : Bool) (x y : ℕ) → s < 2 ^ 1 → cond (eqb s 0) y (cond here x y) ≡ cond (eqb s 1 && here) x y
+write_choice zero _ _ _ _ = refl
+write_choice (suc zero) _ _ _ _ = refl
+write_choice (suc (suc s)) _ _ _ h = absurd omega
+
+reset_choice : (r x y : ℕ) → r ≢ 0 → cond (eqb r 0) x y ≡ y
+reset_choice zero _ _ on = absurd (on refl)
+reset_choice (suc r) x y _ = grind
+
+small : (a k : ℕ) → a < 2 ^ k → a % 2 ^ k ≡ a
+small a k h = grind
+
+mod _ (c : Circuit) (sizes : Name → ℕ) (now : Nets)
+    (signals : (i bits : ℕ) → signal_bits c i ≡ some bits → sizes (name_at c i) ≡ bits)
+    (words : (i bits places : ℕ) (n : Name) → get_elem? c i ≡ some (memory n bits places) → sizes (name_at c i) ≡ bits)
+    (fits : (e : Expr) → Fits c e → meaning (shown c now) e < 2 ^ width e)
+    where
+  own : (e : Expr) → Fits c e → own_size sizes (code_of c e) ≡ width e
+  own (signal bits i) f = signals i bits f
+  own (literal _ _) _ = refl
+  own (read bits i a) (_, name_at_i) = words i bits (width a) name_at_i.0 name_at_i.1
+  own (invert a) f = own a f
+  own (math _ a b) (f, g, w) = omega (own a f, own b g, w)
+  own (test _ _ _) _ = refl
+  own (choose _ a b) (_, f, g, _, w) = omega (own a f, own b g, w)
+  own (join a b) (f, g, _) = omega (own a f, own b g)
+  own (slice _ _ _) _ = refl
+  own (shift _ a _) (f, _) = own a f
+
+  -- At its own size, the code of an expression gives the expression's number.
+  abbrev Same : Expr → (bits : ℕ) → Type 0
+  Same e bits = gives sizes now bits (code_of c e) ≡ meaning (shown c now) e
+
+  same_number : (e : Expr) → Fits c e → Same e (width e)
+  same_number (signal _ _) _ = refl
+  same_number (literal _ _) _ = refl
+  same_number (read bits i a) (f, _) =
+    ap (now.word (name_at c i)) (subst (Same a) (sym (own a f)) (same_number a f))
+  same_number (invert a) f = ap (λ n. 2 ^ width a - 1 - n) (same_number a f)
+  same_number (math op a b) (f, g, w) = ap2 (compute op (width a)) (same_number a f) (subst (Same b) (sym w) (same_number b g))
+  same_number (test op a b) (f, g, w) =
+    let size : max (own_size sizes (code_of c a)) (own_size sizes (code_of c b)) ≡ width a = omega (own a f, own b g, w) in
+    ap2 (λ x y. cond (holds op x y) 1 0)
+      (subst (Same a) (sym size) (same_number a f))
+      (subst (Same b) (sym (size ∙ w)) (same_number b g))
+  same_number (choose s a b) (h, f, g, one, w) =
+    let chosen = subst (Same s) (sym (own s h)) (same_number s h) in
+    let bit : meaning (shown c now) s < 2 ^ 1 = subst (λ k. meaning (shown c now) s < 2 ^ k) one (fits s h) in
+    rw (chosen, same_number a f, subst (Same b) (sym w) (same_number b g)) (bit_choice _ _ _ bit)
+  same_number (join a b) (f, g, _) =
+    rw (own b g) (ap2 (λ x y. x * 2 ^ width b + y) (subst (Same a) (sym (own a f)) (same_number a f)) (same_number b g))
+  same_number (slice low bits a) (f, _, _) =
+    ap (λ n. n / 2 ^ low % 2 ^ bits) (subst (Same a) (sym (own a f)) (same_number a f))
+  same_number (shift way a b) (f, g) =
+    ap2 (moved way (width a)) (same_number a f) (subst (Same b) (sym (own b g)) (same_number b g))
+
+  at_own : (e : Expr) → Fits c e → Same e (own_size sizes (code_of c e))
+  at_own e f = subst (Same e) (sym (own e f)) (same_number e f)
+
+  -- An assignment of the code to a variable of that size stores the expression's number.
+  stored : (e : Expr) (bits : ℕ) → Fits c e → bits ≡ width e → stores sizes now bits (code_of c e) ≡ meaning (shown c now) e
+  stored e bits f is =
+    let size : max bits (own_size sizes (code_of c e)) ≡ width e = omega (own e f, is) in
+    ap (λ n. n % 2 ^ bits) (subst (Same e) (sym size) (same_number e f))
+      ∙ small _ bits (subst (λ k. meaning (shown c now) e < 2 ^ k) (sym is) (fits e f))
+
+-- ---- Statements
+
+front_says : (sizes : Name → ℕ) (one two : List Statement) {now next : Nets} → AllSay sizes (one ++ two) now next → AllSay sizes one now next
+front_says _ [] _ _ = tt
+front_says sizes (_ ∷ one) two (this, rest) = (this, front_says sizes one two rest)
+
+back_says : (sizes : Name → ℕ) (one two : List Statement) {now next : Nets} → AllSay sizes (one ++ two) now next → AllSay sizes two now next
+back_says _ [] _ all = all
+back_says sizes (_ ∷ one) two (_, rest) = back_says sizes one two rest
+
+says_at : (sizes : Name → ℕ) (c : Circuit) (list : List Item) (k i j : ℕ) {item : Item} {now next : Nets} → i ≡ k + j
+    → AllSay sizes (body_from c k list) now next → get_elem? list j ≡ some item → AllSay sizes (statements_of c i item) now next
+says_at _ _ [] _ _ _ _ _ at = absurd cc
+says_at sizes c (head ∷ rest) k i zero {item} {now} {next} place all at =
+  let said = front_says sizes (statements_of c k head) _ all in
+  let same_place : k ≡ i = omega in
+  let same_item : head ≡ item = cc in
+  subst (λ x. AllSay sizes (statements_of c i x) now next) same_item
+    (subst (λ m. AllSay sizes (statements_of c m head) now next) same_place said)
+says_at sizes c (head ∷ rest) k i (suc j) place all at =
+  says_at sizes c rest (suc k) i j omega (back_says sizes (statements_of c k head) _ all) at
+
+port_says : (list : List Item) (j : ℕ) (n : Name) (bits : ℕ) {now : Nets} → AllPortsSay (ports_from list) now
+    → get_elem? list j ≡ some (input n bits) → now.value n < 2 ^ bits
+port_says [] _ _ _ _ at = absurd cc
+port_says (input m k ∷ rest) zero n bits {now} (says, _) at =
+  let (same_name, same_bits) : (m ≡ n) × (k ≡ bits) = (cc, cc) in
+  subst (λ b. now.value n < 2 ^ b) same_bits (subst (λ x. now.value x < 2 ^ k) same_name says)
+port_says (output _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (wire _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (register _ _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (memory _ _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (drive _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (write _ _ _ _ ∷ _) zero _ _ _ at = absurd cc
+port_says (input _ _ ∷ rest) (suc j) n bits (_, all) at = port_says rest j n bits all at
+port_says (output _ _ ∷ rest) (suc j) n bits (_, all) at = port_says rest j n bits all at
+port_says (wire _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
+port_says (register _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
+port_says (memory _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
+port_says (drive _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
+port_says (write _ _ _ _ ∷ rest) (suc j) n bits all at = port_says rest j n bits all at
+
+mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) {now next : Nets} (runs : Runs (written title c) now next) where
+  said : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → AllSay (size_in (written title c)) (statements_of c i item) now next
+  said i item at = says_at _ c c 0 i i omega runs.1 at
+
+  -- The name that an item declares is the one that the circuit gives to its place.
+  named_here : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → item_name i (some item) ≡ name_at c i
+  named_here i item at = ap (item_name i) (sym at)
+
+  signal_sizes : (i bits : ℕ) → signal_bits c i ≡ some bits → size_in (written title c) (name_at c i) ≡ bits
+  signal_sizes i bits is = elim (at_or_not c i) [
+    | inl none_there ↦ absurd (grind only (none_there, ap item_bits none_there, is))
+    | inr (item, at) ↦ declared_size title c distinct i item bits at (way item (ap item_bits (sym at) ∙ is))
+  ]
+    where
+      way : (item : Item) → item_bits (some item) ≡ some bits → (port_size item ≡ some bits) ⊎ (body_size item ≡ some bits)
+      way (input _ _) e = inl e
+      way (output _ _) e = absurd cc
+      way (wire _ _) e = inr e
+      way (register _ _ _) e = inr e
+      way (memory _ _ _) e = absurd cc
+      way (drive _ _) e = absurd cc
+      way (write _ _ _ _) e = absurd cc
+
+  word_sizes : (i bits places : ℕ) (n : Name) → get_elem? c i ≡ some (memory n bits places) → size_in (written title c) (name_at c i) ≡ bits
+  word_sizes i bits places n at = declared_size title c distinct i _ bits at (inr refl)
+
+  signals_fit : (i bits : ℕ) → signal_bits c i ≡ some bits → now.value (name_at c i) < 2 ^ bits
+  signals_fit i bits is = elim (at_or_not c i) [
+    | inl none_there ↦ absurd (grind only (none_there, ap item_bits none_there, is))
+    | inr (item, at) ↦ subst (λ n. now.value n < 2 ^ bits) (named_here i item at) (way item at (ap item_bits (sym at) ∙ is))
+  ]
+    where
+      way : (item : Item) → get_elem? c i ≡ some item → item_bits (some item) ≡ some bits → now.value (item_name i (some item)) < 2 ^ bits
+      way (input n k) at e = subst (λ b. now.value n < 2 ^ b) cc (port_says c i n k runs.0 at)
+      way (output _ _) _ e = absurd cc
+      way (wire n a) at e = subst (λ b. now.value (numbered n i) < 2 ^ b) cc (said i _ at).0
+      way (register n k _) at e = subst (λ b. now.value (numbered n i) < 2 ^ b) cc (said i _ at).0
+      way (memory _ _ _) _ e = absurd cc
+      way (drive _ _) _ e = absurd cc
+      way (write _ _ _ _) _ e = absurd cc
+
+  words_fit : (i bits places : ℕ) (n : Name) → get_elem? c i ≡ some (memory n bits places) → (at : ℕ) → now.word (name_at c i) at < 2 ^ bits
+  words_fit i bits places n at place =
+    subst (λ x. now.word x place < 2 ^ bits) (named_here i _ at) ((said i _ at).0 place)
+
+  all_fit : (e : Expr) → Fits c e → meaning (shown c now) e < 2 ^ width e
+  all_fit = meaning_fits c (shown c now) signals_fit words_fit
+
+  stores_it : (e : Expr) (bits : ℕ) → Fits c e → bits ≡ width e → stores (size_in (written title c)) now bits (code_of c e) ≡ meaning (shown c now) e
+  stores_it = stored c _ now signal_sizes word_sizes all_fit
+
+  gives_it : (e : Expr) → Fits c e → gives (size_in (written title c)) now (own_size (size_in (written title c)) (code_of c e)) (code_of c e) ≡ meaning (shown c now) e
+  gives_it = at_own c _ now signal_sizes word_sizes all_fit
+
+  register_size : (r bits : ℕ) → IsRegister c r bits → size_in (written title c) (name_at c r) ≡ bits
+  unfolding IsRegister
+  register_size r bits (_, _, at) = signal_sizes r bits (ap item_bits at)
+
+  holds_here : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Holds item i (shown c now)
+  holds_here i (input n bits) at = signals_fit i bits (ap item_bits at)
+  holds_here _ (output _ _) _ = tt
+  holds_here i (wire n e) at =
+    let assigned = (said i _ at).1.0 in
+    let fits = fits_whole c i e (sound i _ at) in
+    let size = subst (λ x. size_in (written title c) x ≡ width e) (sym (named_here i _ at)) (signal_sizes i (width e) (ap item_bits at)) in
+    ap now.value (sym (named_here i _ at)) ∙ assigned ∙ stores_it e _ fits size
+  holds_here i (register _ bits _) at = signals_fit i bits (ap item_bits at)
+  holds_here i (memory n bits places) at = words_fit i bits places n at
+  holds_here _ (drive _ _) _ = tt
+  holds_here _ (write _ _ _ _) _ = tt
+
+  not_in_reset : (first : Option (ℕ × ℕ)) (r : ℕ) (e : Expr) (n : Name) → now.value (ascii "reset") ≡ 0
+      → AllSay (size_in (written title c)) [ verilog.clocked n first (code_of c e) ] now next
+      → next.value n ≡ stores (size_in (written title c)) now (size_in (written title c) n) (code_of c e)
+  not_in_reset none _ _ _ _ (says, _) = says
+  not_in_reset (some first) _ _ _ off (says, _) = says ∙ rw off refl
+
+  moves_here : now.value (ascii "reset") ≡ 0 → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Moves item (shown c now) (shown c next)
+  moves_here _ _ (input _ _) _ = tt
+  moves_here _ _ (output _ _) _ = tt
+  moves_here _ _ (wire _ _) _ = tt
+  moves_here _ _ (register _ _ _) _ = tt
+  moves_here _ _ (memory _ _ _) _ = tt
+  moves_here off i (drive r e) at =
+    let (fits, is_register) = sound i _ at in
+    not_in_reset (first_of (get_elem? c r)) r e (name_at c r) off (said i _ at)
+      ∙ stores_it e _ (fits_whole c i e fits) (register_size r (width e) (register_whole c i r (width e) is_register))
+  moves_here _ i (write m enable address value) at = λ place.
+    let (e, a, v, one, (n, there)) = sound i _ at in
+    let fit_e = fits_whole c i enable e in
+    let fit_a = fits_whole c i address a in
+    let fit_v = fits_whole c i value v in
+    let size = word_sizes m (width value) (width address) n (at_whole c i m there) in
+    let bit : meaning (shown c now) enable < 2 ^ 1 = subst (λ k. meaning (shown c now) enable < 2 ^ k) one (all_fit enable fit_e) in
+    (said i _ at).0 place
+      ∙ rw (gives_it enable fit_e, gives_it address fit_a, stores_it value _ fit_v size)
+          (write_choice (meaning (shown c now) enable) (eqb place (meaning (shown c now) address)) _ _ bit)
+
+  -- The statement that drives a register, in a reset.
+  in_reset : (r bits first : ℕ) (n : Name) (e : Expr) → get_elem? c r ≡ some (register n bits (some first)) → now.value (ascii "reset") ≢ 0
+      → AllSay (size_in (written title c)) [ verilog.clocked (name_at c r) (first_of (get_elem? c r)) (code_of c e) ] now next
+      → next.value (name_at c r) ≡ first
+  in_reset r bits first n e at on says =
+    let size = signal_sizes r bits (ap item_bits at) in
+    let found : first_of (get_elem? c r) ≡ some (bits, first) = ap first_of at in
+    let (says_first, _) = subst (λ f. AllSay (size_in (written title c)) [ verilog.clocked (name_at c r) f (code_of c e) ] now next) found says in
+    says_first ∙ reset_choice _ _ _ on ∙ ap (λ k. first % 2 ^ k) size ∙ small first bits (sound r _ at).1
+
+  starts_here : Complete c → now.value (ascii "reset") ≢ 0 → (r : ℕ) (n : Name) (bits first : ℕ)
+      → get_elem? c r ≡ some (register n bits (some first)) → next.value (name_at c r) ≡ first
+  unfolding Complete
+  starts_here complete on r n bits first at =
+    let once = complete r _ at refl in
+    let (j, item, there, is) = setter c r (omega once) in
+    by j item there is
+    where
+      by : (j : ℕ) (item : Item) → get_elem? c j ≡ some item → sets item r ≡ true → next.value (name_at c r) ≡ first
+      by j (drive q e) there is =
+        let same_place : q ≡ r = grind only (is) in
+        in_reset r bits first n e at on
+          (subst (λ x. AllSay (size_in (written title c)) [ verilog.clocked (name_at c x) (first_of (get_elem? c x)) (code_of c e) ] now next) same_place (said j _ there))
+      by j (write m e a v) there is =
+        let same_place : m ≡ r = grind only (is) in
+        let (_, _, _, _, (k, memory_there)) = sound j _ there in
+        absurd (grind only (at_whole c j m memory_there, same_place, at))
+      by _ (input _ _) _ is = absurd cc
+      by _ (output _ _) _ is = absurd cc
+      by _ (wire _ _) _ is = absurd cc
+      by _ (register _ _ _) _ is = absurd cc
+      by _ (memory _ _ _) _ is = absurd cc
+
+-- One clock of the written module, out of reset, is one clock of the circuit.
+pub faithful : (title : Name) (c : Circuit) {now next : Nets} → Sound c → Distinct c → Runs (written title c) now next
+    → now.value (ascii "reset") ≡ 0 → Follows c (shown c now) (shown c next)
+unfolding Follows
+faithful title c sound distinct runs off i item at =
+  (holds_here title c sound distinct runs i item at, moves_here title c sound distinct runs off i item at)
+
+-- After a clock in reset, the circuit is as it starts.
+pub resets : (title : Name) (c : Circuit) {now next : Nets} → Sound c → Distinct c → Complete c → Runs (written title c) now next
+    → now.value (ascii "reset") ≢ 0 → Starts c (shown c next)
+unfolding Starts
+resets title c sound distinct complete runs on i n bits first at = starts_here title c sound distinct runs complete on i n bits first at

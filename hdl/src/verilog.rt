@@ -1,0 +1,567 @@
+//! Writes a circuit as a SystemVerilog module.
+
+use crate::circuit::{Circuit, Item};
+use crate::expr::{Expr, Math, Shift, Test};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Text as bytes_of };
+ghost { use Circuits.Verilog as verilog };
+ghost { use Circuits.Written as written };
+ghost { use Circuits.Bounds as sizes };
+ghost { from native.List use get_elem? };
+
+fn push(out: &mut Vec<u8>, bytes: &[u8])
+    ensures { out.new ≡ out.old ++ bytes.now }
+{
+    out.extend_from_slice(bytes);
+}
+
+fn push_number(out: &mut Vec<u8>, n: u64)
+    ensures { out.new ≡ out.old ++ bytes_of.decimal n }
+{
+    if n >= 10 {
+        push_number(out, n / 10);
+    }
+    out.push(48 + (n % 10) as u8);
+}
+
+fn push_name(out: &mut Vec<u8>, circuit: &Circuit, i: usize)
+    ensures { out.new ≡ out.old ++ written.name_at circuit.now i }
+{
+    if i < circuit.items.len() {
+        push_item_name(out, i, &circuit.items[i]);
+    }
+}
+
+fn push_item_name(out: &mut Vec<u8>, i: usize, item: &Item)
+    ensures { out.new ≡ out.old ++ written.item_name i (Some item.now) }
+{
+    match item {
+        Item::Input(name, _) => push(out, name.as_bytes()),
+        Item::Output(name, _) => push(out, name.as_bytes()),
+        Item::Wire(name, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Register(name, _, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Memory(name, _, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Drive(_, _) => {}
+        Item::Write(_, _, _, _) => {}
+    }
+}
+
+fn push_numbered(out: &mut Vec<u8>, name: &[u8], i: usize)
+    ensures { out.new ≡ out.old ++ written.numbered name.now i }
+{
+    push(out, name);
+    push(out, b"_");
+    push_number(out, i as u64);
+}
+
+fn push_literal(out: &mut Vec<u8>, bits: u32, value: u64)
+    ensures { out.new ≡ out.old ++ verilog.number_text bits value }
+{
+    push_number(out, bits as u64);
+    push(out, b"'d");
+    push_number(out, value);
+}
+
+fn math_sign(op: Math) -> &'static [u8]
+    ensures { result.now ≡ verilog.math_sign op }
+{
+    match op {
+        Math::Both => b" & ",
+        Math::Either => b" | ",
+        Math::Differ => b" ^ ",
+        Math::Add => b" + ",
+        Math::Sub => b" - ",
+        Math::Mul => b" * ",
+    }
+}
+
+fn test_sign(op: Test) -> &'static [u8]
+    ensures { result.now ≡ verilog.test_sign op }
+{
+    match op {
+        Test::Equal => b" == ",
+        Test::Less => b" < ",
+    }
+}
+
+fn shift_sign(way: Shift) -> &'static [u8]
+    ensures { result.now ≡ verilog.shift_sign way }
+{
+    match way {
+        Shift::Left => b" << ",
+        Shift::Right => b" >> ",
+    }
+}
+
+fn push_code(out: &mut Vec<u8>, circuit: &Circuit, e: &Expr)
+    ensures { out.new ≡ out.old ++ verilog.code_text (written.code_of circuit.now e.now) }
+{
+    match e {
+        Expr::Signal(_, i) => push_name(out, circuit, *i),
+        Expr::Literal(bits, value) => push_literal(out, *bits, *value),
+        Expr::Read(_, i, address) => {
+            push_name(out, circuit, *i);
+            push(out, b"[");
+            push_code(out, circuit, address);
+            push(out, b"]");
+        }
+        Expr::Invert(a) => {
+            push(out, b"(~");
+            push_code(out, circuit, a);
+            push(out, b")");
+        }
+        Expr::Math(op, a, b) => push_pair(out, circuit, a, math_sign(*op), b),
+        Expr::Test(op, a, b) => push_pair(out, circuit, a, test_sign(*op), b),
+        Expr::Shift(way, a, b) => push_pair(out, circuit, a, shift_sign(*way), b),
+        Expr::Choose(when, then, otherwise) => {
+            push(out, b"(");
+            push_code(out, circuit, when);
+            push(out, b" ? ");
+            push_code(out, circuit, then);
+            push(out, b" : ");
+            push_code(out, circuit, otherwise);
+            push(out, b")");
+        }
+        Expr::Join(high, low) => {
+            push(out, b"{");
+            push_code(out, circuit, high);
+            push(out, b", ");
+            push_code(out, circuit, low);
+            push(out, b"}");
+        }
+        Expr::Slice(low, bits, a) => {
+            push_number(out, *bits as u64);
+            push(out, b"'((");
+            push_code(out, circuit, a);
+            push(out, b" >> ");
+            push_literal(out, 32, *low as u64);
+            push(out, b"))");
+        }
+    }
+}
+
+fn push_pair(out: &mut Vec<u8>, circuit: &Circuit, a: &Expr, sign: &[u8], b: &Expr)
+    ensures {
+        out.new ≡ out.old ++ (bytes_of.ascii "(" ++ verilog.code_text (written.code_of circuit.now a.now) ++ sign.now
+            ++ verilog.code_text (written.code_of circuit.now b.now) ++ bytes_of.ascii ")")
+    }
+{
+    push(out, b"(");
+    push_code(out, circuit, a);
+    push(out, sign);
+    push_code(out, circuit, b);
+    push(out, b")");
+}
+
+fn push_declaration(out: &mut Vec<u8>, bits: u32)
+    requires { 0 < bits }
+    ensures { out.new ≡ out.old ++ verilog.logic_text bits }
+{
+    push(out, b"logic [");
+    push_number(out, bits as u64 - 1);
+    push(out, b":0] ");
+}
+
+fn push_declare(out: &mut Vec<u8>, bits: u32, name: &[u8], i: usize)
+    requires { 0 < bits }
+    ensures { out.new ≡ out.old ++ verilog.statement_text (verilog.declare bits (written.numbered name.now i)) }
+{
+    push(out, b"  ");
+    push_declaration(out, bits);
+    push_numbered(out, name, i);
+    push(out, b";\n");
+}
+
+fn push_declare_memory(out: &mut Vec<u8>, bits: u32, places: u32, name: &[u8], i: usize)
+    requires { 0 < bits × places ≤ 32 }
+    ensures { out.new ≡ out.old ++ verilog.statement_text (verilog.declare_memory bits places (written.numbered name.now i)) }
+{
+    push(out, b"  ");
+    push_declaration(out, bits);
+    push_numbered(out, name, i);
+    push(out, b" [0:");
+    push_number(out, (1u64 << places) - 1);
+    push(out, b"];\n");
+}
+
+fn push_assign(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item, e: &Expr)
+    ensures {
+        out.new ≡ out.old
+            ++ verilog.statement_text (verilog.assign (written.item_name i (Some item.now)) (written.code_of circuit.now e.now))
+    }
+{
+    push(out, b"  assign ");
+    push_item_name(out, i, item);
+    push(out, b" = ");
+    push_code(out, circuit, e);
+    push(out, b";\n");
+}
+
+fn first_of(circuit: &Circuit, i: usize) -> Option<(u32, u64)>
+    ensures { result ≡ written.first_of (get_elem? circuit.now i) }
+{
+    if i < circuit.items.len() {
+        match &circuit.items[i] {
+            Item::Register(_, bits, Some(first)) => return Some((*bits, *first)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn push_drive(out: &mut Vec<u8>, circuit: &Circuit, r: usize, e: &Expr)
+    ensures {
+        out.new ≡ out.old ++ verilog.statement_text
+            (verilog.clocked (written.name_at circuit.now r) (written.first_of (get_elem? circuit.now r)) (written.code_of circuit.now e.now))
+    }
+{
+    push(out, b"  always_ff @(posedge clock) ");
+    match first_of(circuit, r) {
+        Some((bits, first)) => {
+            push(out, b"if (reset) ");
+            push_name(out, circuit, r);
+            push(out, b" <= ");
+            push_literal(out, bits, first);
+            push(out, b"; else ");
+        }
+        None => {}
+    }
+    push_name(out, circuit, r);
+    push(out, b" <= ");
+    push_code(out, circuit, e);
+    push(out, b";\n");
+}
+
+fn push_write(out: &mut Vec<u8>, circuit: &Circuit, m: usize, enable: &Expr, address: &Expr, value: &Expr)
+    ensures {
+        out.new ≡ out.old ++ verilog.statement_text
+            (verilog.clocked_write (written.name_at circuit.now m) (written.code_of circuit.now enable.now)
+                (written.code_of circuit.now address.now) (written.code_of circuit.now value.now))
+    }
+{
+    push(out, b"  always_ff @(posedge clock) if (");
+    push_code(out, circuit, enable);
+    push(out, b") ");
+    push_name(out, circuit, m);
+    push(out, b"[");
+    push_code(out, circuit, address);
+    push(out, b"] <= ");
+    push_code(out, circuit, value);
+    push(out, b";\n");
+}
+
+fn push_statements(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item)
+    requires { sizes.IsProper item.now }
+    ensures { out.new ≡ out.old ++ verilog.body_text (written.statements_of circuit.now i item.now) }
+{
+    match item {
+        Item::Input(_, _) => {}
+        Item::Output(_, e) => push_assign(out, circuit, i, item, e),
+        Item::Wire(name, e) => {
+            push_declare(out, e.width(), name.as_bytes(), i);
+            push_assign(out, circuit, i, item, e);
+        }
+        Item::Register(name, bits, _) => push_declare(out, *bits, name.as_bytes(), i),
+        Item::Memory(name, bits, places) => push_declare_memory(out, *bits, *places, name.as_bytes(), i),
+        Item::Drive(r, e) => push_drive(out, circuit, *r, e),
+        Item::Write(m, enable, address, value) => push_write(out, circuit, *m, enable, address, value),
+    }
+}
+
+fn push_port(out: &mut Vec<u8>, item: &Item)
+    requires { sizes.IsProper item.now }
+    ensures { out.new ≡ out.old ++ verilog.ports_text (written.port_of item.now) }
+{
+    match item {
+        Item::Input(name, bits) => {
+            push(out, b",\n  input ");
+            push_declaration(out, *bits);
+            push(out, name.as_bytes());
+        }
+        Item::Output(name, e) => {
+            push(out, b",\n  output ");
+            push_declaration(out, e.width());
+            push(out, name.as_bytes());
+        }
+        _ => {}
+    }
+}
+
+fn push_ports(out: &mut Vec<u8>, circuit: &Circuit)
+    ensures { out.new ≡ out.old ++ verilog.ports_text (written.ports_from circuit.now) }
+{
+    let mut i = 0;
+    while i < circuit.items.len() {
+        push_port(out, &circuit.items[i]);
+        i += 1;
+    }
+}
+
+fn push_body(out: &mut Vec<u8>, circuit: &Circuit)
+    ensures { out.new ≡ out.old ++ verilog.body_text (written.body_from circuit.now 0 circuit.now) }
+{
+    let mut i = 0;
+    while i < circuit.items.len() {
+        push_statements(out, circuit, i, &circuit.items[i]);
+        i += 1;
+    }
+}
+
+fn push_module(out: &mut Vec<u8>, circuit: &Circuit, title: &[u8])
+    ensures { out.new ≡ out.old ++ verilog.module_text (written.written title.now circuit.now) }
+{
+    push(out, b"module ");
+    push(out, title);
+    push(out, b" (\n  input logic clock,\n  input logic reset");
+    push_ports(out, circuit);
+    push(out, b"\n);\n");
+    push_body(out, circuit);
+    push(out, b"endmodule\n");
+}
+
+/// What keeps a circuit from being written.
+#[derive(Clone, Copy)]
+pub enum Fault {
+    /// The title isn't an identifier, or is a reserved word.
+    Title,
+    /// The name of the item at this place isn't an identifier, or is taken by the language, the clock or the reset.
+    Name(usize),
+    /// The items at these two places have one name.
+    Same(usize, usize),
+    /// The register or memory at this place isn't set by exactly one item.
+    Unset(usize),
+}
+
+/// The reserved words of IEEE 1800-2017 and the names of the clock and the reset.
+const TAKEN: &[u8] = b" clock reset accept_on alias always always_comb always_ff always_latch and assert assign assume automatic before begin bind bins binsof bit break buf bufif0 bufif1 byte case casex casez cell chandle checker class clocking cmos config const constraint context continue cover covergroup coverpoint cross deassign default defparam design disable dist do edge else end endcase endchecker endclass endclocking endconfig endfunction endgenerate endgroup endinterface endmodule endpackage endprimitive endprogram endproperty endspecify endsequence endtable endtask enum event eventually expect export extends extern final first_match for force foreach forever fork forkjoin function generate genvar global highz0 highz1 if iff ifnone ignore_bins illegal_bins implements implies import incdir include initial inout input inside instance int integer interconnect interface intersect join join_any join_none large let liblist library local localparam logic longint macromodule matches medium modport module nand negedge nettype new nexttime nmos nor noshowcancelled not notif0 notif1 null or output package packed parameter pmos posedge primitive priority program property protected pull0 pull1 pulldown pullup pulsestyle_ondetect pulsestyle_onevent pure rand randc randcase randsequence rcmos real realtime ref reg reject_on release repeat restrict return rnmos rpmos rtran rtranif0 rtranif1 s_always s_eventually s_nexttime s_until s_until_with scalared sequence shortint shortreal showcancelled signed small soft solve specify specparam static string strong strong0 strong1 struct super supply0 supply1 sync_accept_on sync_reject_on table tagged task this throughout time timeprecision timeunit tran tranif0 tranif1 tri tri0 tri1 triand trior trireg type typedef union unique unique0 unsigned until until_with untyped use uwire var vectored virtual void wait wait_order wand weak weak0 weak1 while wildcard wire with within wor xnor xor ";
+
+fn taken() -> &'static [u8]
+    ensures { result.now ≡ verilog.taken }
+{
+    TAKEN
+}
+
+fn begins(word: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ verilog.begins word.now text.now }
+{
+    match (word, text) {
+        ([], _) => true,
+        ([_, ..], []) => false,
+        ([x, word @ ..], [y, text @ ..]) => *x == *y && begins(word, text),
+    }
+}
+
+fn occurs(word: &[u8], text: &[u8]) -> bool
+    ensures { result ≡ verilog.occurs word.now text.now }
+{
+    begins(word, text)
+        || match text {
+            [] => false,
+            [_, rest @ ..] => occurs(word, rest),
+        }
+}
+
+fn is_letter(c: u8) -> bool
+    ensures { result ≡ verilog.is_letter c }
+{
+    (97 <= c && c <= 122) || (65 <= c && c <= 90) || c == 95
+}
+
+fn is_digit(c: u8) -> bool
+    ensures { result ≡ verilog.is_digit c }
+{
+    48 <= c && c <= 57
+}
+
+fn are_inner(text: &[u8]) -> bool
+    ensures { result ≡ verilog.are_inner text.now }
+{
+    match text {
+        [] => true,
+        [c, rest @ ..] => (is_letter(*c) || is_digit(*c)) && are_inner(rest),
+    }
+}
+
+fn is_identifier(name: &[u8]) -> bool
+    ensures { result ≡ verilog.is_identifier name.now }
+{
+    match name {
+        [] => false,
+        [c, rest @ ..] => is_letter(*c) && are_inner(rest),
+    }
+}
+
+fn is_legal(name: &[u8]) -> bool
+    ensures { result ≡ verilog.is_legal name.now }
+{
+    let mut word = Vec::new();
+    push(&mut word, b" ");
+    push(&mut word, name);
+    push(&mut word, b" ");
+    is_identifier(name) && !occurs(&word, taken())
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool
+    ensures { result ≡ verilog.same a.now b.now }
+{
+    match (a, b) {
+        ([], []) => true,
+        ([x, a @ ..], [y, b @ ..]) => *x == *y && same(a, b),
+        _ => false,
+    }
+}
+
+fn is_named(item: &Item) -> bool
+    ensures { result ≡ written.named item.now }
+{
+    match item {
+        Item::Drive(_, _) => false,
+        Item::Write(_, _, _, _) => false,
+        _ => true,
+    }
+}
+
+fn keeps(item: &Item) -> bool
+    ensures { result ≡ logic.keeps item.now }
+{
+    match item {
+        Item::Register(_, _, _) => true,
+        Item::Memory(_, _, _) => true,
+        _ => false,
+    }
+}
+
+fn sets(item: &Item, i: usize) -> bool
+    ensures { result ≡ logic.sets item.now i }
+{
+    match item {
+        Item::Drive(r, _) => *r == i,
+        Item::Write(m, _, _, _) => *m == i,
+        _ => false,
+    }
+}
+
+fn times_set(items: &[Item], i: usize) -> usize
+    ensures { result ≡ logic.times_set items.now i }
+{
+    let mut count = 0;
+    for item in items {
+        if sets(item, i) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// The name that each item has in the module, which is empty if it declares none.
+fn names(circuit: &Circuit) -> Vec<Vec<u8>>
+    ensures { length result ≡ length circuit.now }
+    ensures each { (i : ℕ) → i < length circuit.now → get_elem? result i ≡ Some (written.name_at circuit.now i) }
+{
+    let mut all = Vec::new();
+    let mut i = 0;
+    while i < circuit.items.len() {
+        let mut name = Vec::new();
+        push_name(&mut name, circuit, i);
+        all.push(name);
+        i += 1;
+    }
+    all
+}
+
+/// The first fault of a circuit, if it has one.
+fn fault_of(circuit: &Circuit, title: &[u8]) -> Option<Fault>
+    ensures { result ≡ None → written.Writable title.now circuit.now }
+{
+    if !is_legal(title) {
+        return Some(Fault::Title);
+    }
+    let names = names(circuit);
+    if let Some(fault) = bad_name(circuit, &names) {
+        return Some(fault);
+    }
+    if let Some(fault) = same_name(circuit, &names) {
+        return Some(fault);
+    }
+    unset(circuit)
+}
+
+fn bad_name(circuit: &Circuit, names: &Vec<Vec<u8>>) -> Option<Fault>
+    requires { length names.now ≡ length circuit.now }
+    requires each { (i : ℕ) → i < length circuit.now → get_elem? names.now i ≡ Some (written.name_at circuit.now i) }
+    ensures { result ≡ None → written.Legal circuit.now }
+{
+    let mut i = 0;
+    while i < circuit.items.len() {
+        if is_named(&circuit.items[i]) && !is_legal(&names[i]) {
+            return Some(Fault::Name(i));
+        }
+        i += 1;
+    }
+    None
+}
+
+fn same_name(circuit: &Circuit, names: &Vec<Vec<u8>>) -> Option<Fault>
+    requires { length names.now ≡ length circuit.now }
+    requires each { (i : ℕ) → i < length circuit.now → get_elem? names.now i ≡ Some (written.name_at circuit.now i) }
+    ensures { result ≡ None → written.Distinct circuit.now }
+{
+    let mut i = 0;
+    while i < circuit.items.len() {
+        if is_named(&circuit.items[i]) {
+            if let Some(j) = named_before(circuit, names, i) {
+                return Some(Fault::Same(j, i));
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+/// An earlier item with the name of the one at `i`.
+fn named_before(circuit: &Circuit, names: &Vec<Vec<u8>>, i: usize) -> Option<usize>
+    requires { length names.now ≡ length circuit.now × i < length circuit.now }
+    requires each { (i : ℕ) → i < length circuit.now → get_elem? names.now i ≡ Some (written.name_at circuit.now i) }
+    ensures { result ≡ None → written.DiffersBefore circuit.now i }
+{
+    let mut j = 0;
+    while j < i {
+        if is_named(&circuit.items[j]) && same(&names[j], &names[i]) {
+            return Some(j);
+        }
+        j += 1;
+    }
+    None
+}
+
+fn unset(circuit: &Circuit) -> Option<Fault>
+    ensures { result ≡ None → logic.Complete circuit.now }
+{
+    let mut i = 0;
+    while i < circuit.items.len() {
+        if keeps(&circuit.items[i]) && times_set(&circuit.items, i) != 1 {
+            return Some(Fault::Unset(i));
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The circuit as a SystemVerilog module, or what keeps it from being one.
+///
+/// The module has the circuit's ports and two more, `clock` and `reset`. `Circuits.Faithful` has the theorems on it:
+/// each of its clocks out of reset is a clock of the circuit, and after one in reset the circuit is as it starts.
+pub fn write(circuit: &Circuit, title: &str) -> Result<Vec<u8>, Fault>
+    ensures {
+        (text : List ℕ) → result ≡ Ok text →
+        text ≡ verilog.module_text (written.written title.now circuit.now) × written.Writable title.now circuit.now
+    }
+{
+    if let Some(fault) = fault_of(circuit, title.as_bytes()) {
+        return Err(fault);
+    }
+    let mut out = Vec::new();
+    push_module(&mut out, circuit, title.as_bytes());
+    Ok(out)
+}
