@@ -158,6 +158,12 @@ pub and_right_false : (t : Bool) → t && false ≡ false
 and_right_false true = refl
 and_right_false false = refl
 
+pub and_or_false : (p a b : Bool) → p && (a || b) ≡ false → (p && a ≡ false) × (p && b ≡ false)
+and_or_false true true b e = absurd (grind only (e))
+and_or_false true false true e = absurd (grind only (e))
+and_or_false true false false e = (refl, refl)
+and_or_false false a b e = (refl, refl)
+
 pub or_left_false : (a b : Bool) → a || b ≡ false → a ≡ false
 or_left_false true _ e = absurd (cc e)
 or_left_false false _ _ = refl

@@ -6,7 +6,8 @@ from Circuits.Expr use Moment, meaning
 use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
-    op_reg, op_store, and_left, and_right, not_true, rd_not_zero, and_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
+    op_reg, op_store, and_left, and_right, not_true, rd_not_zero, and_right_false, and_or_false,
+    or_left_false, or_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
     address_of, store_value, result_of, writes_rd, eqb-flip, loaded
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
@@ -842,15 +843,27 @@ deep_ran now next d places holds fits step =
     ; memory = λ a. deep_ran_memory now next d places holds fits step a i
     }
 
+-- A stage that carries a bubble is about to write nothing.
+pub aims_not_live : (now : Moment) (stage : pipeline-Carried) (r : ℕ)
+    → eqb (now.value stage.valid.index) 1 ≡ false → aims_at_reg now stage r ≡ false
+aims_not_live now stage r away =
+  rw (away, and_right_false (not (eqb (now.value stage.rd.index) 0)
+    && eqb (now.value stage.writes.index) 1))
+    refl
+
 -- Whether a stage is about to write a register comes down to the instruction it carries: whether that writes a
 -- register at all, and whether it is this one. `writes` is false for register 0, so that case needs no saying.
-pub aim_shape : (now : Moment) (d : pipeline-Deep) (places : ℕ) → DeepHolds now d places → (r : ℕ)
+pub aim_shape : (now : Moment) (d : pipeline-Deep) (r : ℕ)
+    → now.value d.accessing.rd.index ≡ Risc.rd (now.value d.accessing.ir.index)
+    → (now.value d.accessing.writes.index
+      ≡ cond (Risc.writes (now.value d.accessing.ir.index)
+          && eqb (now.value d.accessing.valid.index) 1) 1 0)
     → eqb (now.value d.accessing.valid.index) 1 ≡ true
     → aims_at_reg now d.accessing r
       ≡ Risc.writes (now.value d.accessing.ir.index)
         && eqb (Risc.rd (now.value d.accessing.ir.index)) r
-aim_shape now d places holds r live =
-  rw (holds.m_rd, holds.m_writes, live,
+aim_shape now d r m_rd m_writes live =
+  rw (m_rd, m_writes, live,
       and_right_true (Risc.writes (now.value d.accessing.ir.index)),
       bit_test (Risc.writes (now.value d.accessing.ir.index)),
       and_right_true (not (eqb (Risc.rd (now.value d.accessing.ir.index)) 0)
@@ -877,7 +890,7 @@ deep_reads now d places holds live =
 
     shape : (r : ℕ) → eqb (now.value d.accessing.valid.index) 1 ≡ true
         → aims_at_reg now d.accessing r ≡ Risc.writes word && eqb (Risc.rd word) r
-    shape r live_m = aim_shape now d places holds r live_m
+    shape r live_m = aim_shape now d r holds.m_rd holds.m_writes live_m
 
     -- where the memory stage is not about to write this register, the machine after it holds what it held
     no_aim : (r : ℕ) → aims_at_reg now d.accessing r ≡ false
@@ -974,6 +987,202 @@ deep_reads now d places holds live =
               ≡ value_of (after_m now d) r
         sorted true aiming = rw (aiming) (aimed r aiming (plain_load aiming))
         sorted false astray = rw (astray, no_aim r astray) (later r read was)
+
+-- ---- The invariant on the next clock
+
+-- No stage ever aims at register 0, whatever it carries.
+pub aims_not_zero : (now : Moment) (stage : pipeline-Carried) → aims_at_reg now stage 0 ≡ false
+aims_not_zero now stage = sorted (eqb (now.value stage.rd.index) 0) refl
+  where
+    sorted : (named : Bool) → eqb (now.value stage.rd.index) 0 ≡ named
+        → aims_at_reg now stage 0 ≡ false
+    sorted true e = rw (e) refl
+    sorted false e =
+      rw (e, and_right_false (not false && eqb (now.value stage.writes.index) 1
+        && eqb (now.value stage.valid.index) 1))
+        refl
+
+-- What the edge leaves of the parts of the invariant that are only a matter of handing things on: the register
+-- file still reads 0 at 0, what decode read is still what the file holds, and the memory and writeback stages
+-- still say of their instruction what it is.
+pub deep_kept_plain : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepStep now next d places
+    → (next.word d.regs.index 0 ≡ 0)
+      × (next.value d.issued.first.index ≡ next.word d.regs.index (rs1 (x_word next d)))
+      × (next.value d.issued.second.index ≡ next.word d.regs.index (rs2 (x_word next d)))
+      × (next.value d.accessing.rd.index ≡ Risc.rd (next.value d.accessing.ir.index))
+      × (next.value d.accessing.writes.index
+        ≡ cond (Risc.writes (next.value d.accessing.ir.index)
+            && eqb (next.value d.accessing.valid.index) 1) 1 0)
+      × (next.value d.access.loads.index
+        ≡ cond (eqb (opcode (next.value d.accessing.ir.index)) op_load
+            && eqb (next.value d.accessing.valid.index) 1) 1 0)
+      × (next.value d.access.stores.index
+        ≡ cond (eqb (opcode (next.value d.accessing.ir.index)) op_store
+            && eqb (next.value d.accessing.valid.index) 1) 1 0)
+      × (next.value d.retiring.rd.index ≡ Risc.rd (next.value d.retiring.ir.index))
+      × (next.value d.retiring.writes.index
+        ≡ cond (Risc.writes (next.value d.retiring.ir.index)
+            && eqb (next.value d.retiring.valid.index) 1) 1 0)
+deep_kept_plain now next d places holds step =
+  ( rw (step.regs 0, aims_not_zero now d.retiring) holds.zero
+  , rw (step.issued_first, step.regs (rs1 (x_word next d)), step.issued_ir) refl
+  , rw (step.issued_second, step.regs (rs2 (x_word next d)), step.issued_ir) refl
+  , rw (step.accessing_rd, step.accessing_ir) refl
+  , rw (step.accessing_writes, step.accessing_ir, step.accessing_valid) refl
+  , rw (step.access_loads, step.accessing_ir, step.accessing_valid) refl
+  , rw (step.access_stores, step.accessing_ir, step.accessing_valid) refl
+  , rw (step.retiring_rd, step.retiring_ir) holds.m_rd
+  , rw (step.retiring_writes, step.retiring_ir, step.retiring_valid) holds.m_writes
+  )
+
+-- What the edge leaves the memory stage holding of its instruction: the word execute worked out, the place it
+-- lands at, and what a store offers the memory. Execute worked all four out from the forwarded words, and those
+-- are what the machine would have read, which is what carries them over to the machine's own words.
+pub deep_kept_middle : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → ((eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → eqb (opcode (next.value d.accessing.ir.index)) op_load ≡ false
+        → next.value d.accessing.value.index
+          ≡ result_from (next.value d.accessing.ir.index) (next.value d.accessing.pc.index)
+            (value_of (seen next d) (rs1 (next.value d.accessing.ir.index)))
+            (value_of (seen next d) (rs2 (next.value d.accessing.ir.index))) 0)
+      × (eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → next.value d.access.address.index
+          ≡ address_from (next.value d.accessing.ir.index)
+            (value_of (seen next d) (rs1 (next.value d.accessing.ir.index))))
+      × (eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → next.value d.access.written.index
+          ≡ store_value (funct3 (next.value d.accessing.ir.index))
+            (value_of (seen next d) (rs2 (next.value d.accessing.ir.index))))
+      × (eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → next.value d.access.strobe.index
+          ≡ store_strobe (funct3 (next.value d.accessing.ir.index))
+            (next.value d.access.address.index)))
+deep_kept_middle now next d places holds fits step =
+  ( (λ live plain.
+      rw ((reads live).0, (reads live).1, ← ran, ← step.accessing_ir, ← step.accessing_pc)
+        at (step.accessing_value 0 (rw (← step.accessing_ir) plain)))
+  , (λ live. rw ((reads live).0, ← ran, ← step.accessing_ir) at step.access_address)
+  , (λ live. rw ((reads live).1, ← ran, ← step.accessing_ir) at step.access_written)
+  , (λ live.
+      rw (← step.access_address, ← step.accessing_ir) at step.access_strobe)
+  )
+  where
+    ran : seen next d ≡ after_m now d
+    ran = deep_ran now next d places holds fits step
+
+    reads : eqb (next.value d.accessing.valid.index) 1 ≡ true
+        → (deep_a now d ≡ value_of (after_m now d) (rs1 (x_word now d)))
+          × (deep_b now d ≡ value_of (after_m now d) (rs2 (x_word now d)))
+    reads live = deep_reads now d places holds (rw (← step.accessing_valid) live)
+
+-- What the edge leaves execute holding. The instruction execute held moves into the memory stage, so the
+-- machine after the memory stage on the next clock is the machine after execute on this one, and what decode
+-- held is execute's now, at the place that machine is at.
+--
+-- Where execute carries a real instruction on the next clock the edge did not throw the front away, so neither
+-- a stall nor a flush was on. The second half is the stall's whole purpose: a load moving into the memory stage
+-- leaves nothing behind it that reads the register it is about to write.
+pub deep_kept_issued : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → eqb (next.value d.issued.valid.index) 1 ≡ true
+    → (next.value d.issued.pc.index ≡ (after_m next d).pc)
+      × (eqb (opcode (next.value d.accessing.ir.index)) op_load ≡ true
+        → (aims_at_reg next d.accessing (rs1 (x_word next d)) ≡ false)
+          × (aims_at_reg next d.accessing (rs2 (x_word next d)) ≡ false))
+deep_kept_issued now next d places holds fits step live =
+  sorted (deep_waits now d || deep_leaves now d) refl
+  where
+    -- the machine after the memory stage on the next clock is the machine after execute on this one
+    moved : after_m next d ≡ after_x now d
+    moved =
+      ap (λ v. cond (eqb v 1) (step_on (seen next d) (next.value d.accessing.ir.index)) (seen next d))
+          step.accessing_valid
+        ∙ ap (λ w. cond (eqb (now.value d.issued.valid.index) 1) (step_on (seen next d) w) (seen next d))
+          step.accessing_ir
+        ∙ ap (λ t. cond (eqb (now.value d.issued.valid.index) 1) (step_on t (x_word now d)) t)
+          (deep_ran now next d places holds fits step)
+
+    sorted : (thrown : Bool) → deep_waits now d || deep_leaves now d ≡ thrown
+        → (next.value d.issued.pc.index ≡ (after_m next d).pc)
+          × (eqb (opcode (next.value d.accessing.ir.index)) op_load ≡ true
+            → (aims_at_reg next d.accessing (rs1 (x_word next d)) ≡ false)
+              × (aims_at_reg next d.accessing (rs2 (x_word next d)) ≡ false))
+    sorted true e = absurd (grind only (rw (step.issued_valid, e) at live))
+    sorted false kept_on =
+      ( step.issued_pc ∙ holds.d_place ready gone ∙ sym (ap (λ s. s.pc) moved)
+      , pair
+      )
+      where
+        ready : eqb (now.value d.fetched.valid.index) 1 ≡ true
+        ready = rw (step.issued_valid, kept_on) at live
+
+        gone : deep_leaves now d ≡ false
+        gone = or_right_false (deep_waits now d) (deep_leaves now d) kept_on
+
+        held_back : deep_waits now d ≡ false
+        held_back = or_left_false (deep_waits now d) (deep_leaves now d) kept_on
+
+        pair : eqb (opcode (next.value d.accessing.ir.index)) op_load ≡ true
+            → (aims_at_reg next d.accessing (rs1 (x_word next d)) ≡ false)
+              × (aims_at_reg next d.accessing (rs2 (x_word next d)) ≡ false)
+        pair is_load = sorted_live (eqb (next.value d.accessing.valid.index) 1) refl
+          where
+            parts : eqb (next.value d.accessing.valid.index) 1 ≡ true
+                → (Risc.writes (x_word now d) && eqb (Risc.rd (x_word now d)) (rs1 (d_word now d)) ≡ false)
+                  × (Risc.writes (x_word now d) && eqb (Risc.rd (x_word now d)) (rs2 (d_word now d))
+                    ≡ false)
+            parts live_m =
+              and_or_false (Risc.writes (x_word now d))
+                (eqb (Risc.rd (x_word now d)) (rs1 (d_word now d)))
+                (eqb (Risc.rd (x_word now d)) (rs2 (d_word now d)))
+                (sym (ap (λ p. p && wanted) (only_writes live_m)) ∙ rw (live_x live_m, ready) at held_back)
+              where
+                wanted : Bool
+                wanted = eqb (Risc.rd (x_word now d)) (rs1 (d_word now d))
+                  || eqb (Risc.rd (x_word now d)) (rs2 (d_word now d))
+
+                loading : Bool
+                loading = eqb (opcode (x_word now d)) op_load
+
+                live_x : eqb (next.value d.accessing.valid.index) 1 ≡ true
+                    → eqb (now.value d.issued.valid.index) 1 ≡ true
+                live_x live_m = rw (step.accessing_valid) at live_m
+
+                -- with the load, execute's instruction and the fetched one all settled, the stall comes down to
+                -- whether execute writes a register at all
+                only_writes : eqb (next.value d.accessing.valid.index) 1 ≡ true
+                    → (loading && (Risc.writes (x_word now d) && true)) && true
+                      ≡ Risc.writes (x_word now d)
+                only_writes live_m =
+                  and_right_true (loading && (Risc.writes (x_word now d) && true))
+                    ∙ ap (λ t. t && (Risc.writes (x_word now d) && true))
+                      (rw (step.accessing_ir) at is_load)
+                    ∙ and_right_true (Risc.writes (x_word now d))
+
+            sorted_live : (live_m : Bool) → eqb (next.value d.accessing.valid.index) 1 ≡ live_m
+                → (aims_at_reg next d.accessing (rs1 (x_word next d)) ≡ false)
+                  × (aims_at_reg next d.accessing (rs2 (x_word next d)) ≡ false)
+            sorted_live false away =
+              ( aims_not_live next d.accessing (rs1 (x_word next d)) away
+              , aims_not_live next d.accessing (rs2 (x_word next d)) away
+              )
+            sorted_live true live_m =
+              ( aim_shape next d (rs1 (x_word next d)) (deep_kept_plain now next d places holds step).3
+                  (deep_kept_plain now next d places holds step).4 live_m
+                ∙ ap (λ w. Risc.writes w && eqb (Risc.rd w) (rs1 (x_word next d))) step.accessing_ir
+                ∙ ap (λ v. Risc.writes (x_word now d) && eqb (Risc.rd (x_word now d)) (rs1 v))
+                  step.issued_ir
+                ∙ (parts live_m).0
+              , aim_shape next d (rs2 (x_word next d)) (deep_kept_plain now next d places holds step).3
+                  (deep_kept_plain now next d places holds step).4 live_m
+                ∙ ap (λ w. Risc.writes w && eqb (Risc.rd w) (rs2 (x_word next d))) step.accessing_ir
+                ∙ ap (λ v. Risc.writes (x_word now d) && eqb (Risc.rd (x_word now d)) (rs2 v))
+                  step.issued_ir
+                ∙ (parts live_m).1
+              )
+
 
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
