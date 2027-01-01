@@ -6,16 +6,18 @@ from Circuits.Expr use Moment, meaning
 use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
-    op_reg, op_store
+    op_reg, op_store, and_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
+    address_of, store_value, result_of, writes_rd, eqb-flip, loaded
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
 from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields, pipeline-Access, pipeline-AccessEnds, pipeline-Carried, pipeline-CarriedEnds,
     pipeline-Back, pipeline-BackEnds, pipeline-Deep, pipeline-DeepEnds, pipeline-Front,
     pipeline-FrontEnds, pipeline-Fetched, pipeline-FetchedEnds, pipeline-Issued, pipeline-IssuedEnds, pipeline-Wires
-from native.Bool use eqb
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Nat use mod-eq_of_lt
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, some
-from std.Path use ◌≡◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
 
 -- A signal of that many bits is in the circuit.
 abbrev pub Has : Circuit → circuit-Signal → ℕ → Type 0
@@ -606,6 +608,7 @@ after_x now d =
 -- The front is fetched ahead of what execute has settled, so it is only right while execute is not sending the
 -- core elsewhere; where it is, the edge throws the front away, and those clauses say nothing.
 pub record DeepHolds (now : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub zero : now.word d.regs.index 0 ≡ 0
   pub x_place : eqb (now.value d.issued.valid.index) 1 ≡ true
       → now.value d.issued.pc.index ≡ (after_m now d).pc
   pub d_place : eqb (now.value d.fetched.valid.index) 1 ≡ true → deep_leaves now d ≡ false
@@ -675,6 +678,156 @@ pub record DeepRuns (now next : Moment) (d : pipeline-Deep) (places : ℕ) : Typ
   pub regs : (i : ℕ) → (seen next d).reg i ≡ (after_m now d).reg i
   pub memory : (a : ℕ) → (seen next d).memory a ≡ (after_m now d).memory a
   pub holds : DeepHolds next d places
+
+-- The memory after the edge is the memory after the memory stage's instruction: a store lands where that
+-- instruction says it does, and anything else, a bubble included, leaves the memory as it was.
+pub deep_ran_memory : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → (a : ℕ) → (seen next d).memory a ≡ (after_m now d).memory a
+deep_ran_memory now next d places holds fits step a =
+  sorted (eqb (now.value d.accessing.valid.index) 1) refl
+  where
+    word : ℕ
+    word = now.value d.accessing.ir.index
+
+    stores_is : eqb (now.value d.accessing.valid.index) 1 ≡ true
+        → eqb (now.value d.access.stores.index) 1 ≡ stores word
+    stores_is live =
+      rw (holds.m_stores, live, and_right_true (eqb (opcode word) op_store), bit_test (stores word)) refl
+
+    fitting : eqb (now.value d.accessing.valid.index) 1 ≡ true → stores word ≡ true
+        → address_of (seen now d) word / 4 % 2 ^ places ≡ address_of (seen now d) word / 4
+    fitting live storing =
+      rw (holds.m_address live) at (mod-eq_of_lt (fits.storing (stores_is live ∙ storing)))
+
+    landing : eqb (now.value d.accessing.valid.index) 1 ≡ true → stores word ≡ true
+        → eqb a (address_of (seen now d) word / 4) ≡ true
+        → now.word d.ram.index (address_of (seen now d) word / 4 % 2 ^ places)
+          ≡ now.word d.ram.index a
+    landing live storing at_a =
+      ap (λ x. now.word d.ram.index x) (fitting live storing ∙ sym ((eqb-eq-true_iff a _).0 at_a))
+
+    sorted : (live : Bool) → eqb (now.value d.accessing.valid.index) 1 ≡ live
+        → (seen next d).memory a ≡ (after_m now d).memory a
+    sorted false away = rw (step.ram a, away, and_right_false (eqb (now.value d.access.stores.index) 1)) refl
+    sorted true live =
+      rw (step.ram a, live, and_right_true (eqb (now.value d.access.stores.index) 1),
+          stores_is live, holds.m_strobe live, holds.m_written live, holds.m_address live,
+          cond_swap (stores word) (eqb a (address_of (seen now d) word / 4 % 2 ^ places)) _ _,
+          ← when_store_at (stores word) a (address_of (seen now d) word / 4 % 2 ^ places)
+            (address_of (seen now d) word / 4)
+            (store_strobe (funct3 word) (address_of (seen now d) word))
+            (store_value (funct3 word) (value_of (seen now d) (rs2 word)))
+            (now.word d.ram.index (address_of (seen now d) word / 4 % 2 ^ places))
+            (now.word d.ram.index a) (now.word d.ram.index a) (fitting live) (landing live))
+        refl
+
+-- The registers after the edge are the registers after the memory stage's instruction: its word reaches the
+-- file through the writeback stage on this very edge, and nothing else moves.
+pub deep_ran_regs : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepFits now d places → DeepStep now next d places
+    → (i : ℕ) → (seen next d).reg i ≡ (after_m now d).reg i
+deep_ran_regs now next d places holds fits step i =
+  sorted (eqb (now.value d.accessing.valid.index) 1) refl
+  where
+    word : ℕ
+    word = now.value d.accessing.ir.index
+
+    -- the word a load brings back is the word the memory holds at the place the instruction says
+    held_is : eqb (now.value d.access.loads.index) 1 ≡ true
+        → eqb (now.value d.accessing.valid.index) 1 ≡ true
+        → deep_held now d places ≡ (seen now d).memory (address_of (seen now d) word / 4)
+    held_is loading live =
+      ap (λ x. now.word d.ram.index x)
+        (mod-eq_of_lt (fits.loading loading) ∙ ap (λ x. x / 4) (holds.m_address live))
+
+    -- what the memory stage leaves for writeback is the word the instruction works out
+    value_is : eqb (now.value d.accessing.valid.index) 1 ≡ true
+        → cond (eqb (now.value d.access.loads.index) 1)
+            (loaded (funct3 word) (now.value d.access.address.index) (deep_held now d places))
+            (now.value d.accessing.value.index)
+          ≡ result_of (seen now d) word
+    value_is live = sorted_load (eqb (opcode word) op_load) refl
+      where
+        sorted_load : (is_load : Bool) → eqb (opcode word) op_load ≡ is_load
+            → cond (eqb (now.value d.access.loads.index) 1)
+                (loaded (funct3 word) (now.value d.access.address.index) (deep_held now d places))
+                (now.value d.accessing.value.index)
+              ≡ result_of (seen now d) word
+        sorted_load true reads =
+          let loading : eqb (now.value d.access.loads.index) 1 ≡ true =
+            rw (holds.m_loads, live, and_right_true (eqb (opcode word) op_load), reads) refl in
+          rw (loading, held_is loading live, holds.m_address live, live,
+              (eqb-eq-true_iff (opcode word) op_load).0 reads)
+            refl
+        sorted_load false plain =
+          let quiet : eqb (now.value d.access.loads.index) 1 ≡ false =
+            rw (holds.m_loads, live, and_right_true (eqb (opcode word) op_load), plain) refl in
+          rw (quiet, holds.m_value live plain, live, plain) refl
+
+    sorted : (live : Bool) → eqb (now.value d.accessing.valid.index) 1 ≡ live
+        → (seen next d).reg i ≡ (after_m now d).reg i
+    sorted false away =
+      rw (step.regs i, step.retiring_valid, away,
+          and_right_false (not (eqb (next.value d.retiring.rd.index) 0)
+            && eqb (next.value d.retiring.writes.index) 1))
+        refl
+    sorted true live =
+      rw (step.regs i, step.retiring_rd, step.retiring_writes, step.retiring_valid, step.retiring_value,
+          holds.m_rd, holds.m_writes, live, and_right_true (Risc.writes word),
+          bit_test (Risc.writes word),
+          and_right_true (not (eqb (Risc.rd word) 0) && Risc.writes word),
+          writes_rd word (eqb (Risc.rd word) i), value_is live,
+          cond_swap (Risc.writes word) (eqb (Risc.rd word) i) _ _,
+          eqb-flip (Risc.rd word) i, live)
+        refl
+
+-- The place the machine is at after the edge is the place it is at after the memory stage's instruction. Which
+-- stage holds the oldest instruction still in flight moves down the core as the bubbles do, so the three cases
+-- are: execute hands one on, decode hands one on, or the core is fetching afresh.
+pub deep_ran_place : (now next : Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds now d places → DeepStep now next d places
+    → (seen next d).pc ≡ (after_m now d).pc
+deep_ran_place now next d places holds step = sorted (eqb (now.value d.issued.valid.index) 1) refl
+  where
+    sorted : (live : Bool) → eqb (now.value d.issued.valid.index) 1 ≡ live
+        → (seen next d).pc ≡ (after_m now d).pc
+    sorted true live =
+      let handed : (seen next d).pc ≡ now.value d.issued.pc.index =
+        rw (step.accessing_valid, live, step.accessing_pc) refl in
+      handed ∙ holds.x_place live
+    sorted false bubble = quiet (eqb (now.value d.fetched.valid.index) 1) refl
+      where
+        gone : deep_leaves now d ≡ false
+        gone = rw (bubble) refl
+
+        held_back : deep_waits now d ≡ false
+        held_back =
+          rw (bubble, and_right_false (Risc.writes (x_word now d)),
+              and_right_false (eqb (opcode (x_word now d)) op_load))
+            refl
+
+        no_x : (after_x now d).pc ≡ (after_m now d).pc
+        no_x = ap (λ t. (cond t (step_on (after_m now d) (x_word now d)) (after_m now d)).pc) bubble
+
+        quiet : (ahead : Bool) → eqb (now.value d.fetched.valid.index) 1 ≡ ahead
+            → (seen next d).pc ≡ (after_m now d).pc
+        quiet true ready =
+          let handed : (seen next d).pc ≡ now.value d.fetched.pc.index =
+            rw (step.accessing_valid, bubble, step.issued_valid, held_back, gone, ready, step.issued_pc)
+              refl in
+          handed ∙ holds.d_place ready gone ∙ no_x
+        quiet false empty =
+          let fresh : (seen next d).pc ≡ now.value d.pc.index =
+            rw (step.accessing_valid, bubble, step.issued_valid, held_back, gone, empty,
+                step.fetched_valid, held_back, gone, step.fetched_pc, held_back)
+              refl in
+          let unfetched : cond (eqb (now.value d.fetched.valid.index) 1)
+                ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc)
+              ≡ (after_x now d).pc =
+            ap (λ t. cond t ((now.value d.fetched.pc.index + 4) % 2 ^ 32) ((after_x now d).pc)) empty in
+          fresh ∙ holds.place gone ∙ unfetched ∙ no_x
+
 
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where

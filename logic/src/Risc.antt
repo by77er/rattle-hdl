@@ -150,6 +150,10 @@ pub or_true : (t : Bool) → t || true ≡ true
 or_true true = refl
 or_true false = refl
 
+pub and_right_true : (t : Bool) → t && true ≡ t
+and_right_true true = refl
+and_right_true false = refl
+
 pub and_right_false : (t : Bool) → t && false ≡ false
 and_right_false true = refl
 and_right_false false = refl
@@ -390,6 +394,14 @@ pub eqb-flip : (a b : ℕ) → eqb a b ≡ eqb b a
 eqb-flip a b = grind
 
 -- Register 0 is never written: an instruction that names it writes nothing.
+pub writes_rd : (w : ℕ) (t : Bool) → not (eqb (rd w) 0) && writes w && t ≡ writes w && t
+writes_rd w t = sorted (eqb (rd w) 0) refl
+  where
+    sorted : (named : Bool) → eqb (rd w) 0 ≡ named
+        → not (eqb (rd w) 0) && writes w && t ≡ writes w && t
+    sorted true e = rw (e) refl
+    sorted false e = rw (e) refl
+
 pub writes_not_zero : (t : Bool) (w : ℕ) → t && writes w && eqb 0 (rd w) ≡ false
 writes_not_zero t w = sorted (eqb (rd w) 0) refl
   where
