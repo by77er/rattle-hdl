@@ -5,7 +5,7 @@ from Circuits.Expr use
     literal, math, meaning, moved, mul, read, right, shift, signal, slice, sub, test, width
 from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb, ltb
-from native.List use get_elem?, length, take
+from native.List use get_elem?, get_or, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
 from std.Option use Option, none, some
@@ -15,21 +15,29 @@ from std.Path use refl, ◌≡◌
 abbrev pub Name : Type 0
 Name = List ℕ
 
+-- Which clock a register or a memory is on: the circuit's own, or one that comes in at that place.
+abbrev pub Clock : Type 0
+Clock = Option ℕ
+
 pub data Item : Type 0 where
   -- A port that the outside sets.
   input : Name → (bits : ℕ) → Item
+  -- A clock that comes from outside. Nothing else is known of it: it may tick in any step.
+  clock : Name → Item
   -- A port that the outside sees.
   output : Name → Expr → Item
   -- A name for what an expression gives.
   wire : Name → Expr → Item
   -- It keeps a number from one clock to the next. With no first value, it starts as anything.
-  register : Name → (bits : ℕ) → (first : Option ℕ) → Item
-  -- It keeps 2 ^ places words, which start as anything.
-  memory : Name → (bits places : ℕ) → Item
-  -- What a register holds next.
-  drive : (register : ℕ) → Expr → Item
-  -- The one word that a memory may change at the end of a clock.
-  write : (memory : ℕ) → (enable address value : Expr) → Item
+  register : Name → Clock → (bits : ℕ) → (first : Option ℕ) → Item
+  -- It keeps 2 ^ places words. With no first words, they start as anything; `get_or` gives the rest 0.
+  memory : Name → Clock → (bits places : ℕ) → (first : Option (List ℕ)) → Item
+  -- What a register holds next. Its clock is the register's.
+  drive : (register : ℕ) → Clock → Expr → Item
+  -- The one word that a memory may change at the end of a clock. A read that takes a clock, which a block memory
+  -- wants, is a register driven by a read: the read gives the word that the memory held at the edge, so a write of
+  -- the same clock to the same place does not show.
+  write : (memory : ℕ) → Clock → (enable address value : Expr) → Item
 
 abbrev pub Circuit : Type 0
 Circuit = List Item
@@ -38,53 +46,98 @@ Circuit = List Item
 abbrev pub Holds : Item → (index : ℕ) → (now : Moment) → Type 0
 Holds (input _ bits) i now = now.value i < 2 ^ bits
 Holds (wire _ expr) i now = now.value i ≡ meaning now expr
-Holds (register _ bits _) i now = now.value i < 2 ^ bits
-Holds (memory _ bits _) i now = (place : ℕ) → now.word i place < 2 ^ bits
+Holds (register _ _ bits _) i now = now.value i < 2 ^ bits
+Holds (memory _ _ bits _ _) i now = (place : ℕ) → now.word i place < 2 ^ bits
+Holds (clock _) _ _ = Unit
 Holds (output _ _) _ _ = Unit
-Holds (drive _ _) _ _ = Unit
-Holds (write _ _ _ _) _ _ = Unit
+Holds (drive _ _ _) _ _ = Unit
+Holds (write _ _ _ _ _) _ _ = Unit
 
--- What an item says of the clock's edge, between one cycle and the next.
-abbrev pub Moves : Item → (now next : Moment) → Type 0
-Moves (drive index expr) now next = next.value index ≡ meaning now expr
-Moves (write index enable address value) now next =
+-- What an item says of the clock's edge, between one cycle and the next. A register whose clock does not tick keeps
+-- what it has.
+abbrev pub Moves : Item → (ticks : Clock → Bool) → (now next : Moment) → Type 0
+Moves (drive index which expr) ticks now next =
+  next.value index ≡ cond (ticks which) (meaning now expr) (now.value index)
+Moves (write index which enable address value) ticks now next =
   (place : ℕ) → next.word index place ≡
-    cond (eqb (meaning now enable) 1 && eqb place (meaning now address)) (meaning now value) (now.word index place)
-Moves (input _ _) _ _ = Unit
-Moves (output _ _) _ _ = Unit
-Moves (wire _ _) _ _ = Unit
-Moves (register _ _ _) _ _ = Unit
-Moves (memory _ _ _) _ _ = Unit
+    cond (ticks which && eqb (meaning now enable) 1 && eqb place (meaning now address))
+      (meaning now value) (now.word index place)
+Moves (input _ _) _ _ _ = Unit
+Moves (clock _) _ _ _ = Unit
+Moves (output _ _) _ _ _ = Unit
+Moves (wire _ _) _ _ _ = Unit
+Moves (register _ _ _ _) _ _ _ = Unit
+Moves (memory _ _ _ _ _) _ _ _ = Unit
+
+-- What an item says right after a reset.
+abbrev pub StartsAt : Item → (index : ℕ) → (now : Moment) → Type 0
+-- A reset does not load a memory, so its first words are not here. They are put there when the circuit is made,
+-- which the writer is about to say with an `initial` block.
+StartsAt (register _ _ _ (some first)) i now = now.value i ≡ first
+StartsAt (register _ _ _ none) _ _ = Unit
+StartsAt (memory _ _ _ _ _) _ _ = Unit
+StartsAt (input _ _) _ _ = Unit
+StartsAt (clock _) _ _ = Unit
+StartsAt (output _ _) _ _ = Unit
+StartsAt (wire _ _) _ _ = Unit
+StartsAt (drive _ _ _) _ _ = Unit
+StartsAt (write _ _ _ _ _) _ _ = Unit
 
 -- Every item holds in a cycle.
 unfoldable pub Settled : Circuit → Moment → Type 0
 Settled circuit now = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Holds item i now
 
--- One clock: every item holds in the cycle, and moves to the next as it says.
+-- One step of the clocks that tick: every item holds in the cycle, and moves to the next as it says.
+unfoldable pub Steps : Circuit → (ticks : Clock → Bool) → (now next : Moment) → Type 0
+Steps circuit ticks now next =
+  (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Holds item i now × Moves item ticks now next
+
+-- One clock of a circuit whose clocks all tick together, which is what a circuit of one clock does.
 unfoldable pub Follows : Circuit → (now next : Moment) → Type 0
-Follows circuit now next = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Holds item i now × Moves item now next
+Follows circuit now next = Steps circuit (λ _. true) now next
 
 -- What holds right after a reset.
 unfoldable pub Starts : Circuit → Moment → Type 0
-Starts circuit now = (i : ℕ) (name : Name) (bits first : ℕ) → get_elem? circuit i ≡ some (register name bits (some first)) → now.value i ≡ first
+Starts circuit now = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → StartsAt item i now
 
 -- How many bits the signal at an item's place has, if it is one.
 abbrev pub item_bits : Option Item → Option ℕ
 item_bits (some (input _ bits)) = some bits
 item_bits (some (wire _ expr)) = some (width expr)
-item_bits (some (register _ bits _)) = some bits
+item_bits (some (register _ _ bits _)) = some bits
 item_bits _ = none
 
 abbrev pub signal_bits : Circuit → ℕ → Option ℕ
 signal_bits circuit i = item_bits (get_elem? circuit i)
 
--- The circuit has a memory there, of 2 ^ places words.
+-- The circuit has a memory there, of 2 ^ places words, on that clock.
 unfoldable pub IsMemory : Circuit → (index bits places : ℕ) → Type 0
-IsMemory circuit index bits places = (name : Name) × (get_elem? circuit index ≡ some (memory name bits places))
+IsMemory circuit index bits places =
+  (name : Name) × (which : Clock) × (first : Option (List ℕ))
+  × (get_elem? circuit index ≡ some (memory name which bits places first))
+
+-- The same, and on a named clock.
+unfoldable pub IsMemoryOn : Circuit → (index : ℕ) → Clock → (bits places : ℕ) → Type 0
+IsMemoryOn circuit index which bits places =
+  (name : Name) × (first : Option (List ℕ)) × (get_elem? circuit index ≡ some (memory name which bits places first))
+
+-- What a register or a memory starts as, if it says.
+abbrev pub FirstValue : Option ℕ → (bits : ℕ) → Type 0
+FirstValue none _ = Unit
+FirstValue (some first) bits = first < 2 ^ bits
+
+abbrev pub FirstWords : Option (List ℕ) → (bits : ℕ) → Type 0
+FirstWords none _ = Unit
+FirstWords (some first) bits = (place : ℕ) → get_or first place 0 < 2 ^ bits
 
 -- A signal has at least one bit, and at most as many as every Verilog tool has to take.
 abbrev pub IsWidth : ℕ → Type 0
 IsWidth bits = (0 < bits) × (bits ≤ 65536)
+
+-- The circuit has a clock there, or the clock is its own.
+unfoldable pub IsClock : Circuit → Clock → Type 0
+IsClock _ none = Unit
+IsClock circuit (some i) = (name : Name) × (get_elem? circuit i ≡ some (clock name))
 
 -- An expression fits a circuit if every signal and memory that it reads is there, with as many bits as it says, and
 -- if the widths within it agree. So nothing is left open: no signal is missing, and nothing is cut or padded silently.
@@ -101,51 +154,60 @@ Fits circuit (join high low) = Fits circuit high × Fits circuit low × (width h
 Fits circuit (slice low bits a) = Fits circuit a × (0 < bits) × (low + bits ≤ width a)
 Fits circuit (shift _ value amount) = Fits circuit value × Fits circuit amount
 
--- The circuit has a register there, with so many bits.
+-- The circuit has a register there, with so many bits, on that clock.
 unfoldable pub IsRegister : Circuit → (index bits : ℕ) → Type 0
-IsRegister circuit index bits = (name : Name) × (first : Option ℕ) × (get_elem? circuit index ≡ some (register name bits first))
+IsRegister circuit index bits =
+  (name : Name) × (which : Clock) × (first : Option ℕ)
+  × (get_elem? circuit index ≡ some (register name which bits first))
+
+unfoldable pub IsRegisterOn : Circuit → (index : ℕ) → Clock → (bits : ℕ) → Type 0
+IsRegisterOn circuit index which bits =
+  (name : Name) × (first : Option ℕ) × (get_elem? circuit index ≡ some (register name which bits first))
 
 -- What may follow the items that are there already. A wire reads only what stands before it, so no circuit has a loop
 -- that no register breaks.
 abbrev pub Allows : Circuit → Item → Type 0
 Allows _ (input _ bits) = IsWidth bits
+Allows _ (clock _) = Unit
 Allows circuit (output _ expr) = Fits circuit expr
 Allows circuit (wire _ expr) = Fits circuit expr
-Allows _ (register _ bits none) = IsWidth bits
-Allows _ (register _ bits (some first)) = IsWidth bits × (first < 2 ^ bits)
-Allows _ (memory _ bits places) = IsWidth bits × (0 < places) × (places ≤ 32)
-Allows circuit (drive index expr) =
-  Fits circuit expr × IsRegister circuit index (width expr)
-Allows circuit (write index enable address value) =
+Allows circuit (register _ which bits first) = IsWidth bits × FirstValue first bits × IsClock circuit which
+Allows circuit (memory _ which bits places first) =
+  IsWidth bits × (0 < places) × (places ≤ 32) × IsClock circuit which × FirstWords first bits
+Allows circuit (drive index which expr) =
+  Fits circuit expr × IsRegisterOn circuit index which (width expr)
+Allows circuit (write index which enable address value) =
   Fits circuit enable × Fits circuit address × Fits circuit value × (width enable ≡ 1)
-  × IsMemory circuit index (width value) (width address)
+  × IsMemoryOn circuit index which (width value) (width address)
 
 -- A sound circuit is one that was built by adding only what is allowed.
 unfoldable pub Sound : Circuit → Type 0
 Sound circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Allows (take i circuit) item
 
--- Whether an item says what becomes of the register or memory at a place.
+-- Whether an item says what becomes of the register, memory or fetch at a place.
 abbrev pub sets : Item → ℕ → Bool
-sets (drive index _) i = eqb index i
-sets (write index _ _ _) i = eqb index i
+sets (drive index _ _) i = eqb index i
+sets (write index _ _ _ _) i = eqb index i
 sets (input _ _) _ = false
+sets (clock _) _ = false
 sets (output _ _) _ = false
 sets (wire _ _) _ = false
-sets (register _ _ _) _ = false
-sets (memory _ _ _) _ = false
+sets (register _ _ _ _) _ = false
+sets (memory _ _ _ _ _) _ = false
 
 abbrev pub times_set : Circuit → ℕ → ℕ
 times_set [] _ = 0
 times_set (item ∷ rest) i = cond (sets item i) 1 0 + times_set rest i
 
 abbrev pub keeps : Item → Bool
-keeps (register _ _ _) = true
-keeps (memory _ _ _) = true
+keeps (register _ _ _ _) = true
+keeps (memory _ _ _ _ _) = true
 keeps (input _ _) = false
+keeps (clock _) = false
 keeps (output _ _) = false
 keeps (wire _ _) = false
-keeps (drive _ _) = false
-keeps (write _ _ _ _) = false
+keeps (drive _ _ _) = false
+keeps (write _ _ _ _ _) = false
 
 -- Each register is driven exactly once, and each memory is written by exactly one item.
 unfoldable pub Complete : Circuit → Type 0

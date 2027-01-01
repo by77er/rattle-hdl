@@ -1,7 +1,8 @@
 -- What was true of a circuit stays true as it grows.
 
 from Circuits.Circuit use
-    Allows, Circuit, Fits, Follows, Holds, IsMemory, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, sets, times_set, memory, register, signal_bits
+    Allows, Circuit, Clock, Fits, Follows, Holds, IsClock, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, Item, Moves, Settled, Sound,
+    Starts, Steps, clock, item_bits, sets, times_set, memory, register, signal_bits
 from Circuits.Expr use
     Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
@@ -68,7 +69,7 @@ pub fits_stay : (c more : Circuit) (e : Expr) → Fits c e → Fits (c ++ more) 
 unfolding IsMemory
 fits_stay c more (signal _ i) f = bits_stay c more i f
 fits_stay _ _ (literal _ _) f = f
-fits_stay c more (read _ i a) (f, name_at) = (fits_stay c more a f, (name_at.0, stays_at c more i name_at.1))
+fits_stay c more (read _ i a) (f, m) = (fits_stay c more a f, (m.0, m.1, m.2, stays_at c more i m.3))
 fits_stay c more (invert a) f = fits_stay c more a f
 fits_stay c more (math _ a b) (f, g, w) = (fits_stay c more a f, fits_stay c more b g, w)
 fits_stay c more (test _ a b) (f, g, w) = (fits_stay c more a f, fits_stay c more b g, w)
@@ -92,15 +93,35 @@ still_signal {old} {i = i} {bits = bits} (more, is) at = subst (λ c. signal_bit
 
 pub still_register : {old new : Circuit} {i bits : ℕ} → Extends old new → IsRegister old i bits → IsRegister new i bits
 unfolding IsRegister
-still_register {i = i} more (name, first, at) = (name, first, still_at i more at)
+still_register {i = i} more (name, which, first, at) = (name, which, first, still_at i more at)
 
 pub still_memory : {old new : Circuit} {i bits places : ℕ} → Extends old new → IsMemory old i bits places → IsMemory new i bits places
 unfolding IsMemory
-still_memory {i = i} more (name, at) = (name, still_at i more at)
+still_memory {i = i} more (name, which, first, at) = (name, which, first, still_at i more at)
 
 -- A clock of the longer circuit is one of the shorter.
+-- A circuit is always on its own clock.
+pub own_clock : (c : Circuit) → IsClock c none
+unfolding IsClock
+own_clock _ = tt
+
+pub still_clock : {old new : Circuit} {which : Clock} → Extends old new → IsClock old which → IsClock new which
+unfolding IsClock
+still_clock {which = none} _ _ = tt
+still_clock {which = some i} more (name, at) = (name, still_at i more at)
+
+pub still_register_on : {old new : Circuit} {i : ℕ} {which : Clock} {bits : ℕ}
+    → Extends old new → IsRegisterOn old i which bits → IsRegisterOn new i which bits
+unfolding IsRegisterOn
+still_register_on {i = i} more (name, first, at) = (name, first, still_at i more at)
+
+pub still_memory_on : {old new : Circuit} {i : ℕ} {which : Clock} {bits places : ℕ}
+    → Extends old new → IsMemoryOn old i which bits places → IsMemoryOn new i which bits places
+unfolding IsMemoryOn
+still_memory_on {i = i} more (name, first, at) = (name, first, still_at i more at)
+
 pub still_follows : {old new : Circuit} {now next : Moment} → Extends old new → Follows new now next → Follows old now next
-unfolding Follows
+unfolding Follows Steps
 still_follows more f i item at = f i item (still_at i more at)
 
 pub still_settled : {old new : Circuit} {now : Moment} → Extends old new → Settled new now → Settled old now
@@ -108,15 +129,16 @@ unfolding Settled
 still_settled more f i item at = f i item (still_at i more at)
 
 pub follows_settled : {c : Circuit} {now next : Moment} → Follows c now next → Settled c now
-unfolding Follows Settled
+unfolding Follows Steps Settled
 follows_settled f i item at = (f i item at).0
 
 pub still_starts : {old new : Circuit} {now : Moment} → Extends old new → Starts new now → Starts old now
 unfolding Starts
-still_starts more f i name bits first at = f i name bits first (still_at i more at)
+still_starts more f i item at = f i item (still_at i more at)
 
-pub last_follows : (c : Circuit) (item : Item) {now next : Moment} → Follows (c ++ [ item ]) now next → Holds item (length c) now × Moves item now next
-unfolding Follows
+pub last_follows : (c : Circuit) (item : Item) {now next : Moment}
+    → Follows (c ++ [ item ]) now next → Holds item (length c) now × Moves item (λ _. true) now next
+unfolding Follows Steps
 last_follows c item f = f (length c) item (at_end c item)
 
 pub last_settled : (c : Circuit) (item : Item) {now : Moment} → Settled (c ++ [ item ]) now → Holds item (length c) now
@@ -127,18 +149,34 @@ pub grows : (c : Circuit) (item : Item) → Extends c (c ++ [ item ])
 unfolding Extends
 grows _ item = ([ item ], refl)
 
-pub last_register : (c : Circuit) (name : List ℕ) (bits : ℕ) (first : Option ℕ) → IsRegister (c ++ [ register name bits first ]) (length c) bits
+pub last_register : (c : Circuit) (name : List ℕ) (which : Clock) (bits : ℕ) (first : Option ℕ)
+    → IsRegister (c ++ [ register name which bits first ]) (length c) bits
 unfolding IsRegister
-last_register c name bits first = (name, first, at_end c _)
+last_register c name which bits first = (name, which, first, at_end c _)
 
-pub last_memory : (c : Circuit) (name : List ℕ) (bits places : ℕ) → IsMemory (c ++ [ memory name bits places ]) (length c) bits places
+pub last_register_on : (c : Circuit) (name : List ℕ) (which : Clock) (bits : ℕ) (first : Option ℕ)
+    → IsRegisterOn (c ++ [ register name which bits first ]) (length c) which bits
+unfolding IsRegisterOn
+last_register_on c name which bits first = (name, first, at_end c _)
+
+pub last_memory_on : (c : Circuit) (name : List ℕ) (which : Clock) (bits places : ℕ) (first : Option (List ℕ))
+    → IsMemoryOn (c ++ [ memory name which bits places first ]) (length c) which bits places
+unfolding IsMemoryOn
+last_memory_on c name which bits places first = (name, first, at_end c _)
+
+pub last_clock : (c : Circuit) (name : List ℕ) → IsClock (c ++ [ clock name ]) (some (length c))
+unfolding IsClock
+last_clock c name = (name, at_end c _)
+
+pub last_memory : (c : Circuit) (name : List ℕ) (which : Clock) (bits places : ℕ) (first : Option (List ℕ))
+    → IsMemory (c ++ [ memory name which bits places first ]) (length c) bits places
 unfolding IsMemory
-last_memory c name bits places = (name, at_end c _)
+last_memory c name which bits places first = (name, which, first, at_end c _)
 
-pub last_starts : (c : Circuit) (name : List ℕ) (bits first : ℕ) {now : Moment}
-    → Starts (c ++ [ register name bits (some first) ]) now → now.value (length c) ≡ first
+pub last_starts : (c : Circuit) (name : List ℕ) (which : Clock) (bits first : ℕ) {now : Moment}
+    → Starts (c ++ [ register name which bits (some first) ]) now → now.value (length c) ≡ first
 unfolding Starts
-last_starts c name bits first s = s (length c) name bits first (at_end c _)
+last_starts c name which bits first s = s (length c) (register name which bits (some first)) (at_end c _)
 
 pub sound_empty : Sound []
 unfolding Sound
@@ -168,7 +206,7 @@ at_whole c n i {item} at = subst (λ list. get_elem? list i ≡ some item) (take
 
 pub register_whole : (c : Circuit) (n i bits : ℕ) → IsRegister (take n c) i bits → IsRegister c i bits
 unfolding IsRegister
-register_whole c n i _ (name, first, at) = (name, first, at_whole c n i at)
+register_whole c n i _ (name, which, first, at) = (name, which, first, at_whole c n i at)
 
 set_by : (item : Item) (rest : Circuit) (i : ℕ) → 0 < times_set (item ∷ rest) i
     → (0 < times_set rest i → (j : ℕ) × (it : Item) × (get_elem? rest j ≡ some it) × (sets it i ≡ true))

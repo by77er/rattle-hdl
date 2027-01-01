@@ -3,8 +3,8 @@
 
 from Circuits.Bounds use at_or_not, meaning_fits, signal_fits, value_fits
 from Circuits.Circuit use
-    IsMemory, Allows, Circuit, Complete, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, drive, input,
-    item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
+    IsMemory, IsMemoryOn, Allows, Circuit, Clock, Complete, Fits, Holds, IsRegister, IsRegisterOn, Item, Moves, Settled, Sound, StartsAt,
+    Starts, Steps, clock, drive, input, item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
 from Circuits.Expr use
     Expr, Moment, choose, compute, holds, invert, join, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Growth use at_bound, at_whole, fits_whole, register_whole, setter
@@ -24,12 +24,13 @@ put now i v = record { value = λ j. cond (eqb j i) v (now.value j); word = now.
 -- What an item's place gets, once all before it have their values: only a wire's changes.
 abbrev pub place : Item → (index : ℕ) → Moment → Moment
 place (wire _ e) i now = put now i (meaning now e)
+place (clock _) _ now = now
 place (input _ _) _ now = now
 place (output _ _) _ now = now
-place (register _ _ _) _ now = now
-place (memory _ _ _) _ now = now
-place (drive _ _) _ now = now
-place (write _ _ _ _) _ now = now
+place (register _ _ _ _) _ now = now
+place (memory _ _ _ _ _) _ now = now
+place (drive _ _ _) _ now = now
+place (write _ _ _ _ _) _ now = now
 
 -- Each wire gets its value, from the first to the last.
 abbrev pub fill : (rest : List Item) → (index : ℕ) → Moment → Moment
@@ -38,12 +39,13 @@ fill (item ∷ rest) i now = fill rest (suc i) (place item i now)
 
 abbrev is_wire : Item → Bool
 is_wire (wire _ _) = true
+is_wire (clock _) = false
 is_wire (input _ _) = false
 is_wire (output _ _) = false
-is_wire (register _ _ _) = false
-is_wire (memory _ _ _) = false
-is_wire (drive _ _) = false
-is_wire (write _ _ _ _) = false
+is_wire (register _ _ _ _) = false
+is_wire (memory _ _ _ _ _) = false
+is_wire (drive _ _ _) = false
+is_wire (write _ _ _ _ _) = false
 
 other : (j i v w : ℕ) → j ≢ i → cond (eqb j i) v w ≡ w
 other j i v w apart = grind
@@ -53,30 +55,33 @@ this i v w = grind
 
 place_words : (item : Item) (i : ℕ) (now : Moment) → (place item i now).word ≡ now.word
 place_words (wire _ _) _ _ = refl
+place_words (clock _) _ _ = refl
 place_words (input _ _) _ _ = refl
 place_words (output _ _) _ _ = refl
-place_words (register _ _ _) _ _ = refl
-place_words (memory _ _ _) _ _ = refl
-place_words (drive _ _) _ _ = refl
-place_words (write _ _ _ _) _ _ = refl
+place_words (register _ _ _ _) _ _ = refl
+place_words (memory _ _ _ _ _) _ _ = refl
+place_words (drive _ _ _) _ _ = refl
+place_words (write _ _ _ _ _) _ _ = refl
 
 place_other : (item : Item) (i j : ℕ) (now : Moment) → j ≢ i → (place item i now).value j ≡ now.value j
 place_other (wire _ _) i j _ apart = other j i _ _ apart
+place_other (clock _) _ _ _ _ = refl
 place_other (input _ _) _ _ _ _ = refl
 place_other (output _ _) _ _ _ _ = refl
-place_other (register _ _ _) _ _ _ _ = refl
-place_other (memory _ _ _) _ _ _ _ = refl
-place_other (drive _ _) _ _ _ _ = refl
-place_other (write _ _ _ _) _ _ _ _ = refl
+place_other (register _ _ _ _) _ _ _ _ = refl
+place_other (memory _ _ _ _ _) _ _ _ _ = refl
+place_other (drive _ _ _) _ _ _ _ = refl
+place_other (write _ _ _ _ _) _ _ _ _ = refl
 
 place_no_wire : (item : Item) (i : ℕ) (now : Moment) → is_wire item ≡ false → place item i now ≡ now
 place_no_wire (wire _ _) _ _ e = absurd cc
+place_no_wire (clock _) _ _ _ = refl
 place_no_wire (input _ _) _ _ _ = refl
 place_no_wire (output _ _) _ _ _ = refl
-place_no_wire (register _ _ _) _ _ _ = refl
-place_no_wire (memory _ _ _) _ _ _ = refl
-place_no_wire (drive _ _) _ _ _ = refl
-place_no_wire (write _ _ _ _) _ _ _ = refl
+place_no_wire (register _ _ _ _) _ _ _ = refl
+place_no_wire (memory _ _ _ _ _) _ _ _ = refl
+place_no_wire (drive _ _ _) _ _ _ = refl
+place_no_wire (write _ _ _ _ _) _ _ _ = refl
 
 fill_words : (rest : List Item) (i : ℕ) (now : Moment) → (fill rest i now).word ≡ now.word
 fill_words [] _ _ = refl
@@ -154,12 +159,13 @@ settles c now sound given i item at = by item at
 
     by : (item : Item) → get_elem? c i ≡ some item → Holds item i (fill c 0 now)
     by (wire n e) at = fill_wires c 0 i now [] n e refl at (sound i _ at) i omega
+    by (clock _) _ = tt
     by (input _ bits) at = subst (λ v. v < 2 ^ bits) (sym (kept at refl)) (given i _ at refl)
-    by (register _ bits _) at = subst (λ v. v < 2 ^ bits) (sym (kept at refl)) (given i _ at refl)
-    by (memory _ bits _) at = λ p. subst (λ w. w i p < 2 ^ bits) (sym (fill_words c 0 now)) (given i _ at refl p)
+    by (register _ _ bits _) at = subst (λ v. v < 2 ^ bits) (sym (kept at refl)) (given i _ at refl)
+    by (memory _ _ bits _ _) at = λ p. subst (λ w. w i p < 2 ^ bits) (sym (fill_words c 0 now)) (given i _ at refl p)
     by (output _ _) _ = tt
-    by (drive _ _) _ = tt
-    by (write _ _ _ _) _ = tt
+    by (drive _ _ _) _ = tt
+    by (write _ _ _ _ _) _ = tt
 
 -- ---- The clock's edge
 
@@ -174,41 +180,44 @@ abbrev pub put_word : Moment → (index : ℕ) → (ℕ → ℕ) → Moment
 put_word now m words = record { value = now.value; word = λ j p. cond (eqb j m) (words p) (now.word j p) }
 
 -- What the edge changes in what the outside gives.
-abbrev pub edge : Item → (now next : Moment) → Moment
-edge (drive r e) now next = put next r (meaning now e)
-edge (write m enable address value) now next =
+abbrev pub edge : Item → (ticks : Clock → Bool) → (now next : Moment) → Moment
+edge (drive r which e) ticks now next = put next r (cond (ticks which) (meaning now e) (now.value r))
+edge (write m which enable address value) ticks now next =
   put_word next m
-    (λ p. cond (eqb (meaning now enable) 1 && eqb p (meaning now address)) (meaning now value) (now.word m p))
-edge (input _ _) _ next = next
-edge (output _ _) _ next = next
-edge (wire _ _) _ next = next
-edge (register _ _ _) _ next = next
-edge (memory _ _ _) _ next = next
+    (λ p. cond (ticks which && eqb (meaning now enable) 1 && eqb p (meaning now address))
+      (meaning now value) (now.word m p))
+edge (clock _) _ _ next = next
+edge (input _ _) _ _ next = next
+edge (output _ _) _ _ next = next
+edge (wire _ _) _ _ next = next
+edge (register _ _ _ _) _ _ next = next
+edge (memory _ _ _ _ _) _ _ next = next
 
-abbrev pub after : List Item → (now outside : Moment) → Moment
-after [] _ outside = outside
-after (item ∷ rest) now outside = edge item now (after rest now outside)
+abbrev pub after : List Item → (ticks : Clock → Bool) → (now outside : Moment) → Moment
+after [] _ _ outside = outside
+after (item ∷ rest) ticks now outside = edge item ticks now (after rest ticks now outside)
 
-edge_other : (item : Item) (i : ℕ) (now next : Moment) → sets item i ≡ false
-    → ((edge item now next).value i ≡ next.value i) × ((edge item now next).word i ≡ next.word i)
-edge_other (drive r _) i now next e = (other i r _ _ (grind only (e)), refl)
-edge_other (write m _ _ _) i now next e = (refl, fun_ext (λ p. other i m _ _ (grind only (e))))
-edge_other (input _ _) _ _ _ _ = (refl, refl)
-edge_other (output _ _) _ _ _ _ = (refl, refl)
-edge_other (wire _ _) _ _ _ _ = (refl, refl)
-edge_other (register _ _ _) _ _ _ _ = (refl, refl)
-edge_other (memory _ _ _) _ _ _ _ = (refl, refl)
+edge_other : (item : Item) (i : ℕ) (ticks : Clock → Bool) (now next : Moment) → sets item i ≡ false
+    → ((edge item ticks now next).value i ≡ next.value i) × ((edge item ticks now next).word i ≡ next.word i)
+edge_other (drive r _ _) i ticks now next e = (other i r _ _ (grind only (e)), refl)
+edge_other (write m _ _ _ _) i ticks now next e = (refl, fun_ext (λ p. other i m _ _ (grind only (e))))
+edge_other (clock _) _ _ _ _ _ = (refl, refl)
+edge_other (input _ _) _ _ _ _ _ = (refl, refl)
+edge_other (output _ _) _ _ _ _ _ = (refl, refl)
+edge_other (wire _ _) _ _ _ _ _ = (refl, refl)
+edge_other (register _ _ _ _) _ _ _ _ _ = (refl, refl)
+edge_other (memory _ _ _ _ _) _ _ _ _ _ = (refl, refl)
 
 not_set : (item : Item) (rest : Circuit) (i : ℕ) → times_set (item ∷ rest) i ≡ 0 → (sets item i ≡ false) × (times_set rest i ≡ 0)
 not_set item rest i e = grind
 
-untouched : (c : Circuit) (i : ℕ) (now outside : Moment) → times_set c i ≡ 0
-    → ((after c now outside).value i ≡ outside.value i) × ((after c now outside).word i ≡ outside.word i)
-untouched [] _ _ _ _ = (refl, refl)
-untouched (item ∷ rest) i now outside e =
+untouched : (c : Circuit) (i : ℕ) (ticks : Clock → Bool) (now outside : Moment) → times_set c i ≡ 0
+    → ((after c ticks now outside).value i ≡ outside.value i) × ((after c ticks now outside).word i ≡ outside.word i)
+untouched [] _ _ _ _ _ = (refl, refl)
+untouched (item ∷ rest) i ticks now outside e =
   let (head, tail) = not_set item rest i e in
-  let (v, w) = untouched rest i now outside tail in
-  let (v', w') = edge_other item i now (after rest now outside) head in
+  let (v, w) = untouched rest i ticks now outside tail in
+  let (v', w') = edge_other item i ticks now (after rest ticks now outside) head in
   (v' ∙ v, w' ∙ w)
 
 at_least_once : (c : Circuit) (j i : ℕ) (item : Item) → get_elem? c j ≡ some item → sets item i ≡ true → 0 < times_set c i
@@ -217,153 +226,172 @@ at_least_once (head ∷ rest) zero i item at is = grind only (at, is)
 at_least_once (head ∷ rest) (suc j) i item at is = omega (at_least_once rest j i item at is)
 
 -- The only item that sets a place decides what it gets.
-decides : (c : Circuit) (j i : ℕ) (item : Item) (now outside : Moment) → get_elem? c j ≡ some item → sets item i ≡ true → times_set c i ≡ 1
-    → (before : Moment) × ((after c now outside).value i ≡ (edge item now before).value i) × ((after c now outside).word i ≡ (edge item now before).word i)
-decides [] _ _ _ _ _ at _ _ = absurd cc
-decides (head ∷ rest) zero i item now outside at is once =
-  (after rest now outside, ap (λ it. (edge it now (after rest now outside)).value i) cc, ap (λ it. (edge it now (after rest now outside)).word i) cc)
-decides (head ∷ rest) (suc j) i item now outside at is once =
+decides : (c : Circuit) (j i : ℕ) (item : Item) (ticks : Clock → Bool) (now outside : Moment) → get_elem? c j ≡ some item → sets item i ≡ true
+    → times_set c i ≡ 1
+    → (before : Moment) × ((after c ticks now outside).value i ≡ (edge item ticks now before).value i)
+      × ((after c ticks now outside).word i ≡ (edge item ticks now before).word i)
+decides [] _ _ _ _ _ _ at _ _ = absurd cc
+decides (head ∷ rest) zero i item ticks now outside at is once =
+  (after rest ticks now outside, ap (λ it. (edge it ticks now (after rest ticks now outside)).value i) cc,
+    ap (λ it. (edge it ticks now (after rest ticks now outside)).word i) cc)
+decides (head ∷ rest) (suc j) i item ticks now outside at is once =
   let there = at_least_once rest j i item at is in
   let (not_head, rest_once) : (sets head i ≡ false) × (times_set rest i ≡ 1) = grind only (there, once) in
-  let (before, v, w) = decides rest j i item now outside at is rest_once in
-  let (v', w') = edge_other head i now (after rest now outside) not_head in
+  let (before, v, w) = decides rest j i item ticks now outside at is rest_once in
+  let (v', w') = edge_other head i ticks now (after rest ticks now outside) not_head in
   (before, v' ∙ v, w' ∙ w)
 
-mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (settled_now : Settled c now) (outside : Moment) where
-  drives : (j r : ℕ) (e : Expr) → get_elem? c j ≡ some (drive r e) → (after c now outside).value r ≡ meaning now e
-  unfolding Complete IsRegister Sound
-  drives j r e at =
+mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (settled_now : Settled c now)
+    (ticks : Clock → Bool) (outside : Moment) where
+  drives : (j r : ℕ) (which : Clock) (e : Expr) → get_elem? c j ≡ some (drive r which e)
+      → (after c ticks now outside).value r ≡ cond (ticks which) (meaning now e) (now.value r)
+  unfolding Complete IsRegisterOn Sound
+  drives j r which e at =
     let (_, _, there) = (sound j _ at).1 in
-    let (before, v, _) = decides c j r _ now outside at (eqb_same r) (complete r _ (at_whole c j r there) refl) in
+    let (before, v, _) = decides c j r _ ticks now outside at (eqb_same r) (complete r _ (at_whole c j r there) refl) in
     v ∙ this r _ _
 
-  writes : (j m : ℕ) (enable address value : Expr) → get_elem? c j ≡ some (write m enable address value) → (p : ℕ)
-      → (after c now outside).word m p ≡ cond (eqb (meaning now enable) 1 && eqb p (meaning now address)) (meaning now value) (now.word m p)
-  unfolding Complete IsMemory Sound
-  writes j m enable address value at p =
-    let (_, _, _, _, (_, there)) = sound j _ at in
-    let (before, _, w) = decides c j m _ now outside at (eqb_same m) (complete m _ (at_whole c j m there) refl) in
+  writes : (j m : ℕ) (which : Clock) (enable address value : Expr) → get_elem? c j ≡ some (write m which enable address value) → (p : ℕ)
+      → (after c ticks now outside).word m p
+        ≡ cond (ticks which && eqb (meaning now enable) 1 && eqb p (meaning now address)) (meaning now value) (now.word m p)
+  unfolding Complete IsMemoryOn Sound
+  writes j m which enable address value at p =
+    let (_, _, _, _, (_, _, there)) = sound j _ at in
+    let (before, _, w) = decides c j m _ ticks now outside at (eqb_same m) (complete m _ (at_whole c j m there) refl) in
     ap (λ (f : ℕ → ℕ). f p) w ∙ this m _ _
 
   -- What keeps nothing is set by nothing.
   free : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → keeps item ≡ false → times_set c i ≡ 0
-  unfolding IsRegister IsMemory Sound
+  unfolding IsRegisterOn IsMemoryOn Sound
   free i item at no_keeper = go (times_set c i) refl
     where
       by : (j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → times_set c i ≡ 0
-      by j (drive r e) at' is =
+      by j (drive r _ e) at' is =
         let (_, _, there) = (sound j _ at').1 in
         absurd (grind only (at_whole c j r there, is, at, no_keeper))
-      by j (write m _ _ _) at' is =
-        let (_, _, _, _, (_, there)) = sound j _ at' in
+      by j (write m _ _ _ _) at' is =
+        let (_, _, _, _, (_, _, there)) = sound j _ at' in
         absurd (grind only (at_whole c j m there, is, at, no_keeper))
       by _ (input _ _) _ is = absurd cc
+      by _ (clock _) _ is = absurd cc
       by _ (output _ _) _ is = absurd cc
       by _ (wire _ _) _ is = absurd cc
-      by _ (register _ _ _) _ is = absurd cc
-      by _ (memory _ _ _) _ is = absurd cc
+      by _ (register _ _ _ _) _ is = absurd cc
+      by _ (memory _ _ _ _ _) _ is = absurd cc
 
       go : (n : ℕ) → times_set c i ≡ n → times_set c i ≡ 0
       go zero e = e
       go (suc n) e = let (j, it, at', is) = setter c i (omega e) in by j it at' is
 
-  words_fit : (m : ℕ) {n : List ℕ} {bits places : ℕ} → get_elem? c m ≡ some (memory n bits places) → (p : ℕ) → now.word m p < 2 ^ bits
+  words_fit : (m : ℕ) {n : List ℕ} {which : Clock} {bits places : ℕ} {first' : Option (List ℕ)}
+      → get_elem? c m ≡ some (memory n which bits places first') → (p : ℕ) → now.word m p < 2 ^ bits
   unfolding Settled
   words_fit m at p = settled_now m _ at p
 
-  given_after : Given c outside → Given c (after c now outside)
-  unfolding Given Complete IsRegister IsMemory Sound
+  given_after : Given c outside → Given c (after c ticks now outside)
+  unfolding Given Complete IsRegisterOn IsMemoryOn Settled Sound
   given_after given i (input _ bits) at _ =
-    subst (λ v. v < 2 ^ bits) (sym (untouched c i now outside (free i _ at refl)).0) (given i _ at refl)
-  given_after _ i (register n bits first) at _ =
+    subst (λ v. v < 2 ^ bits) (sym (untouched c i ticks now outside (free i _ at refl)).0) (given i _ at refl)
+  given_after _ _ (clock _) _ _ = tt
+  given_after _ i (register n _ bits first) at _ =
     let (j, it, at', is) = setter c i (omega (complete i _ at refl)) in
     by j it at' is
     where
-      by : (j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → (after c now outside).value i < 2 ^ bits
-      by j (drive r e) at' is =
+      by : (j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → (after c ticks now outside).value i < 2 ^ bits
+      by j (drive r which e) at' is =
         let (fits, (_, _, there)) = sound j _ at' in
         let here : r ≡ i = grind only (is) in
         let size : width e ≡ bits = grind only (at_whole c j r there, here, at) in
-        subst (λ k. (after c now outside).value k < 2 ^ bits) here
-          (subst (λ v. v < 2 ^ bits) (sym (drives j r e at'))
-            (subst (λ k. meaning now e < 2 ^ k) size (value_fits c sound settled_now e (fits_whole c j e fits))))
-      by j (write m _ _ _) at' is =
-        let (_, _, _, _, (_, there)) = sound j _ at' in
+        subst (λ k. (after c ticks now outside).value k < 2 ^ bits) here
+          (subst (λ v. v < 2 ^ bits) (sym (drives j r which e at'))
+            (cond_less _ _ _ _
+              (subst (λ k. meaning now e < 2 ^ k) size (value_fits c sound settled_now e (fits_whole c j e fits)))
+              (subst (λ k. now.value k < 2 ^ bits) (sym here) (settled_now i _ at))))
+      by j (write m _ _ _ _) at' is =
+        let (_, _, _, _, (_, _, there)) = sound j _ at' in
         absurd (grind only (at_whole c j m there, is, at))
+      by _ (clock _) _ is = absurd cc
       by _ (input _ _) _ is = absurd cc
       by _ (output _ _) _ is = absurd cc
       by _ (wire _ _) _ is = absurd cc
-      by _ (register _ _ _) _ is = absurd cc
-      by _ (memory _ _ _) _ is = absurd cc
-  given_after _ i (memory n bits places) at _ = λ p.
+      by _ (register _ _ _ _) _ is = absurd cc
+      by _ (memory _ _ _ _ _) _ is = absurd cc
+  given_after _ i (memory n which bits places first') at _ = λ p.
     let (j, it, at', is) = setter c i (omega (complete i _ at refl)) in
     by p j it at' is
     where
-      by : (p j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → (after c now outside).word i p < 2 ^ bits
-      by p j (write m enable address value) at' is =
-        let (_, _, fits, _, (called, there)) = sound j _ at' in
+      by : (p j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → (after c ticks now outside).word i p < 2 ^ bits
+      by p j (write m which enable address value) at' is =
+        let (_, _, fits, _, (called, stored, there)) = sound j _ at' in
         let here : m ≡ i = grind only (is) in
         let size : width value ≡ bits = grind only (at_whole c j m there, here, at) in
-        subst (λ k. (after c now outside).word k p < 2 ^ bits) here
-          (subst (λ v. v < 2 ^ bits) (sym (writes j m enable address value at' p))
+        subst (λ k. (after c ticks now outside).word k p < 2 ^ bits) here
+          (subst (λ v. v < 2 ^ bits) (sym (writes j m which enable address value at' p))
             (cond_less _ _ _ _
               (subst (λ k. meaning now value < 2 ^ k) size (value_fits c sound settled_now value (fits_whole c j value fits)))
-              (words_fit m (at_whole c j m there ∙ ap (λ k. some (memory called k (width address))) size) p)))
-      by p j (drive r _) at' is =
+              (words_fit m (at_whole c j m there ∙ ap (λ k. some (memory called which k (width address) stored)) size) p)))
+      by p j (drive r _ _) at' is =
         let (_, (_, _, there)) = sound j _ at' in
         absurd (grind only (at_whole c j r there, is, at))
+      by _ _ (clock _) _ is = absurd cc
       by _ _ (input _ _) _ is = absurd cc
       by _ _ (output _ _) _ is = absurd cc
       by _ _ (wire _ _) _ is = absurd cc
-      by _ _ (register _ _ _) _ is = absurd cc
-      by _ _ (memory _ _ _) _ is = absurd cc
+      by _ _ (register _ _ _ _) _ is = absurd cc
+      by _ _ (memory _ _ _ _ _) _ is = absurd cc
   given_after _ _ (wire _ _) _ e = absurd cc
   given_after _ _ (output _ _) _ _ = tt
-  given_after _ _ (drive _ _) _ _ = tt
-  given_after _ _ (write _ _ _ _) _ _ = tt
+  given_after _ _ (drive _ _ _) _ _ = tt
+  given_after _ _ (write _ _ _ _ _) _ _ = tt
 
-opened : {c : Circuit} {i bits : ℕ} → IsRegister c i bits → (n : List ℕ) × (first : Option ℕ) × (get_elem? c i ≡ some (register n bits first))
-unfolding IsRegister
-opened is = is
-
--- Where a run may begin: the registers hold their first values, and all else
--- is as the outside gives it.
+-- Where a run may begin: the registers and memories hold their first values, and all else is as the outside gives it.
 pub begins : (c : Circuit) (outside : Moment) → Sound c → Given c outside → Starts c outside
     → Settled c (settled c outside) × Starts c (settled c outside)
 unfolding Starts
-begins c outside sound given first =
-  (settles c outside sound given, λ i n bits v at. fill_other c 0 i outside at refl i omega ∙ first i n bits v at)
+begins c outside sound given first = (settles c outside sound given, starts)
+  where
+    starts : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → StartsAt item i (settled c outside)
+    starts i (register n which bits (some v)) at = fill_other c 0 i outside at refl i omega ∙ first i _ at
+    starts _ (register _ _ _ none) _ = tt
+    starts _ (memory _ _ _ _ _) _ = tt
+    starts _ (input _ _) _ = tt
+    starts _ (clock _) _ = tt
+    starts _ (output _ _) _ = tt
+    starts _ (wire _ _) _ = tt
+    starts _ (drive _ _ _) _ = tt
+    starts _ (write _ _ _ _ _) _ = tt
 
 -- From each cycle of a complete circuit there is a next one, with any inputs.
-pub goes_on : (c : Circuit) → Sound c → Complete c → (now outside : Moment) → Settled c now → Given c outside
-    → (next : Moment) × Follows c now next × Settled c next
+pub goes_on : (c : Circuit) → Sound c → Complete c → (ticks : Clock → Bool) → (now outside : Moment) → Settled c now → Given c outside
+    → (next : Moment) × Steps c ticks now next × Settled c next
       × ((i : ℕ) (n : List ℕ) (bits : ℕ) → get_elem? c i ≡ some (input n bits) → next.value i ≡ outside.value i)
-unfolding Follows Settled Sound
-goes_on c sound complete now outside settled_now given =
-  (settled c (after c now outside), moves, settles c _ sound (given_after c sound complete settled_now outside given), inputs)
+unfolding Steps Settled Sound IsRegisterOn
+goes_on c sound complete ticks now outside settled_now given =
+  (settled c (after c ticks now outside), moves,
+    settles c _ sound (given_after c sound complete settled_now ticks outside given), inputs)
   where
     kept : (i : ℕ) {item : Item} → get_elem? c i ≡ some item → is_wire item ≡ false
-        → (settled c (after c now outside)).value i ≡ (after c now outside).value i
+        → (settled c (after c ticks now outside)).value i ≡ (after c ticks now outside).value i
     kept i at no_wire = fill_other c 0 i _ at no_wire i omega
 
-    register_at : (j r bits : ℕ) → IsRegister (take j c) r bits → (n : List ℕ) × (first : Option ℕ) × (get_elem? c r ≡ some (register n bits first))
-    register_at j r bits is = opened (register_whole c j r bits is)
-
-    edge_says : (j : ℕ) (item : Item) → get_elem? c j ≡ some item → Moves item now (settled c (after c now outside))
-    edge_says j (drive r e) at =
-      let (_, _, there) = register_at j r _ (sound j _ at).1 in
-      kept r there refl ∙ drives c sound complete settled_now outside j r e at
-    edge_says j (write m enable address value) at = λ p.
-      ap (λ (w : ℕ → ℕ → ℕ). w m p) (fill_words c 0 (after c now outside)) ∙ writes c sound complete settled_now outside j m enable address value at p
+    edge_says : (j : ℕ) (item : Item) → get_elem? c j ≡ some item → Moves item ticks now (settled c (after c ticks now outside))
+    edge_says j (drive r which e) at =
+      let (_, _, there) = (sound j _ at).1 in
+      kept r (at_whole c j r there) refl ∙ drives c sound complete settled_now ticks outside j r which e at
+    edge_says j (write m which enable address value) at = λ p.
+      ap (λ (w : ℕ → ℕ → ℕ). w m p) (fill_words c 0 (after c ticks now outside))
+        ∙ writes c sound complete settled_now ticks outside j m which enable address value at p
     edge_says _ (input _ _) _ = tt
+    edge_says _ (clock _) _ = tt
     edge_says _ (output _ _) _ = tt
     edge_says _ (wire _ _) _ = tt
-    edge_says _ (register _ _ _) _ = tt
-    edge_says _ (memory _ _ _) _ = tt
+    edge_says _ (register _ _ _ _) _ = tt
+    edge_says _ (memory _ _ _ _ _) _ = tt
 
-    moves : (j : ℕ) (item : Item) → get_elem? c j ≡ some item → Holds item j now × Moves item now (settled c (after c now outside))
+    moves : (j : ℕ) (item : Item) → get_elem? c j ≡ some item → Holds item j now × Moves item ticks now (settled c (after c ticks now outside))
     moves j item at = (settled_now j item at, edge_says j item at)
 
-    inputs : (i : ℕ) (n : List ℕ) (bits : ℕ) → get_elem? c i ≡ some (input n bits) → (settled c (after c now outside)).value i ≡ outside.value i
+    inputs : (i : ℕ) (n : List ℕ) (bits : ℕ) → get_elem? c i ≡ some (input n bits)
+        → (settled c (after c ticks now outside)).value i ≡ outside.value i
     inputs i n bits at =
-      kept i at refl ∙ (untouched c i now outside (free c sound complete settled_now outside i _ at refl)).0
+      kept i at refl ∙ (untouched c i ticks now outside (free c sound complete settled_now ticks outside i _ at refl)).0

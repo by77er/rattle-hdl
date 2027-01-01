@@ -4,7 +4,7 @@ mod Words ⦃this_target : ThisTarget⦄ where
 from Circuits.Bits use any, any-differs, at_least, binary, half_more, moved-none, multiply-step, number-add, number-and, number-binary, number-or, number-sub, number-xor, not_bits, number, number-next, number-nothing, number_fits, shift-step, zip_bits
 from Circuits.Expr use Moment, moved
 from Circuits.Gates use AreBits, AreWords, levels-append, bits-append, flops-append, flops-at, levels-next, part_from, still_flops, high_words, low_words, bits-take, empty_address, nth, nth_is, pick-step, reads_of, words-drop, words-nth, words-take, still_words, levels-at, bits-at, drop_all, drop_next, length-levels, level, levels, part_first, part_last, part_more, reads_bits, reads_say, reads_slid_left, reads_slid_right, reads_word, is_word, still_bit, still_bits
-from Circuits.Growth use at_last, extends_refl, extends_trans, last_settled, still_at, still_follows, still_register, still_settled, still_signal, still_starts
+from Circuits.Growth use at_last, extends_refl, extends_trans, last_settled, still_at, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
 use Rattle.gates.crate.needs as needs
 from native.List use drop, get_elem?, length, length-append, length-drop, length-take_of_le, take, take_of_length-le
 from native.Bool use eqb, ltb
@@ -545,7 +545,7 @@ words-feed-loop-i-init known = (omega, extends_refl _, λ m n _. refl)
 pub words-feed-drive-requires {𝓁} : needs.words-feed-drive-requires-goal {𝓁}
 words-feed-drive-requires known =
   let (_, grown, _) = known.loop-i.invariant in
-  (still_register grown (flops-at known.args.flops.now known.loop-i.i _ known.requires.0 known.element-flops.is),
+  (still_register_on grown (flops-at known.args.flops.now known.loop-i.i _ known.requires.0 known.element-flops.is),
    still_bit grown (bits-at known.args.values.now known.loop-i.i _ known.requires.1 known.element-values.is))
 
 pub words-feed-loop-i-preserved {𝓁} : needs.words-feed-loop-i-preserved-goal {𝓁}

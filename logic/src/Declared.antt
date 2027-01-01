@@ -1,6 +1,6 @@
 -- Each name of a written module has the size of the item that declares it.
 
-from Circuits.Circuit use Circuit, Item, drive, input, memory, output, register, wire, write
+from Circuits.Circuit use clock, Circuit, Item, drive, input, memory, output, register, wire, write
 from Circuits.Expr use width
 from Circuits.Verilog use Name, Port, Statement, body_bits, port_bits, same, size_from, size_in
 use Circuits.Verilog as verilog
@@ -26,13 +26,14 @@ is_same (x ∷ xs) = grind (is_same xs)
 
 abbrev pub port_size : Item → Option ℕ
 port_size (input _ bits) = some bits
+port_size (clock _) = some 1
 port_size (output _ e) = some (width e)
 port_size _ = none
 
 abbrev pub body_size : Item → Option ℕ
 body_size (wire _ e) = some (width e)
-body_size (register _ bits _) = some bits
-body_size (memory _ bits _) = some bits
+body_size (register _ _ bits _) = some bits
+body_size (memory _ _ bits _ _) = some bits
 body_size _ = none
 
 -- An item of a list with that name and size.
@@ -57,23 +58,25 @@ step size item rest k x n b bits more called is later e = go (same n x) refl e
 found_port : (list : List Item) (k : ℕ) (x : Name) (bits : ℕ) → port_bits (ports_from list) x ≡ some bits → Declares port_size list k x bits
 found_port [] _ _ _ e = absurd cc
 found_port (input n b ∷ rest) k x bits e = step port_size (input n b) rest k x n b bits _ refl refl (found_port rest (suc k) x bits) e
+found_port (clock n ∷ rest) k x bits e = step port_size (clock n) rest k x n 1 bits _ refl refl (found_port rest (suc k) x bits) e
 found_port (output n a ∷ rest) k x bits e = step port_size (output n a) rest k x n (width a) bits _ refl refl (found_port rest (suc k) x bits) e
 found_port (wire n a ∷ rest) k x bits e = next_declares port_size (wire n a) rest k x bits (found_port rest (suc k) x bits e)
-found_port (register n a b ∷ rest) k x bits e = next_declares port_size (register n a b) rest k x bits (found_port rest (suc k) x bits e)
-found_port (memory n a b ∷ rest) k x bits e = next_declares port_size (memory n a b) rest k x bits (found_port rest (suc k) x bits e)
-found_port (drive a b ∷ rest) k x bits e = next_declares port_size (drive a b) rest k x bits (found_port rest (suc k) x bits e)
-found_port (write a b c d ∷ rest) k x bits e = next_declares port_size (write a b c d) rest k x bits (found_port rest (suc k) x bits e)
+found_port (register n w a b ∷ rest) k x bits e = next_declares port_size (register n w a b) rest k x bits (found_port rest (suc k) x bits e)
+found_port (memory n w a b f ∷ rest) k x bits e = next_declares port_size (memory n w a b f) rest k x bits (found_port rest (suc k) x bits e)
+found_port (drive a _ b ∷ rest) k x bits e = next_declares port_size (drive a _ b) rest k x bits (found_port rest (suc k) x bits e)
+found_port (write a _ b c d ∷ rest) k x bits e = next_declares port_size (write a _ b c d) rest k x bits (found_port rest (suc k) x bits e)
 
 found_body : (c : Circuit) (list : List Item) (k : ℕ) (x : Name) (bits : ℕ) → body_bits (body_from c k list) x ≡ some bits
     → Declares body_size list k x bits
 found_body _ [] _ _ _ e = absurd cc
 found_body c (input n b ∷ rest) k x bits e = next_declares body_size (input n b) rest k x bits (found_body c rest (suc k) x bits e)
+found_body c (clock n ∷ rest) k x bits e = next_declares body_size (clock n) rest k x bits (found_body c rest (suc k) x bits e)
 found_body c (output n a ∷ rest) k x bits e = next_declares body_size (output n a) rest k x bits (found_body c rest (suc k) x bits e)
 found_body c (wire n a ∷ rest) k x bits e = step body_size (wire n a) rest k x (numbered n k) (width a) bits _ refl refl (found_body c rest (suc k) x bits) e
-found_body c (register n a b ∷ rest) k x bits e = step body_size (register n a b) rest k x (numbered n k) a bits _ refl refl (found_body c rest (suc k) x bits) e
-found_body c (memory n a b ∷ rest) k x bits e = step body_size (memory n a b) rest k x (numbered n k) a bits _ refl refl (found_body c rest (suc k) x bits) e
-found_body c (drive r a ∷ rest) k x bits e = next_declares body_size (drive r a) rest k x bits (found_body c rest (suc k) x bits e)
-found_body c (write a b d f ∷ rest) k x bits e = next_declares body_size (write a b d f) rest k x bits (found_body c rest (suc k) x bits e)
+found_body c (register n w a b ∷ rest) k x bits e = step body_size (register n w a b) rest k x (numbered n k) a bits _ refl refl (found_body c rest (suc k) x bits) e
+found_body c (memory n w a b f ∷ rest) k x bits e = step body_size (memory n w a b f) rest k x (numbered n k) a bits _ refl refl (found_body c rest (suc k) x bits) e
+found_body c (drive r _ a ∷ rest) k x bits e = next_declares body_size (drive r _ a) rest k x bits (found_body c rest (suc k) x bits e)
+found_body c (write a _ b d f ∷ rest) k x bits e = next_declares body_size (write a _ b d f) rest k x bits (found_body c rest (suc k) x bits e)
 
 -- A name that is declared is found.
 here : (b : ℕ) (more : Option ℕ) (n x : Name) → ((bits : ℕ) × (more ≡ some bits)) ⊎ (n ≡ x)
@@ -89,84 +92,92 @@ has_port : (list : List Item) (j : ℕ) (item : Item) (b : ℕ) → get_elem? li
     → (bits : ℕ) × (port_bits (ports_from list) (item_name 0 (some item)) ≡ some bits)
 has_port [] _ _ _ at _ = absurd cc
 has_port (input n k ∷ rest) zero item b at _ = here k _ n _ (inr (ap (item_name 0) at))
+has_port (clock n ∷ rest) zero item b at _ = here 1 _ n _ (inr (ap (item_name 0) at))
 has_port (output n a ∷ rest) zero item b at _ = here (width a) _ n _ (inr (ap (item_name 0) at))
 has_port (wire _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
-has_port (register _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
-has_port (memory _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
-has_port (drive _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
-has_port (write _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
+has_port (register _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
+has_port (memory _ _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
+has_port (drive _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
+has_port (write _ _ _ _ _ ∷ _) zero item b at is = absurd (grind only (at, is))
 has_port (input n k ∷ rest) (suc j) item b at is = here k _ n _ (inl (has_port rest j item b at is))
+has_port (clock n ∷ rest) (suc j) item b at is = here 1 _ n _ (inl (has_port rest j item b at is))
 has_port (output n a ∷ rest) (suc j) item b at is = here (width a) _ n _ (inl (has_port rest j item b at is))
 has_port (wire _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
-has_port (register _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
-has_port (memory _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
-has_port (drive _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
-has_port (write _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
+has_port (register _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
+has_port (memory _ _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
+has_port (drive _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
+has_port (write _ _ _ _ _ ∷ rest) (suc j) item b at is = has_port rest j item b at is
 
 has_body : (c : Circuit) (list : List Item) (k j : ℕ) (item : Item) (b : ℕ) → get_elem? list j ≡ some item → body_size item ≡ some b
     → (i : ℕ) → i ≡ k + j → (bits : ℕ) × (body_bits (body_from c k list) (item_name i (some item)) ≡ some bits)
 has_body _ [] _ _ _ _ at _ _ _ = absurd cc
 has_body _ (input _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
+has_body _ (clock _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body _ (output _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body c (wire n a ∷ rest) k zero item b at is i place = here (width a) _ (numbered n k) _ (inr (first place at))
   where
     first : {i : ℕ} → i ≡ k + 0 → some (wire n a) ≡ some item → numbered n k ≡ item_name i (some item)
     first {i} p q = ap (λ m. item_name m (some (wire n a))) {x = k} {y = i} omega ∙ ap (item_name i) q
-has_body c (register n a r ∷ rest) k zero item b at is i place = here a _ (numbered n k) _ (inr (first place at))
+has_body c (register n w a r ∷ rest) k zero item b at is i place = here a _ (numbered n k) _ (inr (first place at))
   where
-    first : {i : ℕ} → i ≡ k + 0 → some (register n a r) ≡ some item → numbered n k ≡ item_name i (some item)
-    first {i} p q = ap (λ m. item_name m (some (register n a r))) {x = k} {y = i} omega ∙ ap (item_name i) q
-has_body c (memory n a r ∷ rest) k zero item b at is i place = here a _ (numbered n k) _ (inr (first place at))
+    first : {i : ℕ} → i ≡ k + 0 → some (register n w a r) ≡ some item → numbered n k ≡ item_name i (some item)
+    first {i} p q = ap (λ m. item_name m (some (register n w a r))) {x = k} {y = i} omega ∙ ap (item_name i) q
+has_body c (memory n w a r f ∷ rest) k zero item b at is i place = here a _ (numbered n k) _ (inr (first place at))
   where
-    first : {i : ℕ} → i ≡ k + 0 → some (memory n a r) ≡ some item → numbered n k ≡ item_name i (some item)
-    first {i} p q = ap (λ m. item_name m (some (memory n a r))) {x = k} {y = i} omega ∙ ap (item_name i) q
-has_body _ (drive _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
-has_body _ (write _ _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
+    first : {i : ℕ} → i ≡ k + 0 → some (memory n w a r f) ≡ some item → numbered n k ≡ item_name i (some item)
+    first {i} p q = ap (λ m. item_name m (some (memory n w a r f))) {x = k} {y = i} omega ∙ ap (item_name i) q
+has_body _ (drive _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
+has_body _ (write _ _ _ _ _ ∷ _) k zero item b at is _ _ = absurd (grind only (at, is))
 has_body c (input _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
+has_body c (clock _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 has_body c (output _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 has_body c (wire n a ∷ rest) k (suc j) item b at is i place = here (width a) _ (numbered n k) _ (inl (has_body c rest (suc k) j item b at is i omega))
-has_body c (register n a _ ∷ rest) k (suc j) item b at is i place = here a _ (numbered n k) _ (inl (has_body c rest (suc k) j item b at is i omega))
-has_body c (memory n a _ ∷ rest) k (suc j) item b at is i place = here a _ (numbered n k) _ (inl (has_body c rest (suc k) j item b at is i omega))
-has_body c (drive _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
-has_body c (write _ _ _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
+has_body c (register n _ a _ ∷ rest) k (suc j) item b at is i place = here a _ (numbered n k) _ (inl (has_body c rest (suc k) j item b at is i omega))
+has_body c (memory n _ a _ _ ∷ rest) k (suc j) item b at is i place = here a _ (numbered n k) _ (inl (has_body c rest (suc k) j item b at is i omega))
+has_body c (drive _ _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
+has_body c (write _ _ _ _ _ ∷ rest) k (suc j) item b at is i place = has_body c rest (suc k) j item b at is i omega
 
 port_named : (item : Item) (b : ℕ) → port_size item ≡ some b → named item ≡ true
 port_named (input _ _) _ _ = refl
+port_named (clock _) _ _ = refl
 port_named (output _ _) _ _ = refl
 port_named (wire _ _) _ _ = refl
-port_named (register _ _ _) _ _ = refl
-port_named (memory _ _ _) _ _ = refl
-port_named (drive _ _) _ e = absurd cc
-port_named (write _ _ _ _) _ e = absurd cc
+port_named (register _ _ _ _) _ _ = refl
+port_named (memory _ _ _ _ _) _ _ = refl
+port_named (drive _ _ _) _ e = absurd cc
+port_named (write _ _ _ _ _) _ e = absurd cc
 
 body_named : (item : Item) (b : ℕ) → body_size item ≡ some b → named item ≡ true
 body_named (input _ _) _ _ = refl
+body_named (clock _) _ _ = refl
 body_named (output _ _) _ _ = refl
 body_named (wire _ _) _ _ = refl
-body_named (register _ _ _) _ _ = refl
-body_named (memory _ _ _) _ _ = refl
-body_named (drive _ _) _ e = absurd cc
-body_named (write _ _ _ _) _ e = absurd cc
+body_named (register _ _ _ _) _ _ = refl
+body_named (memory _ _ _ _ _) _ _ = refl
+body_named (drive _ _ _) _ e = absurd cc
+body_named (write _ _ _ _ _) _ e = absurd cc
 
 -- No item is both.
 not_both : (item : Item) (a b : ℕ) → port_size item ≡ some a → body_size item ≡ some b → {A : Type 0} → A
 not_both (input _ _) _ _ _ e = absurd cc
+not_both (clock _) _ _ _ e = absurd cc
 not_both (output _ _) _ _ _ e = absurd cc
 not_both (wire _ _) _ _ e _ = absurd cc
-not_both (register _ _ _) _ _ e _ = absurd cc
-not_both (memory _ _ _) _ _ e _ = absurd cc
-not_both (drive _ _) _ _ e _ = absurd cc
-not_both (write _ _ _ _) _ _ e _ = absurd cc
+not_both (register _ _ _ _) _ _ e _ = absurd cc
+not_both (memory _ _ _ _ _) _ _ e _ = absurd cc
+not_both (drive _ _ _) _ _ e _ = absurd cc
+not_both (write _ _ _ _ _) _ _ e _ = absurd cc
 
 -- A port's name doesn't depend on its place.
 anywhere : (item : Item) (b i j : ℕ) → port_size item ≡ some b → item_name i (some item) ≡ item_name j (some item)
 anywhere (input _ _) _ _ _ _ = refl
+anywhere (clock _) _ _ _ _ = refl
 anywhere (output _ _) _ _ _ _ = refl
 anywhere (wire _ _) _ _ _ e = absurd cc
-anywhere (register _ _ _) _ _ _ e = absurd cc
-anywhere (memory _ _ _) _ _ _ e = absurd cc
-anywhere (drive _ _) _ _ _ e = absurd cc
-anywhere (write _ _ _ _) _ _ _ e = absurd cc
+anywhere (register _ _ _ _) _ _ _ e = absurd cc
+anywhere (memory _ _ _ _ _) _ _ _ e = absurd cc
+anywhere (drive _ _ _) _ _ _ e = absurd cc
+anywhere (write _ _ _ _ _) _ _ _ e = absurd cc
 
 -- The size of each declared name is that of its item.
 pub declared_size : (title : Name) (c : Circuit) → Distinct c → (i : ℕ) (item : Item) (b : ℕ) → get_elem? c i ≡ some item

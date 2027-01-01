@@ -1,10 +1,10 @@
-from Circuits.Circuit use Circuit, IsMemory, IsRegister, signal_bits
+from Circuits.Circuit use Circuit, IsMemory, IsMemoryOn, IsRegister, IsRegisterOn, signal_bits
 from Circuits.Expr use Moment
 from Circuits.Ring use ring
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.parts.types use queue-Ends, queue-Queue
 from std.List use List
-from std.Option use some
+from std.Option use none, some
 from std.Path use ◌≡◌
 
 -- ---- Queues
@@ -31,6 +31,6 @@ HasQueue c q bits places =
 -- What is still to be set is the queue's own.
 abbrev pub LacksEnds : Circuit → queue-Queue → queue-Ends → (bits places : ℕ) → Type 0
 LacksEnds c q ends bits places =
-  IsRegister c ends.front.index places × (ends.front.index ≡ q.front.index)
-  × IsRegister c ends.count.index (places + 1) × (ends.count.index ≡ q.count.index)
-  × IsMemory c ends.port.index bits places × (ends.port.index ≡ q.memory.index)
+  IsRegisterOn c ends.front.index none places × (ends.front.index ≡ q.front.index)
+  × IsRegisterOn c ends.count.index none (places + 1) × (ends.count.index ≡ q.count.index)
+  × IsMemoryOn c ends.port.index none bits places × (ends.port.index ≡ q.memory.index)

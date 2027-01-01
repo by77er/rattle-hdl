@@ -38,12 +38,13 @@ fn push_item_name(out: &mut Vec<u8>, i: usize, item: &Item)
 {
     match item {
         Item::Input(name, _) => push(out, name.as_bytes()),
+        Item::Clock(name) => push(out, name.as_bytes()),
         Item::Output(name, _) => push(out, name.as_bytes()),
         Item::Wire(name, _) => push_numbered(out, name.as_bytes(), i),
-        Item::Register(name, _, _) => push_numbered(out, name.as_bytes(), i),
-        Item::Memory(name, _, _) => push_numbered(out, name.as_bytes(), i),
-        Item::Drive(_, _) => {}
-        Item::Write(_, _, _, _) => {}
+        Item::Register(name, _, _, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Memory(name, _, _, _) => push_numbered(out, name.as_bytes(), i),
+        Item::Drive(_, _, _) => {}
+        Item::Write(_, _, _, _, _) => {}
     }
 }
 
@@ -203,20 +204,39 @@ fn first_of(circuit: &Circuit, i: usize) -> Option<(u32, u64)>
 {
     if i < circuit.items.len() {
         match &circuit.items[i] {
-            Item::Register(_, bits, Some(first)) => return Some((*bits, *first)),
+            Item::Register(_, _, bits, Some(first)) => return Some((*bits, *first)),
             _ => {}
         }
     }
     None
 }
 
-fn push_drive(out: &mut Vec<u8>, circuit: &Circuit, r: usize, e: &Expr)
+/// The name of a clock: the module's own, or one that comes in.
+fn push_clock_name(out: &mut Vec<u8>, circuit: &Circuit, which: &Option<usize>)
+    ensures { out.new ≡ out.old ++ written.clock_name circuit.now which.now }
+{
+    match which {
+        Some(i) => push_name(out, circuit, *i),
+        None => push(out, b"clock"),
+    }
+}
+
+fn push_edge(out: &mut Vec<u8>, circuit: &Circuit, which: &Option<usize>)
+    ensures { out.new ≡ out.old ++ verilog.edge_text (written.clock_name circuit.now which.now) }
+{
+    push(out, b"  always_ff @(posedge ");
+    push_clock_name(out, circuit, which);
+    push(out, b") ");
+}
+
+fn push_drive(out: &mut Vec<u8>, circuit: &Circuit, r: usize, which: &Option<usize>, e: &Expr)
     ensures {
         out.new ≡ out.old ++ verilog.statement_text
-            (verilog.clocked (written.name_at circuit.now r) (written.first_of (get_elem? circuit.now r)) (written.code_of circuit.now e.now))
+            (verilog.clocked (written.clock_name circuit.now which.now) (written.name_at circuit.now r)
+                (written.first_of (get_elem? circuit.now r)) (written.code_of circuit.now e.now))
     }
 {
-    push(out, b"  always_ff @(posedge clock) ");
+    push_edge(out, circuit, which);
     match first_of(circuit, r) {
         Some((bits, first)) => {
             push(out, b"if (reset) ");
@@ -233,14 +253,13 @@ fn push_drive(out: &mut Vec<u8>, circuit: &Circuit, r: usize, e: &Expr)
     push(out, b";\n");
 }
 
-fn push_write(out: &mut Vec<u8>, circuit: &Circuit, m: usize, enable: &Expr, address: &Expr, value: &Expr)
+fn push_write_body(out: &mut Vec<u8>, circuit: &Circuit, m: usize, enable: &Expr, address: &Expr, value: &Expr)
     ensures {
-        out.new ≡ out.old ++ verilog.statement_text
-            (verilog.clocked_write (written.name_at circuit.now m) (written.code_of circuit.now enable.now)
-                (written.code_of circuit.now address.now) (written.code_of circuit.now value.now))
+        out.new ≡ out.old ++ verilog.write_text (written.name_at circuit.now m) (written.code_of circuit.now enable.now)
+            (written.code_of circuit.now address.now) (written.code_of circuit.now value.now)
     }
 {
-    push(out, b"  always_ff @(posedge clock) if (");
+    push(out, b"if (");
     push_code(out, circuit, enable);
     push(out, b") ");
     push_name(out, circuit, m);
@@ -251,21 +270,34 @@ fn push_write(out: &mut Vec<u8>, circuit: &Circuit, m: usize, enable: &Expr, add
     push(out, b";\n");
 }
 
+fn push_write(out: &mut Vec<u8>, circuit: &Circuit, m: usize, which: &Option<usize>, enable: &Expr, address: &Expr, value: &Expr)
+    ensures {
+        out.new ≡ out.old ++ verilog.statement_text
+            (verilog.clocked_write (written.clock_name circuit.now which.now) (written.name_at circuit.now m)
+                (written.code_of circuit.now enable.now)
+                (written.code_of circuit.now address.now) (written.code_of circuit.now value.now))
+    }
+{
+    push_edge(out, circuit, which);
+    push_write_body(out, circuit, m, enable, address, value);
+}
+
 fn push_statements(out: &mut Vec<u8>, circuit: &Circuit, i: usize, item: &Item)
     requires { sizes.IsProper item.now }
     ensures { out.new ≡ out.old ++ verilog.body_text (written.statements_of circuit.now i item.now) }
 {
     match item {
         Item::Input(_, _) => {}
+        Item::Clock(_) => {}
         Item::Output(_, e) => push_assign(out, circuit, i, item, e),
         Item::Wire(name, e) => {
             push_declare(out, e.width(), name.as_bytes(), i);
             push_assign(out, circuit, i, item, e);
         }
-        Item::Register(name, bits, _) => push_declare(out, *bits, name.as_bytes(), i),
-        Item::Memory(name, bits, places) => push_declare_memory(out, *bits, *places, name.as_bytes(), i),
-        Item::Drive(r, e) => push_drive(out, circuit, *r, e),
-        Item::Write(m, enable, address, value) => push_write(out, circuit, *m, enable, address, value),
+        Item::Register(name, _, bits, _) => push_declare(out, *bits, name.as_bytes(), i),
+        Item::Memory(name, _, bits, places) => push_declare_memory(out, *bits, *places, name.as_bytes(), i),
+        Item::Drive(r, which, e) => push_drive(out, circuit, *r, which, e),
+        Item::Write(m, which, enable, address, value) => push_write(out, circuit, *m, which, enable, address, value),
     }
 }
 
@@ -277,6 +309,11 @@ fn push_port(out: &mut Vec<u8>, item: &Item)
         Item::Input(name, bits) => {
             push(out, b",\n  input ");
             push_declaration(out, *bits);
+            push(out, name.as_bytes());
+        }
+        Item::Clock(name) => {
+            push(out, b",\n  input ");
+            push_declaration(out, 1);
             push(out, name.as_bytes());
         }
         Item::Output(name, e) => {
@@ -416,8 +453,8 @@ fn is_named(item: &Item) -> bool
     ensures { result ≡ written.named item.now }
 {
     match item {
-        Item::Drive(_, _) => false,
-        Item::Write(_, _, _, _) => false,
+        Item::Drive(_, _, _) => false,
+        Item::Write(_, _, _, _, _) => false,
         _ => true,
     }
 }
@@ -426,8 +463,8 @@ fn keeps(item: &Item) -> bool
     ensures { result ≡ logic.keeps item.now }
 {
     match item {
-        Item::Register(_, _, _) => true,
-        Item::Memory(_, _, _) => true,
+        Item::Register(_, _, _, _) => true,
+        Item::Memory(_, _, _, _) => true,
         _ => false,
     }
 }
@@ -436,8 +473,8 @@ fn sets(item: &Item, i: usize) -> bool
     ensures { result ≡ logic.sets item.now i }
 {
     match item {
-        Item::Drive(r, _) => *r == i,
-        Item::Write(m, _, _, _) => *m == i,
+        Item::Drive(r, _, _) => *r == i,
+        Item::Write(m, _, _, _, _) => *m == i,
         _ => false,
     }
 }

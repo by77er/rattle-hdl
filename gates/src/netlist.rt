@@ -175,7 +175,7 @@ impl Netlist {
     pub fn flop(&mut self, name: &str, first: Option<bool>) -> usize
         ensures grows { Extends self.old self.new }
         ensures bit { gates.IsBit self.new result }
-        ensures flop { logic.IsRegister self.new result 1 }
+        ensures flop { logic.IsRegisterOn self.new result None 1 }
         ensures starts {
             (b : Bool) → first ≡ Some b → (now : expr.Moment) → logic.Starts self.new now → gates.level now result ≡ b
         }
@@ -192,7 +192,7 @@ impl Netlist {
 
     /// Says what a flop holds next.
     pub fn drive(&mut self, flop: usize, value: usize)
-        requires { logic.IsRegister self.old flop 1 × gates.IsBit self.old value }
+        requires { logic.IsRegisterOn self.old flop None 1 × gates.IsBit self.old value }
         ensures grows { Extends self.old self.new }
         ensures moves {
             (now next : expr.Moment) → logic.Follows self.new now next → gates.level next flop ≡ gates.level now value

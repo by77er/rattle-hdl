@@ -3,10 +3,10 @@
 from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
 from Circuits.Bounds use at_or_not, signal_fits
 from Circuits.Circuit use
-    Circuit, Follows, IsMemory, IsRegister, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Follows, IsMemory, IsRegister, IsRegisterOn, Item, Settled, Sound, Starts, clock, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
-from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_settled, still_signal
+from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_register_on, still_settled, still_signal
 from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
 from native.List use drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take, take_of_length-le
@@ -40,12 +40,13 @@ IsBundle _ = ⊥
 
 abbrev pub IsGateItem : Item → Type 0
 IsGateItem (input _ _) = Unit {0}
+IsGateItem (clock _) = Unit {0}
 IsGateItem (output _ value) = IsBundle value
 IsGateItem (wire _ value) = IsGate value
-IsGateItem (register _ bits _) = bits ≡ 1
-IsGateItem (memory _ _ _) = ⊥
-IsGateItem (drive _ value) = IsWireOfOne value
-IsGateItem (write _ _ _ _) = ⊥
+IsGateItem (register _ _ bits _) = bits ≡ 1
+IsGateItem (memory _ _ _ _ _) = ⊥
+IsGateItem (drive _ _ value) = IsWireOfOne value
+IsGateItem (write _ _ _ _ _) = ⊥
 
 -- Nothing but gates, flops of one bit, and ports.
 unfoldable pub IsGates : Circuit → Type 0
@@ -419,19 +420,19 @@ high_words {c} half words any few h =
 
 abbrev pub AreFlops : Circuit → List ℕ → Type 0
 AreFlops _ [] = Unit {0}
-AreFlops c (i ∷ rest) = IsRegister c i 1 × AreFlops c rest
+AreFlops c (i ∷ rest) = IsRegisterOn c i none 1 × AreFlops c rest
 
 pub still_flops : {old new : Circuit} (ids : List ℕ) → Extends old new → AreFlops old ids → AreFlops new ids
 still_flops [] _ _ = tt
-still_flops (i ∷ rest) more (a, b) = (still_register more a, still_flops rest more b)
+still_flops (i ∷ rest) more (a, b) = (still_register_on more a, still_flops rest more b)
 
 pub flops-append : {c : Circuit} (a b : List ℕ) → AreFlops c a → AreFlops c b → AreFlops c (a ++ b)
 flops-append [] b _ h = h
 flops-append (i ∷ a) b (x, y) h = (x, flops-append a b y h)
 
-pub flops-at : {c : Circuit} (a : List ℕ) (k i : ℕ) → AreFlops c a → get_elem? a k ≡ some i → IsRegister c i 1
+pub flops-at : {c : Circuit} (a : List ℕ) (k i : ℕ) → AreFlops c a → get_elem? a k ≡ some i → IsRegisterOn c i none 1
 flops-at [] k i _ e = absurd grind
-flops-at (_ ∷ _) zero i (first, _) e = subst (λ x. IsRegister _ x 1) (some-injective _ _ e) first
+flops-at (_ ∷ _) zero i (first, _) e = subst (λ x. IsRegisterOn _ x none 1) (some-injective _ _ e) first
 flops-at (_ ∷ a) (suc k) i (_, others) e = flops-at a k i others e
 
 -- One more bit at the top of a bundle of wires.
@@ -509,7 +510,7 @@ signal_there c i bits at = elim (at_or_not c i) as (λ _. i < length c) [
 
 pub memory_there : (c : Circuit) (i bits p : ℕ) → IsMemory c i bits p → i < length c
 unfolding IsMemory
-memory_there c i bits p h = at_bound c i h.1
+memory_there c i bits p h = at_bound c i h.3
 
 -- ---- Words of one bit, and parts of words
 

@@ -31,8 +31,8 @@ pub data Statement : Type 0 where
   declare : (bits : ℕ) → Name → Statement
   declare_memory : (bits places : ℕ) → Name → Statement
   assign : Name → Code → Statement
-  clocked : Name → (first : Option (ℕ × ℕ)) → Code → Statement
-  clocked_write : Name → (enable address value : Code) → Statement
+  clocked : (clock : Name) → Name → (first : Option (ℕ × ℕ)) → Code → Statement
+  clocked_write : (clock : Name) → Name → (enable address value : Code) → Statement
 
 pub data Port : Type 0 where
   input : (bits : ℕ) → Name → Port
@@ -81,21 +81,25 @@ code_text (shift way a amount) = ascii "(" ++ code_text a ++ shift_sign way ++ c
 abbrev pub logic_text : (bits : ℕ) → List ℕ
 logic_text bits = ascii "logic [" ++ decimal (bits - 1) ++ ascii ":0] "
 
-abbrev pub edge_text : List ℕ
-edge_text = ascii "  always_ff @(posedge clock) "
+abbrev pub edge_text : Name → List ℕ
+edge_text k = ascii "  always_ff @(posedge " ++ k ++ ascii ") "
+
+-- What a write says, after its clock's edge.
+abbrev pub write_text : Name → (enable address value : Code) → List ℕ
+write_text n enable address value =
+  ascii "if (" ++ code_text enable ++ ascii ") " ++ n ++ ascii "[" ++ code_text address ++ ascii "] <= "
+  ++ code_text value ++ ascii ";\n"
 
 abbrev pub statement_text : Statement → List ℕ
 statement_text (declare bits n) = ascii "  " ++ logic_text bits ++ n ++ ascii ";\n"
 statement_text (declare_memory bits places n) =
   ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" ++ decimal (2 ^ places - 1) ++ ascii "];\n"
 statement_text (assign n a) = ascii "  assign " ++ n ++ ascii " = " ++ code_text a ++ ascii ";\n"
-statement_text (clocked n none a) = edge_text ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
-statement_text (clocked n (some first) a) =
-  edge_text ++ ascii "if (reset) " ++ n ++ ascii " <= " ++ number_text first.0 first.1
+statement_text (clocked k n none a) = edge_text k ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
+statement_text (clocked k n (some first) a) =
+  edge_text k ++ ascii "if (reset) " ++ n ++ ascii " <= " ++ number_text first.0 first.1
   ++ ascii "; else " ++ n ++ ascii " <= " ++ code_text a ++ ascii ";\n"
-statement_text (clocked_write n enable address value) =
-  edge_text ++ ascii "if (" ++ code_text enable ++ ascii ") " ++ n ++ ascii "[" ++ code_text address ++ ascii "] <= "
-  ++ code_text value ++ ascii ";\n"
+statement_text (clocked_write k n enable address value) = edge_text k ++ write_text n enable address value
 
 abbrev pub port_text : Port → List ℕ
 port_text (input bits n) = ascii ",\n  input " ++ logic_text bits ++ n
@@ -180,8 +184,8 @@ body_bits [] _ = none
 body_bits (declare bits n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
 body_bits (declare_memory bits _ n ∷ rest) x = cond (same n x) (some bits) (body_bits rest x)
 body_bits (assign _ _ ∷ rest) x = body_bits rest x
-body_bits (clocked _ _ _ ∷ rest) x = body_bits rest x
-body_bits (clocked_write _ _ _ _ ∷ rest) x = body_bits rest x
+body_bits (clocked _ _ _ _ ∷ rest) x = body_bits rest x
+body_bits (clocked_write _ _ _ _ _ ∷ rest) x = body_bits rest x
 
 -- A module that uses a name that it doesn't declare isn't legal. It gets size 0 here.
 abbrev pub size_from : Option ℕ → Option ℕ → ℕ
@@ -230,32 +234,38 @@ gives sizes now bits (shift way a amount) =
 abbrev pub stores : (Name → ℕ) → Nets → (bits : ℕ) → Code → ℕ
 stores sizes now bits a = gives sizes now (max bits (own_size sizes a)) a % 2 ^ bits
 
--- What a statement says of a clock cycle, and of the clock's edge after it.
-abbrev pub Says : (Name → ℕ) → Statement → (now next : Nets) → Type 0
-Says _ (declare bits n) now _ = now.value n < 2 ^ bits
-Says _ (declare_memory bits _ n) now _ = (place : ℕ) → now.word n place < 2 ^ bits
-Says sizes (assign n a) now _ = now.value n ≡ stores sizes now (sizes n) a
-Says sizes (clocked n none a) now next = next.value n ≡ stores sizes now (sizes n) a
-Says sizes (clocked n (some first) a) now next =
-  next.value n ≡ cond (eqb (now.value (ascii "reset")) 0) (stores sizes now (sizes n) a) (first.1 % 2 ^ sizes n)
-Says sizes (clocked_write n enable address value) now next =
+-- What a statement says of a clock cycle, and of the edges after it: only the clocks in `ticks` have one, and what
+-- waits on any other clock stays as it was.
+abbrev pub Says : (Name → ℕ) → Statement → (ticks : Name → Bool) → (now next : Nets) → Type 0
+Says _ (declare bits n) _ now _ = now.value n < 2 ^ bits
+Says _ (declare_memory bits _ n) _ now _ = (place : ℕ) → now.word n place < 2 ^ bits
+Says sizes (assign n a) _ now _ = now.value n ≡ stores sizes now (sizes n) a
+Says sizes (clocked k n none a) ticks now next =
+  next.value n ≡ cond (ticks k) (stores sizes now (sizes n) a) (now.value n)
+Says sizes (clocked k n (some first) a) ticks now next =
+  next.value n ≡
+    cond (ticks k) (cond (eqb (now.value (ascii "reset")) 0) (stores sizes now (sizes n) a) (first.1 % 2 ^ sizes n))
+      (now.value n)
+Says sizes (clocked_write k n enable address value) ticks now next =
   (place : ℕ) → next.word n place ≡
-    cond (eqb (gives sizes now (own_size sizes enable) enable) 0)
+    cond (ticks k)
+      (cond (eqb (gives sizes now (own_size sizes enable) enable) 0)
+        (now.word n place)
+        (cond (eqb place (gives sizes now (own_size sizes address) address)) (stores sizes now (sizes n) value) (now.word n place)))
       (now.word n place)
-      (cond (eqb place (gives sizes now (own_size sizes address) address)) (stores sizes now (sizes n) value) (now.word n place))
 
 abbrev pub PortSays : Port → (now : Nets) → Type 0
 PortSays (input bits n) now = now.value n < 2 ^ bits
 PortSays (output bits n) now = now.value n < 2 ^ bits
 
-abbrev pub AllSay : (Name → ℕ) → List Statement → (now next : Nets) → Type 0
-AllSay _ [] _ _ = Unit
-AllSay sizes (s ∷ rest) now next = Says sizes s now next × AllSay sizes rest now next
+abbrev pub AllSay : (Name → ℕ) → List Statement → (ticks : Name → Bool) → (now next : Nets) → Type 0
+AllSay _ [] _ _ _ = Unit
+AllSay sizes (s ∷ rest) ticks now next = Says sizes s ticks now next × AllSay sizes rest ticks now next
 
 abbrev pub AllPortsSay : List Port → (now : Nets) → Type 0
 AllPortsSay [] _ = Unit
 AllPortsSay (p ∷ rest) now = PortSays p now × AllPortsSay rest now
 
--- One clock of a module.
-abbrev pub Runs : Module → (now next : Nets) → Type 0
-Runs m now next = AllPortsSay m.ports now × AllSay (size_in m) m.body now next
+-- One step of a module, in which the clocks in `ticks` have an edge.
+abbrev pub Runs : Module → (ticks : Name → Bool) → (now next : Nets) → Type 0
+Runs m ticks now next = AllPortsSay m.ports now × AllSay (size_in m) m.body ticks now next

@@ -4,7 +4,7 @@ mod Hears ⦃this_target : ThisTarget⦄ where
 from Circuits.Bounds use one_fits, value_fits, zero_fits
 from Circuits.Circuit use Sound, signal_bits
 from Circuits.Expr use meaning, signal
-from Circuits.Growth use extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_register, still_settled, still_signal, still_starts
+from Circuits.Growth use extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_register, still_register_on, still_settled, still_signal, still_starts
 use Rattle.uart.crate.needs as needs
 from Serial.Flops use receiver_clock, receiver_shows
 from std.Option use some
@@ -42,22 +42,22 @@ receive-receiver-drive-requires known =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.borrow-wire-9.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.borrow-wire-9.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.borrow-wire-9.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.borrow-wire-9.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   rw (known.mux-4.ensures.value, known.mux-3.ensures.value, known.get-19.ensures.value, known.mux-2.ensures.value, known.minus.ensures.value, known.lit-8.ensures.value, known.get-18.ensures.value, known.lit-7.ensures.value, known.get-17.ensures.value, known.get-16.ensures.value, known.mux.ensures.value, known.lit-6.ensures.value, known.lit-5.ensures.value, known.get-15.ensures.value, known.get-14.ensures.value) (grind only (bits_wire_word, has_wire_word, bits_wire_broken, has_wire_broken, bits_wire_valid, has_wire_valid, bits_wire_ends, has_wire_ends, bits_wire_gives_up, has_wire_gives_up, bits_wire_falls, has_wire_falls, bits_wire_look, has_wire_look, bits_wire_idle, has_wire_idle, bits_wire_level, has_wire_level, bits_register_last, has_register_last, same_register_last, reg_register_last, bits_register_seen, has_register_seen, same_register_seen, reg_register_seen, bits_register_ticks, has_register_ticks, same_register_ticks, reg_register_ticks, bits_register_left, has_register_left, same_register_left, reg_register_left, known.requires, known.all.is, known.bits_for-count.ensures, known.bits_for-time.ensures, one_fits, zero_fits))
 
 pub receive-receiver-drive-2-requires {𝓁} : needs.receive-receiver-drive-2-requires-goal {𝓁}
@@ -93,22 +93,22 @@ receive-receiver-drive-2-requires known =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.borrow-drive.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.borrow-drive.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.borrow-drive.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.borrow-drive.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   rw (known.mux-6.ensures.value, known.mux-5.ensures.value, known.minus-2.ensures.value, known.lit-11.ensures.value, known.get-22.ensures.value, known.lit-10.ensures.value, known.get-21.ensures.value, known.lit-9.ensures.value, known.get-20.ensures.value) (grind only (bits_wire_word, has_wire_word, bits_wire_broken, has_wire_broken, bits_wire_valid, has_wire_valid, bits_wire_ends, has_wire_ends, bits_wire_gives_up, has_wire_gives_up, bits_wire_falls, has_wire_falls, bits_wire_look, has_wire_look, bits_wire_idle, has_wire_idle, bits_wire_level, has_wire_level, bits_register_last, has_register_last, same_register_last, reg_register_last, bits_register_seen, has_register_seen, same_register_seen, reg_register_seen, bits_register_ticks, has_register_ticks, same_register_ticks, reg_register_ticks, bits_register_left, has_register_left, same_register_left, reg_register_left, known.requires, known.all.is, known.bits_for-count.ensures, known.bits_for-time.ensures, one_fits, zero_fits))
 
 pub receive-receiver-drive-3-requires {𝓁} : needs.receive-receiver-drive-3-requires-goal {𝓁}
@@ -145,22 +145,22 @@ receive-receiver-drive-3-requires known =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.borrow-drive-2.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.borrow-drive-2.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.borrow-drive-2.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.borrow-drive-2.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   rw (known.mux-7.ensures.value, known.get-26.ensures.value, known.join.ensures.value, known.slice-2.ensures.value, known.get-25.ensures.value, known.get-24.ensures.value, known.get-23.ensures.value) (grind only (bits_wire_word, has_wire_word, bits_wire_broken, has_wire_broken, bits_wire_valid, has_wire_valid, bits_wire_ends, has_wire_ends, bits_wire_gives_up, has_wire_gives_up, bits_wire_falls, has_wire_falls, bits_wire_look, has_wire_look, bits_wire_idle, has_wire_idle, bits_wire_level, has_wire_level, bits_register_last, has_register_last, same_register_last, reg_register_last, bits_register_seen, has_register_seen, same_register_seen, reg_register_seen, bits_register_ticks, has_register_ticks, same_register_ticks, reg_register_ticks, bits_register_left, has_register_left, same_register_left, reg_register_left, known.requires, known.all.is, known.bits_for-count.ensures, known.bits_for-time.ensures, one_fits, zero_fits))
 
 pub receive-receiver-drive-4-requires {𝓁} : needs.receive-receiver-drive-4-requires-goal {𝓁}
@@ -198,22 +198,22 @@ receive-receiver-drive-4-requires known =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.borrow-drive-3.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.borrow-drive-3.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.borrow-drive-3.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.borrow-drive-3.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   rw (known.get-27.ensures.value) (grind only (bits_wire_word, has_wire_word, bits_wire_broken, has_wire_broken, bits_wire_valid, has_wire_valid, bits_wire_ends, has_wire_ends, bits_wire_gives_up, has_wire_gives_up, bits_wire_falls, has_wire_falls, bits_wire_look, has_wire_look, bits_wire_idle, has_wire_idle, bits_wire_level, has_wire_level, bits_register_last, has_register_last, same_register_last, reg_register_last, bits_register_seen, has_register_seen, same_register_seen, reg_register_seen, bits_register_ticks, has_register_ticks, same_register_ticks, reg_register_ticks, bits_register_left, has_register_left, same_register_left, reg_register_left, known.requires, known.all.is, known.bits_for-count.ensures, known.bits_for-time.ensures, one_fits, zero_fits))
 
 pub receive-receiver-returns-clause-grows {𝓁} : needs.receive-receiver-returns-clause-grows-goal {𝓁}
@@ -273,22 +273,22 @@ receive-receiver-returns-clause-at known =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.args.circuit.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.args.circuit.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.args.circuit.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.args.circuit.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   (has_wire_valid ∙ ap some (bits_wire_valid ∙ bits_wire_ends), bits_wire_valid ∙ bits_wire_ends, has_wire_word ∙ ap some bits_wire_word, bits_wire_word,
    has_wire_broken ∙ ap some (bits_wire_broken ∙ bits_wire_ends), bits_wire_broken ∙ bits_wire_ends)
 
@@ -376,22 +376,22 @@ receive-receiver-returns-clause-shows known now settled =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.args.circuit.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.args.circuit.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.args.circuit.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.args.circuit.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   let grown = extends_trans known.register-left.ensures.grows to_register_left in
   let final : Sound known.args.circuit.new = known.drive-4.ensures.sound in
   let bit = rw (known.requires.line.1) at (value_fits _ final settled known.args.line (still_fits known.args.line grown known.requires.line.0)) in
@@ -463,22 +463,22 @@ receive-receiver-returns-clause-moves known now next follows =
   let bits_register_last = known.register-last.ensures.at.1 in
   let has_register_last : signal_bits known.args.circuit.new known.register-last.result.0.index ≡ some known.register-last.result.0.bits = (still_signal to_register_last (known.register-last.ensures.fits)) ∙ ap some (sym (known.register-last.ensures.at.1)) in
   let same_register_last = known.register-last.ensures.next.0 ∙ sym known.register-last.ensures.at.0 in
-  let reg_register_last = still_register to_register_last (known.register-last.ensures.drives) in
+  let reg_register_last = still_register_on to_register_last (known.register-last.ensures.drives) in
   let to_register_seen = extends_trans known.register-last.ensures.grows to_register_last in
   let bits_register_seen = known.register-seen.ensures.at.1 in
   let has_register_seen : signal_bits known.args.circuit.new known.register-seen.result.0.index ≡ some known.register-seen.result.0.bits = (still_signal to_register_seen (known.register-seen.ensures.fits)) ∙ ap some (sym (known.register-seen.ensures.at.1)) in
   let same_register_seen = known.register-seen.ensures.next.0 ∙ sym known.register-seen.ensures.at.0 in
-  let reg_register_seen = still_register to_register_seen (known.register-seen.ensures.drives) in
+  let reg_register_seen = still_register_on to_register_seen (known.register-seen.ensures.drives) in
   let to_register_ticks = extends_trans known.register-seen.ensures.grows to_register_seen in
   let bits_register_ticks = known.register-ticks.ensures.at.1 in
   let has_register_ticks : signal_bits known.args.circuit.new known.register-ticks.result.0.index ≡ some known.register-ticks.result.0.bits = (still_signal to_register_ticks (known.register-ticks.ensures.fits)) ∙ ap some (sym (known.register-ticks.ensures.at.1)) in
   let same_register_ticks = known.register-ticks.ensures.next.0 ∙ sym known.register-ticks.ensures.at.0 in
-  let reg_register_ticks = still_register to_register_ticks (known.register-ticks.ensures.drives) in
+  let reg_register_ticks = still_register_on to_register_ticks (known.register-ticks.ensures.drives) in
   let to_register_left = extends_trans known.register-ticks.ensures.grows to_register_ticks in
   let bits_register_left = known.register-left.ensures.at.1 in
   let has_register_left : signal_bits known.args.circuit.new known.register-left.result.0.index ≡ some known.register-left.result.0.bits = (still_signal to_register_left (known.register-left.ensures.fits)) ∙ ap some (sym (known.register-left.ensures.at.1)) in
   let same_register_left = known.register-left.ensures.next.0 ∙ sym known.register-left.ensures.at.0 in
-  let reg_register_left = still_register to_register_left (known.register-left.ensures.drives) in
+  let reg_register_left = still_register_on to_register_left (known.register-left.ensures.drives) in
   let grown = extends_trans known.register-left.ensures.grows to_register_left in
   let final : Sound known.args.circuit.new = known.drive-4.ensures.sound in
   let bit = rw (known.requires.line.1) at (value_fits _ final (follows_settled follows) known.args.line (still_fits known.args.line grown known.requires.line.0)) in

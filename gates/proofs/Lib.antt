@@ -10,8 +10,9 @@ pub mod Words
 from Circuits.Bounds use deeper, one_fits, zero_fits
 from Circuits.Gates use bits-at, drop_all, reads_bits, reads_say, still_bit, still_bits, still_reads
 from Circuits.Growth use
-    extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_memory, still_register, still_settled, still_signal, still_starts
+    extends_refl, extends_trans, follows_settled, still_clock, still_fits, still_follows, still_memory, still_memory_on, still_register, still_register_on,
+    still_settled, still_signal, still_starts
 from Rattle.core.specs.Lemmas.Auto use auto
 
-pub ruleset default_tactic = (auto, extends_trans, still_fits, still_follows, still_memory, still_register, still_settled, still_signal,
+pub ruleset default_tactic = (auto, extends_trans, still_fits, still_follows, still_memory, still_memory_on, still_register, still_register_on, still_settled, still_signal,
     still_starts, follows_settled, one_fits, zero_fits, deeper, bits-at, still_bit, still_bits, still_reads, drop_all, reads_bits, reads_say)

@@ -11,23 +11,31 @@ ghost { from Circuits.Growth use Extends };
 #[total]
 pub enum Item {
     Input(String, u32),
+    Clock(String),
     Output(String, Expr),
     Wire(String, Expr),
-    Register(String, u32, Option<u64>),
-    Memory(String, u32, u32),
-    Drive(usize, Expr),
-    Write(usize, Expr, Expr, Expr),
+    Register(String, Option<usize>, u32, Option<u64>),
+    Memory(String, Option<usize>, u32, u32),
+    Drive(usize, Option<usize>, Expr),
+    Write(usize, Option<usize>, Expr, Expr, Expr),
 }
 
 impl Model for Item {
     ghost Value = { logic.Item };
     ghost Input = { logic.input };
+    ghost Clock = { logic.clock };
     ghost Output = { logic.output };
     ghost Wire = { logic.wire };
     ghost Register = { logic.register };
-    ghost Memory = { logic.memory };
+    ghost Memory = { λ name which bits places. logic.memory name which bits places None };
     ghost Drive = { logic.drive };
     ghost Write = { logic.write };
+}
+
+/// A clock that comes in from outside. Registers and memories may be put on it.
+#[derive(Clone, Copy)]
+pub struct Clock {
+    pub index: usize,
 }
 
 /// A signal of a circuit, by its place in the list of items.
@@ -109,6 +117,19 @@ impl Circuit {
         Signal { bits, index }
     }
 
+    /// Adds a clock that comes in from outside. Nothing is known of it: it may tick in any step.
+    pub fn clock(&mut self, name: &str) -> Clock
+        ensures { self.new ≡ self.old ++ [ logic.clock name.now ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures is { logic.IsClock self.new (Some result.index) }
+        ensures at { result.index ≡ length self.old }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Clock(String::from(name)));
+        Clock { index }
+    }
+
     pub fn output(&mut self, name: &str, value: Expr)
         requires { logic.Fits self.old value }
         ensures { self.new ≡ self.old ++ [ logic.output name.now value ] }
@@ -138,11 +159,11 @@ impl Circuit {
     pub fn register(&mut self, name: &str, bits: u32, first: Option<u64>) -> (Signal, Next)
         requires { logic.IsWidth bits }
         requires { (v : ℕ) → first ≡ Some v → v < 2 ^ bits }
-        ensures { self.new ≡ self.old ++ [ logic.register name.now bits first ] }
+        ensures { self.new ≡ self.old ++ [ logic.register name.now None bits first ] }
         ensures grows { Extends self.old self.new }
         ensures sound { logic.Sound self.new }
         ensures fits { logic.signal_bits self.new result.0.index ≡ Some bits }
-        ensures drives { logic.IsRegister self.new result.1.index bits }
+        ensures drives { logic.IsRegisterOn self.new result.1.index None bits }
         ensures starts {
             (v : ℕ) → first ≡ Some v → (now : expr.Moment) → logic.Starts self.new now → now.value result.0.index ≡ v
         }
@@ -150,14 +171,35 @@ impl Circuit {
         ensures next { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) }
     {
         let index = self.items.len();
-        self.items.push(Item::Register(String::from(name), bits, first));
+        self.items.push(Item::Register(String::from(name), None, bits, first));
+        (Signal { bits, index }, Next { bits, index })
+    }
+
+    /// The same, on a clock that comes in from outside.
+    pub fn register_on(&mut self, on: Clock, name: &str, bits: u32, first: Option<u64>) -> (Signal, Next)
+        requires { logic.IsWidth bits }
+        requires { (v : ℕ) → first ≡ Some v → v < 2 ^ bits }
+        requires ticks { logic.IsClock self.old (Some on.index) }
+        ensures { self.new ≡ self.old ++ [ logic.register name.now (Some on.index) bits first ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures fits { logic.signal_bits self.new result.0.index ≡ Some bits }
+        ensures drives { logic.IsRegisterOn self.new result.1.index (Some on.index) bits }
+        ensures starts {
+            (v : ℕ) → first ≡ Some v → (now : expr.Moment) → logic.Starts self.new now → now.value result.0.index ≡ v
+        }
+        ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) }
+        ensures next { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Register(String::from(name), Some(on.index), bits, first));
         (Signal { bits, index }, Next { bits, index })
     }
 
     pub fn drive(&mut self, next: Next, value: Expr)
         requires { logic.Fits self.old value }
-        requires { logic.IsRegister self.old next.index (expr.width value) }
-        ensures { self.new ≡ self.old ++ [ logic.drive next.index value ] }
+        requires { logic.IsRegisterOn self.old next.index None (expr.width value) }
+        ensures { self.new ≡ self.old ++ [ logic.drive next.index None value ] }
         ensures grows { Extends self.old self.new }
         ensures sound { logic.Sound self.new }
         ensures moves {
@@ -165,21 +207,54 @@ impl Circuit {
         }
     {
         let Next { bits: _, index } = next;
-        self.items.push(Item::Drive(index, value));
+        self.items.push(Item::Drive(index, None, value));
+    }
+
+    /// The same, for a register on a clock that comes in from outside.
+    pub fn drive_on(&mut self, on: Clock, next: Next, value: Expr)
+        requires { logic.Fits self.old value }
+        requires { logic.IsRegisterOn self.old next.index (Some on.index) (expr.width value) }
+        ensures { self.new ≡ self.old ++ [ logic.drive next.index (Some on.index) value ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures moves {
+            (now next' : expr.Moment) → logic.Follows self.new now next' → next'.value next.index ≡ expr.meaning now value
+        }
+    {
+        let Next { bits: _, index } = next;
+        self.items.push(Item::Drive(index, Some(on.index), value));
     }
 
     /// Adds a memory of 2^places words, which hold anything at the start.
     pub fn memory(&mut self, name: &str, bits: u32, places: u32) -> (Memory, Port)
         requires { logic.IsWidth bits × 0 < places × places ≤ 32 }
-        ensures { self.new ≡ self.old ++ [ logic.memory name.now bits places ] }
+        ensures { self.new ≡ self.old ++ [ logic.memory name.now None bits places None ] }
         ensures grows { Extends self.old self.new }
         ensures sound { logic.Sound self.new }
         ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) × (result.0.places ≡ places) }
         ensures port { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) × (result.1.places ≡ places) }
         ensures has { logic.IsMemory self.new result.0.index bits places }
+        ensures on { logic.IsMemoryOn self.new result.0.index None bits places }
     {
         let index = self.items.len();
-        self.items.push(Item::Memory(String::from(name), bits, places));
+        self.items.push(Item::Memory(String::from(name), None, bits, places));
+        (Memory { bits, places, index }, Port { bits, places, index })
+    }
+
+    /// The same, on a clock that comes in from outside.
+    pub fn memory_on(&mut self, on: Clock, name: &str, bits: u32, places: u32) -> (Memory, Port)
+        requires { logic.IsWidth bits × 0 < places × places ≤ 32 }
+        requires ticks { logic.IsClock self.old (Some on.index) }
+        ensures { self.new ≡ self.old ++ [ logic.memory name.now (Some on.index) bits places None ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) × (result.0.places ≡ places) }
+        ensures port { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) × (result.1.places ≡ places) }
+        ensures has { logic.IsMemory self.new result.0.index bits places }
+        ensures on { logic.IsMemoryOn self.new result.0.index (Some on.index) bits places }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Memory(String::from(name), Some(on.index), bits, places));
         (Memory { bits, places, index }, Port { bits, places, index })
     }
 
@@ -187,8 +262,8 @@ impl Circuit {
     pub fn write(&mut self, port: Port, enable: Expr, address: Expr, value: Expr)
         requires fits { logic.Fits self.old enable × logic.Fits self.old address × logic.Fits self.old value }
         requires bit { expr.width enable ≡ 1 }
-        requires has { logic.IsMemory self.old port.index (expr.width value) (expr.width address) }
-        ensures { self.new ≡ self.old ++ [ logic.write port.index enable address value ] }
+        requires has { logic.IsMemoryOn self.old port.index None (expr.width value) (expr.width address) }
+        ensures { self.new ≡ self.old ++ [ logic.write port.index None enable address value ] }
         ensures grows { Extends self.old self.new }
         ensures sound { logic.Sound self.new }
         ensures moves {
@@ -200,6 +275,26 @@ impl Circuit {
         }
     {
         let Port { bits: _, places: _, index } = port;
-        self.items.push(Item::Write(index, enable, address, value));
+        self.items.push(Item::Write(index, None, enable, address, value));
+    }
+
+    /// The same, for a memory on a clock that comes in from outside.
+    pub fn write_on(&mut self, on: Clock, port: Port, enable: Expr, address: Expr, value: Expr)
+        requires fits { logic.Fits self.old enable × logic.Fits self.old address × logic.Fits self.old value }
+        requires bit { expr.width enable ≡ 1 }
+        requires has { logic.IsMemoryOn self.old port.index (Some on.index) (expr.width value) (expr.width address) }
+        ensures { self.new ≡ self.old ++ [ logic.write port.index (Some on.index) enable address value ] }
+        ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
+        ensures moves {
+            (now next : expr.Moment) → logic.Follows self.new now next → (place : ℕ) →
+            next.word port.index place ≡
+                cond (eqb (expr.meaning now enable) 1 && eqb place (expr.meaning now address))
+                    (expr.meaning now value)
+                    (now.word port.index place)
+        }
+    {
+        let Port { bits: _, places: _, index } = port;
+        self.items.push(Item::Write(index, Some(on.index), enable, address, value));
     }
 }
