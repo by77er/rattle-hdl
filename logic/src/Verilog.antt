@@ -98,8 +98,9 @@ memory_text n bits places = ascii "  " ++ logic_text bits ++ n ++ ascii " [0:" +
 -- A memory starts at zeros, which is what a run of it starts from, and then takes the words it was given.
 abbrev pub fill_text : Name → (places : ℕ) → List ℕ
 fill_text n places =
-  ascii "    for (int place = 0; place < " ++ decimal (2 ^ places) ++ ascii "; place = place + 1) "
-  ++ n ++ ascii "[place] = 0;\n"
+  ascii "    for (int rattle_place = 0; rattle_place < " ++ decimal (2 ^ places)
+  ++ ascii "; rattle_place = rattle_place + 1) "
+  ++ n ++ ascii "[rattle_place] = 0;\n"
 
 abbrev pub first_text : Name → (bits places : ℕ) → Option (List ℕ) → List ℕ
 first_text n _ places none = ascii "  initial begin\n" ++ fill_text n places ++ ascii "  end\n"

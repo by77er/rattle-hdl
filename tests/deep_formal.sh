@@ -20,7 +20,7 @@ bazel build --ui_event_filters=-info,-debug --noshow_progress //examples/deep_fo
 core="$src/cores/rattle-deep"
 mkdir -p "$core"
 "$here/bazel-bin/examples/deep_formal/deep_formal" "$core/deep.sv"
-sed -i '/ram_0\[place\] = 0;/d' "$core/deep.sv"
+sed -i '/ram_0\[rattle_place\] = 0;/d' "$core/deep.sv"
 cp "$here/tests/deep_formal/wrapper.sv" "$here/tests/deep_formal/checks.cfg" "$core/"
 cd "$core"
 rm -rf checks

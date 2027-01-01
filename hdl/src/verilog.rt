@@ -218,11 +218,11 @@ fn push_fill(out: &mut Vec<u8>, places: u32, name: &[u8], i: usize)
     requires { places ≤ 32 }
     ensures { out.new ≡ out.old ++ verilog.fill_text (written.numbered name.now i) places }
 {
-    push(out, b"    for (int place = 0; place < ");
+    push(out, b"    for (int rattle_place = 0; rattle_place < ");
     push_number(out, 1u64 << places);
-    push(out, b"; place = place + 1) ");
+    push(out, b"; rattle_place = rattle_place + 1) ");
     push_numbered(out, name, i);
-    push(out, b"[place] = 0;\n");
+    push(out, b"[rattle_place] = 0;\n");
 }
 
 /// The `initial` block of a memory: zeros, and then the words it starts with.
