@@ -26,9 +26,10 @@ Whoever calls it reasons from that and not from the registers inside.
 | [`parts/`](parts/src) | Counters, queues, delays, synchronisers, edge detectors, registers that wait, shift registers, clock dividers, ready/valid streams and an AXI4-Lite bus |
 | [`uart/`](uart/src) | A UART with a queue each way, proved against the [serial protocol](uart/logic/src/Line.antt) |
 | [`gates/`](gates/src) | Single gates, words built from them, and a whole circuit turned into gates |
+| [`budget/`](budget/src) | Two adders with one arithmetic specification and two prices, and a selector that builds only what a budget of gates and levels can pay for |
 | [`sim/`](sim/src) | Running a circuit cycle by cycle, with a value change dump for a wave viewer |
 | [`riscv/`](riscv/src) | An RV32I core, proved against what the instructions mean, with a bus and the UART around it |
-| [`examples/`](examples) | A decade counter, the UART, a small memory, the counter, that memory and the UART as gates and a flag sampled between two clocks, written out as SystemVerilog, and the counter and a bus run in the simulator |
+| [`examples/`](examples) | A decade counter, the UART, a small memory, the counter, that memory and the UART as gates and a flag sampled between two clocks, written out as SystemVerilog, two adders picked to fit a budget, and the counter and a bus run in the simulator |
 | [`tests/`](tests) | Test benches written apart from the circuits, and the checks with outside tools |
 
 A circuit is a list of items that only grows: ports, wires, clocks, registers, memories, and what drives them. It has a clock
@@ -52,8 +53,10 @@ tests/fpga.sh          # what the core costs on an ECP5: needs nextpnr-ecp5
 tests/deep.sh          # the same riscv-tests on the deeper, pipelined core
 tests/deep_formal.sh   # riscv-formal on the deeper core's SystemVerilog
 tests/deep_fpga.sh     # what the deeper core costs on the same ECP5
+tests/adders.sh        # the two budgeted adders: lint, Yosys's equivalence check and its cell counts
 bazel-bin/examples/serial/serial 434 > uart.sv
 bazel-bin/examples/run_counter/run_counter > counter.vcd
+bazel run //examples/adders > adder.sv      # the table of budgets and prices on standard error
 ```
 
 `tools/setup.sh` downloads an unofficial build of the compiler and checks its hash. To build it from source instead, run
@@ -82,6 +85,12 @@ There are no Bazel tests: building a library checks its proofs.
 | The value change dump says what the run holds. | Neither proved nor tested. It is plain text written from the same tables |
 | A circuit and the same circuit as gates hold the same values on every run. | Proved for any circuit in [`Gates.antt`](logic/src/Gates.antt). Checked outside as well, by `tests/outside.sh`: Yosys proves the counter and its gates equal on every run there is, with a miter and `sat -tempinduct`, and for the UART, which is far larger, it proves them equal over every input for the first sixteen clocks, while the same test bench drives both through four hundred words and they print the same. Sixty-four clocks have been proved the same way, once, by hand |
 | A word made of gates is the sum, difference, product, shift, comparison or choice that it stands for. | Proved |
+| What a circuit of gates costs: how many ands, ors, xors, nots and flops a builder added, and how many levels of gate stand under each wire. | Proved in [`Cost.antt`](logic/src/Cost.antt), for any circuit. A gate there is an item of a netlist, and a level a step along a path through those items, where a constant, a port and a flop are roots and wiring is free. Neither is a cell and neither is a nanosecond |
+| Each gate builder says exactly what it cost and how deep it left its wire, and so does each word built from them. | Proved, for any width. The counts are equalities, not bounds; the depths are bounds |
+| Two adders that add the same thing for different prices: a ripple at 5n gates and 2n+1 levels, and a carry-select one cut at `low` at 5·low + 13·(n−low) + 5 gates and 2·max(low, n−low) + 4 levels. | Proved, both against the one arithmetic specification [`Adds`](budget/specs/Lib.antt), for any width and any cut point |
+| A selector hands a circuit back only with its certificate: it adds, its word and its carry stand within the levels allowed above the inputs, and it added no more gates than were allowed and no flops. Where no candidate passes, nothing is added at all. | Proved, as [`Chosen`](budget/specs/Lib.antt). A refusal says that no candidate of this portfolio passed the certified test, not that no such circuit exists |
+| The proved counts and depths are the ones the circuit has. | Tested by `examples/adders`, which counts them off the items: 20, 41, 40, 77, 80 and 149 gates at widths 4, 8 and 16, each exactly the proved number, and the depths likewise. The adders it buys are run against plain addition, every pair of four-bit words and a seeded sample at eight and sixteen |
+| Both adders are one function, and what each costs a synthesis tool. | Tested by `tests/adders.sh`: Yosys proves them equal over every pair of eight-bit words with a miter, and reports 37 cells and a topological path of 15 for the ripple against 51 and 8 for the carry-select one. Those are Yosys's cells and Yosys's path, after its own mapping, and nothing here proves anything about them |
 | A circuit turned into gates runs as the circuit does, and keeps its ports by name, width and value. | Proved in [`Gates.antt`](logic/src/Gates.antt), for a circuit on one clock, which is all that `lower` accepts. A memory becomes a word of flops for each of its places, and a write a mux on each of those words; a memory that starts with words in it starts those flops at its bits, so `lower` takes one as long as the list of words fits in the memory |
 | The words a memory starts with are the words the written `initial` block puts there. | Proved in [`Faithful.antt`](logic/src/Faithful.antt) |
 | A comparison of two words read as signed numbers is the order on antt's own integers. | Proved in [`Signed.antt`](logic/src/Signed.antt) |

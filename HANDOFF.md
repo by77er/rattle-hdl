@@ -7,8 +7,13 @@ Delete it when the work is done.
 ## Where it stands
 
 `main` is green: `bazel build //...` checks every proof, and `tests/outside.sh` passes with Yosys 0.52, Verilator 5.032 and
-Icarus Verilog 12.0, the versions Debian 13 has (see the tools table at the end). There is no other branch, since nothing was
-left half written.
+Icarus Verilog 12.0, the versions Debian 13 has (see the tools table at the end).
+
+Besides `main` there is `research/resource-bounded-costs`, which is green too: a cost model for gates and for depth, two adders
+that add the same thing for different prices, and a selector that builds only what a budget of gates and levels can pay for.
+[`research/resource-bounded-synthesis-report.md`](research/resource-bounded-synthesis-report.md) says what it proves, what it
+does not, and what the next experiment should change. Its outside checks were run with Yosys 0.33 and Verilator 5.020, the
+versions Ubuntu 24.04 has, rather than Debian 13's.
 
 Done:
 
@@ -587,3 +592,34 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   worth it, so the ports are always there and a bench leaves them unconnected. The cost is real though: any
   configuration flag in a builder costs an `elim` in every proof downstream of it, which is why a library of parts
   would want its options at the edges and not in the middle.
+
+- **A contract about anything derived from the whole circuit computes through the whole circuit, unless it is kept closed.**
+  `arrival c i`, how many levels of gate stand under a place, was first an `abbrev` over one left-to-right pass of the items.
+  Every depth clause then unfolded that pass before anything else could happen, so `rw (known.end-self)` — the rewrite that
+  every other clause in `netlist.rt` starts with — found nothing to rewrite: the goal had already walked past `self.new`.
+  Marking it `unfoldable` fixed it, at the price of one lemma for each item shape the gate subset can add, six of them, each
+  saying what `arrival` is of a circuit with that item on the end. A seventh shape would want a seventh lemma. The rule is
+  worth stating: a quantity that a contract speaks about should be opaque, and opened by lemmas, even when it is computable.
+- **`×` is flat, so a wide clause cannot be assembled out of narrow ones.** `A × B × C` is one triple and not a pair of a
+  pair, which is convenient until a clause is built from a specification that is itself a product: `Chosen`'s seven factors
+  are a seven-tuple, and the four components of the `Adds` inside it have to be spread into it by hand, at `.0.0` and `.0.2`.
+  Writing it as four nested records would have been clearer to read and to prove, and nothing in the library encourages that.
+- **Adding a conjunct to a loop invariant means re-counting every tuple in sight.** A new clause on a method costs only its own
+  proof; a new conjunct on a `loop-i` costs an extra `_` in every `let (…) = known.loop-i.invariant` that already read it, an
+  extra component in the init and preserved proofs, and — because those proofs are written as one bracketed expression — an
+  extra closing parenthesis in exactly the right place, found by the parser complaining about a declaration three lines later.
+  Three invariants were widened here and all three took two attempts. Named fields on an invariant record, rather than a
+  positional tuple, would make this free.
+- **`#[unconfined]` waives termination but not machine-word overflow, and a loop counter has nothing to bound it.** The
+  example's measurement pass counts gates in a `while`; `count + 1` needs `count` to fit a machine word, there is no invariant
+  on an unconfined loop to say it does, and so every increment goes through a remainder that is never reached. The same is
+  true of the running value in the simulator's read-back. It is safe and it is honest, but it is noise in code whose point is
+  to be read.
+- **Nothing can say that a bound is reached.** Every depth clause is `≤`, so a lazy contract is satisfied by overstating the
+  depth, and a reader cannot tell a tight bound from a loose one. `examples/adders` measures the depth off the circuit to show
+  that the bounds are reached, which is a test where a theorem was wanted. A dual — "some path to this place is this long" —
+  is what would let a contract say "this is the critical path".
+- **A `Netlist` could not be run, and a port said nothing about depth.** Two small things that were simply not there:
+  `Netlist` had `circuit(&self) -> &Circuit` for writing it out but no way to hand the circuit over, so a netlist could not
+  be given to `Run::new`, and `words::input` said what a port's bits mean but not that they stand at depth zero, which is
+  where a depth budget is counted from. Both are one line and a clause; both were needed before anything could be tried.
