@@ -1488,6 +1488,10 @@ fn wiring_edges(
     requires means {
         (now : expr.Moment) → logic.Settled circuit.old now → specs.WiresShow now d w
     }
+    requires held {
+        (now : expr.Moment) → logic.Settled circuit.old now →
+        specs.FieldsShow now mf (now.value d.accessing.ir.index)
+    }
     requires ends {
         specs.EndsFrontParts d pc_end fetched_ends issued_ends
         × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
@@ -1506,6 +1510,10 @@ fn wiring_edges(
     requires tied { (regs_port.index ≡ d.regs.index) × (ram_port.index ≡ d.ram.index) }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next d places
+    }
 {
     let (landed, merged) = memory_words(circuit, d, mf, places);
     wiring_front(circuit, d, pc_end, fetched_ends, issued_ends, w.first, w.second, w.stall, w.away, w.to, places);
@@ -1609,6 +1617,10 @@ fn wiring_controls(
         × specs.Has circuit.old b 32 × specs.Has circuit.old value 32 × specs.Has circuit.old address 32
         × specs.Has circuit.old written 32 × specs.Has circuit.old strobe 4
     }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next d places
+    }
 {
     let (away, to) = away_and_to(circuit, d.issued.pc, xf, xk, a, b, address, d.issued.valid);
     let any = writes_one(circuit, xf, xk);
@@ -1701,6 +1713,10 @@ fn wiring_values(
         specs.Has circuit.old first 32 × specs.Has circuit.old second 32 × specs.Has circuit.old a 32
         × specs.Has circuit.old b 32
     }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next d places
+    }
 {
     let value = worked_out(circuit, d.issued.pc, xf, xk, a, b);
     let address = address_of(circuit, xf, xk, a);
@@ -1759,6 +1775,10 @@ fn wiring_reads(
     }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next d places
+    }
 {
     let first = read_now(circuit, d.regs, df.rs1, d.retiring);
     let second = read_now(circuit, d.regs, df.rs2, d.retiring);
@@ -1779,6 +1799,10 @@ pub fn deep_wiring(circuit: &mut Circuit, d: Deep, ends: DeepEnds, places: u32) 
     requires drives { specs.DrivesDeep circuit.old ends places }
     requires places { 0 < places × places ≤ 30 }
     ensures grows { Extends circuit.old circuit.new }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next d places
+    }
 {
     let DeepEnds { pc: pc_end, fetched: fetched_ends, issued: issued_ends, access: access_ends,
         accessing: accessing_ends, retiring: retiring_ends, regs: regs_port, ram: ram_port } = ends;
@@ -1807,6 +1831,10 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         (now.value result.pc.index ≡ 0) × (now.value result.fetched.valid.index ≡ 0)
         × (now.value result.issued.valid.index ≡ 0) × (now.value result.accessing.valid.index ≡ 0)
         × (now.value result.retiring.valid.index ≡ 0)
+    }
+    ensures steps {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.DeepStep now next result places
     }
     ensures made {
         (now : expr.Moment) → logic.Made circuit.new now →

@@ -1,20 +1,21 @@
-from RattleGenerated.Prelude use ThisTarget
+from RattleGenerated.Prelude use ThisTarget, ℕ, ◌+◌, ◌%◌, ◌^◌
 mod Pipelines ⦃this_target : ThisTarget⦄ where
 
 use Circuits.Risc as Risc
+from Circuits.Risc use eqb-flip, next_from
 from Circuits.Bounds use one_fits, signal_fits, zero_fits
 from Circuits.Ring use and_bit, or_bit
 from Circuits.Plain use both_bit, either_bit, is_one
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
-from std.Path use refl, ◌≡◌
+from std.Path use ap, refl, subst, sym, ◌≡◌, ◌∙◌
 from Circuits.Growth use
     extends_refl, extends_trans, follows_settled, still_clock, still_fits, still_follows, still_made, still_memory,
     still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, drives_access_stays,
     drives_carried_stays, drives_front_stays, fetched_stays, issued_stays
-from Rattle.riscv.specs use base_stays, x_word
+from Rattle.riscv.specs use base_stays, x_word, deep_a, deep_b, deep_leaves, deep_waits
 from Rattle.riscv.crate.proofs.Cores use fields_stay, has_stays, kinds_stay
 use Rattle.riscv.crate.needs as needs
 
@@ -783,5 +784,85 @@ pipeline-wiring_controls-wiring_edges-requires-clause-means known = λ now settl
     ; which = decoded.1.rd
     ; loads = decoded.2.load
     ; stores = decoded.2.store
+    }
+
+-- Where the front goes next: the target when execute leaves the straight line, the same place again while the
+-- front waits, and four on otherwise.
+jump_or_on : (leaves waits : Bool) (away to stall place n : ℕ)
+    → away ≡ cond leaves 1 0 → (eqb away 1 ≡ true → to ≡ n) → stall ≡ cond waits 1 0
+    → cond (eqb away 1) to (cond (eqb stall 1) place ((place + 4) % 2 ^ 32))
+      ≡ cond leaves n (cond waits place ((place + 4) % 2 ^ 32))
+jump_or_on true waits away to stall place n is tells stalls =
+  subst (λ x. cond (eqb x 1) to (cond (eqb stall 1) place ((place + 4) % 2 ^ 32)) ≡ n) (sym is)
+    (tells (ap (λ x. eqb x 1) is))
+jump_or_on false waits away to stall place n is tells stalls =
+  subst (λ x. cond (eqb x 1) to (cond (eqb stall 1) place ((place + 4) % 2 ^ 32))
+      ≡ cond waits place ((place + 4) % 2 ^ 32)) (sym is)
+    (ap (λ c. cond (eqb c 1) place ((place + 4) % 2 ^ 32)) stalls
+      ∙ ap (λ c. cond c place ((place + 4) % 2 ^ 32)) (is_one waits))
+
+-- ---- What a clock leaves behind, in the machine's own words
+
+-- The edge equations with the wires taken out of them: each wire is replaced by what `WiresShow` says it comes
+-- to, so that what is left speaks only of the state and the machine.
+pub pipeline-wiring_edges-returns-clause-steps {𝓁} : needs.pipeline-wiring_edges-returns-clause-steps-goal {𝓁}
+pipeline-wiring_edges-returns-clause-steps known = λ now next follows.
+  let g1 = known.memory_words-landed.ensures.grows in
+  let g2 = known.wiring_front.ensures.grows in
+  let g3 = known.wiring_middle.ensures.grows in
+  let g4 = known.wiring_back.ensures.grows in
+  let settled = follows_settled follows in
+  let means = known.requires.means now
+    (still_settled (extends_trans g1 (extends_trans g2 (extends_trans g3 g4))) settled) in
+  let held = known.requires.held now
+    (still_settled (extends_trans g1 (extends_trans g2 (extends_trans g3 g4))) settled) in
+  let words = known.memory_words-landed.ensures.shows now
+    (still_settled (extends_trans g2 (extends_trans g3 g4)) settled)
+    (now.value known.args.d.accessing.ir.index) held.funct3 in
+  let front = known.wiring_front.ensures.moves now next (still_follows (extends_trans g3 g4) follows) in
+  let middle = known.wiring_middle.ensures.moves now next (still_follows g4 follows) in
+  let back = known.wiring_back.ensures.moves now next follows in
+  let away_is = rw (means.a, means.b) at means.away in
+  let to_is = rw (means.a, means.b) at means.to in
+  let waits = is_one (deep_waits now known.args.d) in
+  let leaves = is_one (deep_leaves now known.args.d) in
+  record
+    { pc = front.pc
+      ∙ jump_or_on (deep_leaves now known.args.d) (deep_waits now known.args.d)
+        (now.value known.args.w.away.index) (now.value known.args.w.to.index)
+        (now.value known.args.w.stall.index) (now.value known.args.d.pc.index)
+        (next_from (x_word now known.args.d) (now.value known.args.d.issued.pc.index)
+          (deep_a now known.args.d) (deep_b now known.args.d))
+        away_is to_is means.stall
+    ; fetched_pc = rw (means.stall, waits) at front.fetched_pc
+    ; fetched_ir = rw (means.stall, waits) at front.fetched_ir
+    ; fetched_valid = rw (means.stall, away_is, waits, leaves) at front.fetched_valid
+    ; issued_pc = front.issued_pc
+    ; issued_ir = front.issued_ir
+    ; issued_valid = rw (means.stall, away_is, waits, leaves) at front.issued_valid
+    ; issued_first = front.issued_first ∙ means.first
+    ; issued_second = front.issued_second ∙ means.second
+    ; accessing_pc = middle.pc
+    ; accessing_ir = middle.ir
+    ; accessing_valid = middle.valid
+    ; accessing_value = λ word not_load.
+        middle.value ∙ (rw (means.a, means.b) at (means.value word not_load))
+    ; accessing_rd = middle.rd ∙ means.which
+    ; accessing_writes = middle.writes ∙ means.writing
+    ; access_address = middle.address ∙ (rw (means.a) at means.address)
+    ; access_written = middle.written ∙ (rw (means.b) at means.written)
+    ; access_strobe = middle.strobe ∙ (rw (means.address, means.a) at means.strobe)
+    ; access_loads = rw (means.loads, is_one (eqb (Risc.opcode (x_word now known.args.d)) Risc.op_load))
+        at middle.loads
+    ; access_stores = rw (means.stores, is_one (eqb (Risc.opcode (x_word now known.args.d)) Risc.op_store))
+        at middle.stores
+    ; retiring_pc = back.pc
+    ; retiring_ir = back.ir
+    ; retiring_valid = back.valid
+    ; retiring_value = rw (words.0) at back.value
+    ; retiring_rd = back.rd
+    ; retiring_writes = back.writes
+    ; ram = λ a. rw (words.1) at (back.ram a)
+    ; regs = λ i. rw (eqb-flip i (now.value known.args.d.retiring.rd.index)) at (back.regs i)
     }
 

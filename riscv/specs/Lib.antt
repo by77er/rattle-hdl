@@ -462,6 +462,113 @@ pub record BackMoved (now next : Moment) (d : pipeline-Deep) (landed stored : ci
           && eqb i (now.value d.retiring.rd.index))
         (now.value d.retiring.value.index) (now.word d.regs.index i)
 
+-- ---- What a clock of the deeper core does, in the machine's own words
+
+-- The words execute works with, each read as late as the core can: from the memory stage if that stage is about
+-- to write the register, then from writeback, and otherwise what decode read out of the file.
+abbrev pub deep_a : Moment → pipeline-Deep → ℕ
+deep_a now d =
+  cond (aims_at_reg now d.accessing (rs1 (x_word now d))) (now.value d.accessing.value.index)
+    (cond (aims_at_reg now d.retiring (rs1 (x_word now d))) (now.value d.retiring.value.index)
+      (now.value d.issued.first.index))
+
+abbrev pub deep_b : Moment → pipeline-Deep → ℕ
+deep_b now d =
+  cond (aims_at_reg now d.accessing (rs2 (x_word now d))) (now.value d.accessing.value.index)
+    (cond (aims_at_reg now d.retiring (rs2 (x_word now d))) (now.value d.retiring.value.index)
+      (now.value d.issued.second.index))
+
+-- The words decode reads out of the register file, with writeback's word overlaid.
+abbrev pub deep_first : Moment → pipeline-Deep → ℕ
+deep_first now d =
+  cond (aims_at_reg now d.retiring (rs1 (d_word now d))) (now.value d.retiring.value.index)
+    (now.word d.regs.index (rs1 (d_word now d)))
+
+abbrev pub deep_second : Moment → pipeline-Deep → ℕ
+deep_second now d =
+  cond (aims_at_reg now d.retiring (rs2 (d_word now d))) (now.value d.retiring.value.index)
+    (now.word d.regs.index (rs2 (d_word now d)))
+
+-- Whether the instruction in execute sends the front somewhere else: a jump, or a branch that is taken. A bubble
+-- goes nowhere.
+abbrev pub deep_leaves : Moment → pipeline-Deep → Bool
+deep_leaves now d =
+  eqb (now.value d.issued.valid.index) 1
+    && (eqb (opcode (x_word now d)) op_jal || eqb (opcode (x_word now d)) op_jalr
+      || (eqb (opcode (x_word now d)) op_branch
+        && taken (funct3 (x_word now d)) (deep_a now d) (deep_b now d)))
+
+-- Whether the front waits a clock: execute holds a real load that writes a register decode is reading.
+abbrev pub deep_waits : Moment → pipeline-Deep → Bool
+deep_waits now d =
+  (eqb (opcode (x_word now d)) op_load
+      && (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1))
+    && eqb (now.value d.fetched.valid.index) 1
+    && (eqb (Risc.rd (x_word now d)) (rs1 (d_word now d))
+      || eqb (Risc.rd (x_word now d)) (rs2 (d_word now d)))
+
+-- The word the memory stage's address picks out of the memory.
+abbrev pub deep_held : Moment → pipeline-Deep → ℕ → ℕ
+deep_held now d places = now.word d.ram.index (now.value d.access.address.index / 4 % 2 ^ places)
+
+-- What one clock of the deeper core leaves behind, said of the state and the machine alone: the wires the clock
+-- works out have been put in terms of the words the stages hold. This is `FrontMoved`, `MiddleMoved` and
+-- `BackMoved` with `WiresShow` substituted into them.
+pub record DeepStep (now next : Moment) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub pc : next.value d.pc.index
+      ≡ cond (deep_leaves now d)
+          (next_from (x_word now d) (now.value d.issued.pc.index) (deep_a now d) (deep_b now d))
+        (cond (deep_waits now d) (now.value d.pc.index) ((now.value d.pc.index + 4) % 2 ^ 32))
+  pub fetched_pc : next.value d.fetched.pc.index
+      ≡ cond (deep_waits now d) (now.value d.fetched.pc.index) (now.value d.pc.index)
+  pub fetched_ir : next.value d.fetched.ir.index
+      ≡ cond (deep_waits now d) (d_word now d)
+        (now.word d.ram.index (now.value d.pc.index / 4 % 2 ^ places))
+  pub fetched_valid : next.value d.fetched.valid.index
+      ≡ cond (deep_waits now d) (now.value d.fetched.valid.index) (cond (deep_leaves now d) 0 1)
+  pub issued_pc : next.value d.issued.pc.index ≡ now.value d.fetched.pc.index
+  pub issued_ir : next.value d.issued.ir.index ≡ d_word now d
+  pub issued_valid : next.value d.issued.valid.index
+      ≡ cond (deep_waits now d || deep_leaves now d) 0 (now.value d.fetched.valid.index)
+  pub issued_first : next.value d.issued.first.index ≡ deep_first now d
+  pub issued_second : next.value d.issued.second.index ≡ deep_second now d
+  pub accessing_pc : next.value d.accessing.pc.index ≡ now.value d.issued.pc.index
+  pub accessing_ir : next.value d.accessing.ir.index ≡ x_word now d
+  pub accessing_valid : next.value d.accessing.valid.index ≡ now.value d.issued.valid.index
+  pub accessing_value : (word : ℕ) → eqb (opcode (x_word now d)) op_load ≡ false
+      → next.value d.accessing.value.index
+        ≡ result_from (x_word now d) (now.value d.issued.pc.index) (deep_a now d) (deep_b now d) word
+  pub accessing_rd : next.value d.accessing.rd.index ≡ Risc.rd (x_word now d)
+  pub accessing_writes : next.value d.accessing.writes.index
+      ≡ cond (Risc.writes (x_word now d) && eqb (now.value d.issued.valid.index) 1) 1 0
+  pub access_address : next.value d.access.address.index
+      ≡ address_from (x_word now d) (deep_a now d)
+  pub access_written : next.value d.access.written.index
+      ≡ store_value (funct3 (x_word now d)) (deep_b now d)
+  pub access_strobe : next.value d.access.strobe.index
+      ≡ store_strobe (funct3 (x_word now d)) (address_from (x_word now d) (deep_a now d))
+  pub access_loads : next.value d.access.loads.index
+      ≡ cond (eqb (opcode (x_word now d)) op_load && eqb (now.value d.issued.valid.index) 1) 1 0
+  pub access_stores : next.value d.access.stores.index
+      ≡ cond (eqb (opcode (x_word now d)) op_store && eqb (now.value d.issued.valid.index) 1) 1 0
+  pub retiring_pc : next.value d.retiring.pc.index ≡ now.value d.accessing.pc.index
+  pub retiring_ir : next.value d.retiring.ir.index ≡ now.value d.accessing.ir.index
+  pub retiring_valid : next.value d.retiring.valid.index ≡ now.value d.accessing.valid.index
+  pub retiring_value : next.value d.retiring.value.index
+      ≡ cond (eqb (now.value d.access.loads.index) 1)
+          (loaded (funct3 (now.value d.accessing.ir.index)) (now.value d.access.address.index)
+            (deep_held now d places))
+        (now.value d.accessing.value.index)
+  pub retiring_rd : next.value d.retiring.rd.index ≡ now.value d.accessing.rd.index
+  pub retiring_writes : next.value d.retiring.writes.index ≡ now.value d.accessing.writes.index
+  pub ram : (a : ℕ) → next.word d.ram.index a
+      ≡ cond (eqb (now.value d.access.stores.index) 1 && eqb (now.value d.accessing.valid.index) 1
+          && eqb a (now.value d.access.address.index / 4 % 2 ^ places))
+        (put (now.value d.access.strobe.index) (now.value d.access.written.index) (deep_held now d places))
+        (now.word d.ram.index a)
+  pub regs : (i : ℕ) → next.word d.regs.index i
+      ≡ cond (aims_at_reg now d.retiring i) (now.value d.retiring.value.index) (now.word d.regs.index i)
+
 -- What each field wire says about the instruction word.
 pub record FieldsShow (now : Moment) (f : decode-Fields) (w : ℕ) : Type 0 where
   pub opcode : now.value f.opcode.index ≡ opcode w
