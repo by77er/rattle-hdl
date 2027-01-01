@@ -145,23 +145,37 @@ pipeline-wiring_controls-wiring_edges-requires-clause-drives known =
   , drives_carried_stays known.args.retiring_ends whole known.requires.drives.3
   )
 
-pub pipeline-wiring_controls-wiring_edges-requires-clause-words {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-words-goal {𝓁}
-pipeline-wiring_controls-wiring_edges-requires-clause-words known =
-  let whole = extends_trans known.away_and_to-away.ensures.grows
-    (extends_trans known.writes_one-any.ensures.grows
-      (extends_trans known.both-writes.ensures.grows
-        (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows))) in
-  ( (still_signal whole known.requires.words.0.0, known.requires.words.0.1)
-  , (still_signal whole known.requires.words.1.0, known.requires.words.1.1)
-  , (still_signal whole known.requires.words.4.0, known.requires.words.4.1)
-  , has_stays known.both-writes.result 1
+-- Everything this clock works out, as one record for the edge: what came in from above travels the whole way, and
+-- what this function made travels from where it was made.
+pub pipeline-wiring_controls-wiring_edges-requires-clause-wires {𝓁} : needs.pipeline-wiring_controls-wiring_edges-requires-clause-wires-goal {𝓁}
+pipeline-wiring_controls-wiring_edges-requires-clause-wires known =
+  let after = extends_trans known.writes_one-any.ensures.grows
+    (extends_trans known.both-writes.ensures.grows
+      (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows)) in
+  let whole = extends_trans known.away_and_to-away.ensures.grows after in
+  let kinds = kinds_stay known.args.xk whole known.requires.fields.2 in
+  record {
+    first = (still_signal whole known.requires.words.0.0, known.requires.words.0.1);
+    second = (still_signal whole known.requires.words.1.0, known.requires.words.1.1);
+    a = (still_signal whole known.requires.words.2.0, known.requires.words.2.1);
+    b = (still_signal whole known.requires.words.3.0, known.requires.words.3.1);
+    value = (still_signal whole known.requires.words.4.0, known.requires.words.4.1);
+    address = (still_signal whole known.requires.words.5.0, known.requires.words.5.1);
+    written = (still_signal whole known.requires.words.6.0, known.requires.words.6.1);
+    strobe = (still_signal whole known.requires.words.7.0, known.requires.words.7.1);
+    away = (still_signal after known.away_and_to-away.ensures.at.0.0,
+      known.away_and_to-away.ensures.at.0.1);
+    to = (still_signal after known.away_and_to-away.ensures.at.1.0,
+      known.away_and_to-away.ensures.at.1.1);
+    writes = has_stays known.both-writes.result 1
       (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows)
-      known.both-writes.ensures.at
-  , (still_signal whole known.requires.words.5.0, known.requires.words.5.1)
-  , (still_signal whole known.requires.words.6.0, known.requires.words.6.1)
-  , (still_signal whole known.requires.words.7.0, known.requires.words.7.1)
-  , (fields_stay known.args.xf whole known.requires.fields.1).rd
-  )
+      known.both-writes.ensures.at;
+    stall = has_stays known.stall_of-stall.result 1 known.show_execute.ensures.grows
+      known.stall_of-stall.ensures.at;
+    rd = (fields_stay known.args.xf whole known.requires.fields.1).rd;
+    loads = kinds.load;
+    stores = kinds.store;
+  }
 
 pub pipeline-wiring_values-wiring_controls-requires-clause-deep {𝓁} : needs.pipeline-wiring_values-wiring_controls-requires-clause-deep-goal {𝓁}
 pipeline-wiring_values-wiring_controls-requires-clause-deep known =
@@ -337,21 +351,6 @@ pipeline-wiring_controls-stall_of-stall-requires-clause-flags known =
   , (still_signal whole known.requires.deep.fetched.valid.0, known.requires.deep.fetched.valid.1)
   )
 
-pub pipeline-wiring_controls-wiring_edges-requires-clause-flags {𝓁} :
-    needs.pipeline-wiring_controls-wiring_edges-requires-clause-flags-goal {𝓁}
-pipeline-wiring_controls-wiring_edges-requires-clause-flags known =
-  let after = extends_trans known.writes_one-any.ensures.grows
-    (extends_trans known.both-writes.ensures.grows
-      (extends_trans known.stall_of-stall.ensures.grows known.show_execute.ensures.grows)) in
-  let whole = extends_trans known.away_and_to-away.ensures.grows after in
-  let kinds = kinds_stay known.args.xk whole known.requires.fields.2 in
-  ( has_stays known.stall_of-stall.result 1 known.show_execute.ensures.grows known.stall_of-stall.ensures.at
-  , (still_signal after known.away_and_to-away.ensures.at.0.0, known.away_and_to-away.ensures.at.0.1)
-  , (still_signal after known.away_and_to-away.ensures.at.1.0, known.away_and_to-away.ensures.at.1.1)
-  , kinds.load
-  , kinds.store
-  )
-
 -- The two stages that can forward are still the circuit's when the second operand asks for them.
 pub pipeline-wiring_reads-forwarded-b-requires-clause-stages {𝓁} :
     needs.pipeline-wiring_reads-forwarded-b-requires-clause-stages-goal {𝓁}
@@ -375,3 +374,13 @@ pipeline-wiring_controls-show_execute-requires-clause-words known =
   , has_stays known.away_and_to-away.result.0 1 after known.away_and_to-away.ensures.at.0
   , has_stays known.away_and_to-away.result.1 32 after known.away_and_to-away.ensures.at.1
   )
+
+-- The two words the memory stage works out reach the edge that reads them, past the front and the middle.
+pub pipeline-wiring_edges-wiring_back-requires-clause-words {𝓁} :
+    needs.pipeline-wiring_edges-wiring_back-requires-clause-words-goal {𝓁}
+pipeline-wiring_edges-wiring_back-requires-clause-words known =
+  let after = extends_trans known.wiring_front.ensures.grows known.wiring_middle.ensures.grows in
+  ( has_stays known.memory_words-landed.result.0 32 after known.memory_words-landed.ensures.at.0
+  , has_stays known.memory_words-landed.result.1 32 after known.memory_words-landed.ensures.at.1
+  )
+

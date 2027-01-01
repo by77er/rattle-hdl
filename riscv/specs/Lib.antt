@@ -10,7 +10,7 @@ from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^�
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
 from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields, pipeline-Access, pipeline-AccessEnds, pipeline-Carried, pipeline-CarriedEnds,
     pipeline-Back, pipeline-BackEnds, pipeline-Deep, pipeline-DeepEnds, pipeline-Front,
-    pipeline-FrontEnds, pipeline-Fetched, pipeline-FetchedEnds, pipeline-Issued, pipeline-IssuedEnds
+    pipeline-FrontEnds, pipeline-Fetched, pipeline-FetchedEnds, pipeline-Issued, pipeline-IssuedEnds, pipeline-Wires
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, some
@@ -90,6 +90,24 @@ pub record HasAccess (c : Circuit) (a : pipeline-Access) : Type 0 where
   pub strobe : Has c a.strobe 4
   pub loads : Has c a.loads 1
   pub stores : Has c a.stores 1
+
+-- The widths of what a clock of the deeper core works out.
+pub record HasWires (c : Circuit) (w : pipeline-Wires) : Type 0 where
+  pub first : Has c w.first 32
+  pub second : Has c w.second 32
+  pub a : Has c w.a 32
+  pub b : Has c w.b 32
+  pub value : Has c w.value 32
+  pub address : Has c w.address 32
+  pub written : Has c w.written 32
+  pub strobe : Has c w.strobe 4
+  pub away : Has c w.away 1
+  pub to : Has c w.to 32
+  pub writes : Has c w.writes 1
+  pub stall : Has c w.stall 1
+  pub rd : Has c w.rd 5
+  pub loads : Has c w.loads 1
+  pub stores : Has c w.stores 1
 
 pub record EndsAccess (a : pipeline-Access) (e : pipeline-AccessEnds) : Type 0 where
   pub address : (e.address.index ≡ a.address.index) × (e.address.bits ≡ 32)
@@ -486,6 +504,25 @@ access_stays a more has = record {
   address = (still_signal more has.address.0, has.address.1);
   written = (still_signal more has.written.0, has.written.1);
   strobe = (still_signal more has.strobe.0, has.strobe.1);
+  loads = (still_signal more has.loads.0, has.loads.1);
+  stores = (still_signal more has.stores.0, has.stores.1);
+}
+
+pub wires_stays : {c d : Circuit} (w : pipeline-Wires) → Extends c d → HasWires c w → HasWires d w
+wires_stays w more has = record {
+  first = (still_signal more has.first.0, has.first.1);
+  second = (still_signal more has.second.0, has.second.1);
+  a = (still_signal more has.a.0, has.a.1);
+  b = (still_signal more has.b.0, has.b.1);
+  value = (still_signal more has.value.0, has.value.1);
+  address = (still_signal more has.address.0, has.address.1);
+  written = (still_signal more has.written.0, has.written.1);
+  strobe = (still_signal more has.strobe.0, has.strobe.1);
+  away = (still_signal more has.away.0, has.away.1);
+  to = (still_signal more has.to.0, has.to.1);
+  writes = (still_signal more has.writes.0, has.writes.1);
+  stall = (still_signal more has.stall.0, has.stall.1);
+  rd = (still_signal more has.rd.0, has.rd.1);
   loads = (still_signal more has.loads.0, has.loads.1);
   stores = (still_signal more has.stores.0, has.stores.1);
 }

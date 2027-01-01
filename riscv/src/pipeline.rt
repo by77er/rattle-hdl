@@ -99,6 +99,41 @@ pub struct AccessEnds {
     pub stores: Next,
 }
 
+/// Everything a clock of the deeper core works out, which its edge then reads.
+#[derive(Clone, Copy)]
+pub struct Wires {
+    /// The first register the decode stage read, before forwarding.
+    pub first: Signal,
+    /// The second.
+    pub second: Signal,
+    /// The first operand execute works from, forwarded where a later stage has a newer word.
+    pub a: Signal,
+    /// The second.
+    pub b: Signal,
+    /// The word execute worked out for the register.
+    pub value: Signal,
+    /// Where a load or a store lands, in bytes.
+    pub address: Signal,
+    /// The word a store offers.
+    pub written: Signal,
+    /// Which bytes of it the store writes.
+    pub strobe: Signal,
+    /// Whether this clock's execute sends the core somewhere else.
+    pub away: Signal,
+    /// And where.
+    pub to: Signal,
+    /// Whether the instruction in execute writes a register.
+    pub writes: Signal,
+    /// Whether the front of the core waits a clock for a load's word.
+    pub stall: Signal,
+    /// Which register the instruction in execute writes.
+    pub rd: Signal,
+    /// Whether it is a load.
+    pub loads: Signal,
+    /// Or a store.
+    pub stores: Signal,
+}
+
 /// Everything the deeper core keeps between clocks.
 #[derive(Clone, Copy)]
 pub struct Deep {
@@ -1140,6 +1175,7 @@ fn wiring_edges(
     circuit: &mut Circuit,
     d: Deep,
     mf: Fields,
+    w: Wires,
     pc_end: Next,
     fetched_ends: FetchedEnds,
     issued_ends: IssuedEnds,
@@ -1148,32 +1184,11 @@ fn wiring_edges(
     retiring_ends: CarriedEnds,
     regs_port: Port,
     ram_port: Port,
-    first: Signal,
-    second: Signal,
-    value: Signal,
-    writes: Signal,
-    address: Signal,
-    written: Signal,
-    strobe: Signal,
-    stall: Signal,
-    away: Signal,
-    to: Signal,
-    rd: Signal,
-    loads: Signal,
-    stores: Signal,
     places: u32,
 ) -> ()
     requires deep { specs.HasDeep circuit.old d places }
     requires fields { specs.HasFields circuit.old mf }
-    requires words {
-        specs.Has circuit.old first 32 × specs.Has circuit.old second 32 × specs.Has circuit.old value 32
-        × specs.Has circuit.old writes 1 × specs.Has circuit.old address 32 × specs.Has circuit.old written 32
-        × specs.Has circuit.old strobe 4 × specs.Has circuit.old rd 5
-    }
-    requires flags {
-        specs.Has circuit.old stall 1 × specs.Has circuit.old away 1 × specs.Has circuit.old to 32
-        × specs.Has circuit.old loads 1 × specs.Has circuit.old stores 1
-    }
+    requires wires { specs.HasWires circuit.old w }
     requires ends {
         specs.EndsFrontParts d pc_end fetched_ends issued_ends
         × specs.EndsCarried d.accessing accessing_ends × specs.EndsAccess d.access access_ends
@@ -1193,10 +1208,10 @@ fn wiring_edges(
     ensures grows { Extends circuit.old circuit.new }
 {
     let (landed, merged) = memory_words(circuit, d, mf, places);
-    wiring_front(circuit, d, pc_end, fetched_ends, issued_ends, first, second, stall, away, to, places);
+    wiring_front(circuit, d, pc_end, fetched_ends, issued_ends, w.first, w.second, w.stall, w.away, w.to, places);
     wiring_middle(
-        circuit, d, accessing_ends, access_ends, value, rd, writes, address, written, strobe, loads, stores,
-        places,
+        circuit, d, accessing_ends, access_ends, w.value, w.rd, w.writes, w.address, w.written, w.strobe,
+        w.loads, w.stores, places,
     );
     wiring_back(circuit, d, retiring_ends, regs_port, ram_port, landed, merged, places);
 }
@@ -1260,10 +1275,13 @@ fn wiring_controls(
     let writes = both(circuit, "x_writes", any, d.issued.valid);
     let stall = stall_of(circuit, xk, xf.rd, writes, d.fetched.valid, df.rs1, df.rs2);
     show_execute(circuit, d.issued.pc, a, b, away, to);
+    let w = Wires {
+        first, second, a, b, value, address, written, strobe, away, to, writes, stall,
+        rd: xf.rd, loads: xk.load, stores: xk.store,
+    };
     wiring_edges(
-        circuit, d, mf, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends, retiring_ends,
-        regs_port, ram_port, first, second, value, writes, address, written, strobe, stall, away, to, xf.rd,
-        xk.load, xk.store, places,
+        circuit, d, mf, w, pc_end, fetched_ends, issued_ends, accessing_ends, access_ends, retiring_ends,
+        regs_port, ram_port, places,
     );
 }
 
