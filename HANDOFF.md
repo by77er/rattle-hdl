@@ -583,6 +583,20 @@ FUNCTION MODE` reads the output of a trial and prints the `let` chains that say 
 - The first build takes some minutes, for AnTT and the libraries, and proves Rattle's own core library too. That one step needs much of the
   16 GB, so build nothing else beside it: here the system killed it once when Cargo ran at the same time. After that, a build
   checks only what changed.
+- **Making the checker actually run again, without dropping the cache.** A build whose inputs have not changed is served
+  from Bazel's action cache, so `bazel build //...` on an unchanged tree reports success without the proofs being
+  checked at all -- `//logic` repeated is one action, and nothing of AnTT runs. That is sound (the contents were
+  checked when they last changed) but it is not the same claim, and for a verdict worth quoting you want the checker to
+  execute. `--action_env` does not reach these actions' keys, and `--modify_execution_info=...=+no-cache`, held
+  constant, is served from the cache like anything else: `no-cache` is not honoured for the local action cache here.
+  What does work is changing the execution info, since that is part of the key:
+
+      bazel build --modify_execution_info=AnttCheck\|RattleLogic=+no-remote //...        # then, next time,
+      bazel build --modify_execution_info=AnttCheck\|RattleLogic=+no-remote-cache //...  # and alternate
+
+  Each run re-executes exactly the AnTT and Rattle actions -- 6 of them for `//logic`, with the other 270 still cache
+  hits -- and neither key changes anything in a local-only build. Alternate the two; the same one twice is a no-op.
+  This is a trick and not a feature, which is the next entry's point.
 - A binary can't have the name of a library that it depends on. That is why the example is `serial` and not `uart`.
 - There is no `rat.toml` and no CI yet. `by77er/rattle-ci` is a GitHub action that checks Rattle projects, and
   `by77er/rattle-derive-args` shows its use.
@@ -639,6 +653,16 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   specification), or whether a bare name inside a record body is the field or the import (the shadowing entry). In
   each the system knows the answer and does not say it, and in each the cost was days of writing something twice. If
   one piece of work comes out of this list, it is that.
+- **The verdict is cached on content, so "the proofs check" cannot be asked on demand -- only "they checked when they
+  last changed".** Every green build either of us quoted this month was an action cache hit, this core's included: the
+  proofs were checked when their files were last touched, and after that the answer is looked up. For a day's work
+  that is exactly right and is why the build is fast. For the verdict on a month's work it is the wrong question
+  answered, and there is no supported way to ask the other one -- `--action_env` misses these actions, `+no-cache`
+  held constant is itself cached, and what works is perturbing the execution info so the key changes (above). A year
+  from now, after the cache has been evicted, nobody can tell whether these proofs still check without rebuilding
+  AnTT, Rattle's core library and everything here. What is missing is a target that means "check this again and tell
+  me" -- a test, in Bazel's sense, which `--nocache_test_results` already exists for, rather than a build whose answer
+  is a lookup. Until then the honest form of a report is which it was: executed, or served.
 - **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
   means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
   promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the
