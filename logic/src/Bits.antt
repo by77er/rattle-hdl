@@ -1,0 +1,163 @@
+-- Numbers as their bits, the lowest first, and arithmetic on them by gates.
+
+from Circuits.Expr use Math, Shift, add, both, compute, differ, either, left, moved, mul, right, sub
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, max, min, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bits use bit_and_step, bit_or_step, bit_xor_step, two-pow-pos
+from native.Bool use eqb, ltb
+from native.List use length, take, drop
+from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub bit : Bool → ℕ
+bit b = cond b 1 0
+
+-- The number that bits stand for.
+abbrev pub number : List Bool → ℕ
+number [] = 0
+number (b ∷ rest) = bit b + 2 * number rest
+
+pub number_fits : (bits : List Bool) → number bits < 2 ^ length bits
+number_fits [] = omega
+number_fits (true ∷ rest) = grind (number_fits rest)
+number_fits (false ∷ rest) = grind (number_fits rest)
+
+pub number-append : (low high : List Bool) → number (low ++ high) ≡ number high * 2 ^ length low + number low
+number-append [] high = omega
+number-append (true ∷ low) high = grind (number-append low high)
+number-append (false ∷ low) high = grind (number-append low high)
+
+-- ---- One gate for each bit
+
+abbrev pub zip_bits : (Bool → Bool → Bool) → List Bool → List Bool → List Bool
+zip_bits f (a ∷ a') (b ∷ b') = f a b ∷ zip_bits f a' b'
+zip_bits _ [] _ = []
+zip_bits _ (_ ∷ _) [] = []
+
+abbrev pub xor : Bool → Bool → Bool
+xor true b = not b
+xor false b = b
+
+half : (x : Bool) (n : ℕ) → (bit x + 2 * n) / 2 ≡ n
+half true n = omega
+half false n = omega
+
+low : (x : Bool) (n : ℕ) → (bit x + 2 * n) % 2 ≡ bit x
+low true n = omega
+low false n = omega
+
+abbrev pub and_bits : Bool → Bool → Bool
+and_bits x y = x && y
+
+abbrev pub or_bits : Bool → Bool → Bool
+or_bits x y = x || y
+
+pub number-and : (a b : List Bool) → length a ≡ length b → number (zip_bits and_bits a b) ≡ bit_and (number a) (number b)
+number-and [] [] _ = refl
+number-and [] (_ ∷ _) e = absurd cc
+number-and (_ ∷ _) [] e = absurd cc
+number-and (x ∷ a) (y ∷ b) e =
+  rw (bit_and_step (bit x + 2 * number a) (bit y + 2 * number b), half x (number a), half y (number b), low x (number a), low y (number b), ← number-and a b omega)
+    (joined x y (number (zip_bits and_bits a b)))
+  where
+    joined : (x y : Bool) (n : ℕ) → bit (x && y) + 2 * n ≡ n * 2 + min (bit x) (bit y)
+    joined true true n = omega
+    joined true false n = omega
+    joined false true n = omega
+    joined false false n = omega
+
+pub number-or : (a b : List Bool) → length a ≡ length b → number (zip_bits or_bits a b) ≡ bit_or (number a) (number b)
+number-or [] [] _ = refl
+number-or [] (_ ∷ _) e = absurd cc
+number-or (_ ∷ _) [] e = absurd cc
+number-or (x ∷ a) (y ∷ b) e =
+  rw (bit_or_step (bit x + 2 * number a) (bit y + 2 * number b), half x (number a), half y (number b), low x (number a), low y (number b), ← number-or a b omega)
+    (joined x y (number (zip_bits or_bits a b)))
+  where
+    joined : (x y : Bool) (n : ℕ) → bit (x || y) + 2 * n ≡ n * 2 + max (bit x) (bit y)
+    joined true true n = omega
+    joined true false n = omega
+    joined false true n = omega
+    joined false false n = omega
+
+pub number-xor : (a b : List Bool) → length a ≡ length b → number (zip_bits xor a b) ≡ bit_xor (number a) (number b)
+number-xor [] [] _ = refl
+number-xor [] (_ ∷ _) e = absurd cc
+number-xor (_ ∷ _) [] e = absurd cc
+number-xor (x ∷ a) (y ∷ b) e =
+  rw (bit_xor_step (bit x + 2 * number a) (bit y + 2 * number b), half x (number a), half y (number b), low x (number a), low y (number b), ← number-xor a b omega)
+    (joined x y (number (zip_bits xor a b)))
+  where
+    joined : (x y : Bool) (n : ℕ) → bit (xor x y) + 2 * n ≡ n * 2 + (bit x + bit y) % 2
+    joined true true n = omega
+    joined true false n = omega
+    joined false true n = omega
+    joined false false n = omega
+
+abbrev pub not_bits : List Bool → List Bool
+not_bits [] = []
+not_bits (x ∷ rest) = not x ∷ not_bits rest
+
+pub number-not : (a : List Bool) → number (not_bits a) ≡ 2 ^ length a - 1 - number a
+number-not [] = refl
+number-not (true ∷ a) = grind (number-not a, number_fits a)
+number-not (false ∷ a) = grind (number-not a, number_fits a)
+
+-- ---- Adding, one bit after the other
+
+abbrev pub carry : Bool → Bool → Bool → Bool
+carry a b c = (a && b) || (c && xor a b)
+
+abbrev pub ripple : (c : Bool) → List Bool → List Bool → List Bool
+ripple c (a ∷ a') (b ∷ b') = xor (xor a b) c ∷ ripple (carry a b c) a' b'
+ripple _ [] _ = []
+ripple _ (_ ∷ _) [] = []
+
+abbrev pub last_carry : (c : Bool) → List Bool → List Bool → Bool
+last_carry c (a ∷ a') (b ∷ b') = last_carry (carry a b c) a' b'
+last_carry c [] _ = c
+last_carry c (_ ∷ _) [] = c
+
+pub length-ripple : (c : Bool) (a b : List Bool) → length a ≡ length b → length (ripple c a b) ≡ length a
+length-ripple _ [] _ _ = refl
+length-ripple _ (_ ∷ _) [] e = absurd cc
+length-ripple c (x ∷ a) (y ∷ b) e = ap suc (length-ripple (carry x y c) a b omega)
+
+pub number-ripple : (c : Bool) (a b : List Bool) → length a ≡ length b
+    → number (ripple c a b) + bit (last_carry c a b) * 2 ^ length a ≡ number a + number b + bit c
+number-ripple c [] [] _ = omega
+number-ripple c [] (_ ∷ _) e = absurd cc
+number-ripple c (_ ∷ _) [] e = absurd cc
+number-ripple c (x ∷ a) (y ∷ b) e = step c x y (number-ripple (carry x y c) a b omega)
+  where
+    double : 2 ^ suc (length a) ≡ 2 * 2 ^ length a
+    double = omega
+
+    step : (c x y : Bool)
+        → number (ripple (carry x y c) a b) + bit (last_carry (carry x y c) a b) * 2 ^ length a ≡ number a + number b + bit (carry x y c)
+        → bit (xor (xor x y) c) + 2 * number (ripple (carry x y c) a b) + bit (last_carry (carry x y c) a b) * 2 ^ suc (length a)
+          ≡ bit x + 2 * number a + (bit y + 2 * number b) + bit c
+    step true true true h = rw double (omega h)
+    step true true false h = rw double (omega h)
+    step true false true h = rw double (omega h)
+    step true false false h = rw double (omega h)
+    step false true true h = rw double (omega h)
+    step false true false h = rw double (omega h)
+    step false false true h = rw double (omega h)
+    step false false false h = rw double (omega h)
+
+below : (p r sum : ℕ) → r + p ≡ sum → r < p → r ≡ sum % p
+below p r sum e h = grind
+
+below_zero : (p r sum : ℕ) → r ≡ sum → r < p → r ≡ sum % p
+below_zero p r sum e h = grind
+
+-- The sum's low bits, and the difference's: taking away is adding the other number turned over, and one.
+pub number-add : (a b : List Bool) → length a ≡ length b → number (ripple false a b) ≡ (number a + number b) % 2 ^ length a
+number-add a b e = last (length a) (number (ripple false a b)) (last_carry false a b) _ (number-ripple false a b e ∙ omega)
+    (subst (λ n. number (ripple false a b) < 2 ^ n) (length-ripple false a b e) (number_fits (ripple false a b)))
+  where
+    last : (w r : ℕ) (c : Bool) (sum : ℕ) → r + bit c * 2 ^ w ≡ sum → r < 2 ^ w → r ≡ sum % 2 ^ w
+    last w r true sum e h = below (2 ^ w) r sum omega h
+    last w r false sum e h = below_zero (2 ^ w) r sum omega h

@@ -1,7 +1,7 @@
 -- What was true of a circuit stays true as it grows.
 
 from Circuits.Circuit use
-    Allows, Circuit, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, sets, times_set, memory, register, signal_bits
+    Allows, Circuit, Fits, Follows, Holds, IsMemory, IsRegister, Item, Moves, Settled, Sound, Starts, item_bits, sets, times_set, memory, register, signal_bits
 from Circuits.Expr use
     Expr, Moment, choose, invert, join, literal, math, read, shift, signal, slice, test
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌<◌, ◌≤◌
@@ -65,6 +65,7 @@ bits_stay c more i {bits} e = go (get_elem? c i) refl e
     go (some x) is e = ap item_bits (stays_at c more i is) ∙ e
 
 pub fits_stay : (c more : Circuit) (e : Expr) → Fits c e → Fits (c ++ more) e
+unfolding IsMemory
 fits_stay c more (signal _ i) f = bits_stay c more i f
 fits_stay _ _ (literal _ _) f = f
 fits_stay c more (read _ i a) (f, name_at) = (fits_stay c more a f, (name_at.0, stays_at c more i name_at.1))
@@ -92,6 +93,10 @@ still_signal {old} {i = i} {bits = bits} (more, is) at = subst (λ c. signal_bit
 pub still_register : {old new : Circuit} {i bits : ℕ} → Extends old new → IsRegister old i bits → IsRegister new i bits
 unfolding IsRegister
 still_register {i = i} more (name, first, at) = (name, first, still_at i more at)
+
+pub still_memory : {old new : Circuit} {i bits places : ℕ} → Extends old new → IsMemory old i bits places → IsMemory new i bits places
+unfolding IsMemory
+still_memory {i = i} more (name, at) = (name, still_at i more at)
 
 -- A clock of the longer circuit is one of the shorter.
 pub still_follows : {old new : Circuit} {now next : Moment} → Extends old new → Follows new now next → Follows old now next
@@ -125,6 +130,10 @@ grows _ item = ([ item ], refl)
 pub last_register : (c : Circuit) (name : List ℕ) (bits : ℕ) (first : Option ℕ) → IsRegister (c ++ [ register name bits first ]) (length c) bits
 unfolding IsRegister
 last_register c name bits first = (name, first, at_end c _)
+
+pub last_memory : (c : Circuit) (name : List ℕ) (bits places : ℕ) → IsMemory (c ++ [ memory name bits places ]) (length c) bits places
+unfolding IsMemory
+last_memory c name bits places = (name, at_end c _)
 
 pub last_starts : (c : Circuit) (name : List ℕ) (bits first : ℕ) {now : Moment}
     → Starts (c ++ [ register name bits (some first) ]) now → now.value (length c) ≡ first

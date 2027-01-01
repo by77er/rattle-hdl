@@ -3,7 +3,7 @@
 
 from Circuits.Bounds use at_or_not, meaning_fits, signal_fits, value_fits
 from Circuits.Circuit use
-    Allows, Circuit, Complete, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, drive, input,
+    IsMemory, Allows, Circuit, Complete, Fits, Follows, Holds, IsRegister, Item, Moves, Settled, Sound, Starts, drive, input,
     item_bits, keeps, memory, output, register, sets, signal_bits, times_set, wire, write
 from Circuits.Expr use
     Expr, Moment, choose, compute, holds, invert, join, literal, math, meaning, moved, read, shift, signal, slice, test, width
@@ -239,7 +239,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
 
   writes : (j m : ℕ) (enable address value : Expr) → get_elem? c j ≡ some (write m enable address value) → (p : ℕ)
       → (after c now outside).word m p ≡ cond (eqb (meaning now enable) 1 && eqb p (meaning now address)) (meaning now value) (now.word m p)
-  unfolding Complete
+  unfolding Complete IsMemory
   writes j m enable address value at p =
     let (_, _, _, _, (_, there)) = sound j _ at in
     let (before, _, w) = decides c j m _ now outside at (eqb_same m) (complete m _ (at_whole c j m there) refl) in
@@ -247,7 +247,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
 
   -- What keeps nothing is set by nothing.
   free : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → keeps item ≡ false → times_set c i ≡ 0
-  unfolding IsRegister
+  unfolding IsRegister IsMemory
   free i item at no_keeper = go (times_set c i) refl
     where
       by : (j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → times_set c i ≡ 0
@@ -272,7 +272,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
   words_fit m at p = settled_now m _ at p
 
   given_after : Given c outside → Given c (after c now outside)
-  unfolding Given Complete IsRegister
+  unfolding Given Complete IsRegister IsMemory
   given_after given i (input _ bits) at _ =
     subst (λ v. v < 2 ^ bits) (sym (untouched c i now outside (free i _ at refl)).0) (given i _ at refl)
   given_after _ i (register n bits first) at _ =
@@ -301,14 +301,14 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
     where
       by : (p j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → (after c now outside).word i p < 2 ^ bits
       by p j (write m enable address value) at' is =
-        let (_, _, fits, _, (_, there)) = sound j _ at' in
+        let (_, _, fits, _, (called, there)) = sound j _ at' in
         let here : m ≡ i = grind only (is) in
         let size : width value ≡ bits = grind only (at_whole c j m there, here, at) in
         subst (λ k. (after c now outside).word k p < 2 ^ bits) here
           (subst (λ v. v < 2 ^ bits) (sym (writes j m enable address value at' p))
             (cond_less _ _ _ _
               (subst (λ k. meaning now value < 2 ^ k) size (value_fits c sound settled_now value (fits_whole c j value fits)))
-              (words_fit m (at_whole c j m there ∙ ap (λ k. some (memory _ k _)) size) p)))
+              (words_fit m (at_whole c j m there ∙ ap (λ k. some (memory called k (width address))) size) p)))
       by p j (drive r _) at' is =
         let (_, (_, _, there)) = sound j _ at' in
         absurd (grind only (at_whole c j r there, is, at))

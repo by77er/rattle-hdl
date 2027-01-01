@@ -78,6 +78,10 @@ item_bits _ = none
 abbrev pub signal_bits : Circuit → ℕ → Option ℕ
 signal_bits circuit i = item_bits (get_elem? circuit i)
 
+-- The circuit has a memory there, of 2 ^ places words.
+unfoldable pub IsMemory : Circuit → (index bits places : ℕ) → Type 0
+IsMemory circuit index bits places = (name : Name) × (get_elem? circuit index ≡ some (memory name bits places))
+
 -- A signal has at least one bit, and at most as many as every Verilog tool has to take.
 abbrev pub IsWidth : ℕ → Type 0
 IsWidth bits = (0 < bits) × (bits ≤ 65536)
@@ -87,8 +91,7 @@ IsWidth bits = (0 < bits) × (bits ≤ 65536)
 abbrev pub Fits : Circuit → Expr → Type 0
 Fits circuit (signal bits index) = signal_bits circuit index ≡ some bits
 Fits _ (literal bits value) = IsWidth bits × (value < 2 ^ bits)
-Fits circuit (read bits index address) =
-  Fits circuit address × ((name : Name) × (get_elem? circuit index ≡ some (memory name bits (width address))))
+Fits circuit (read bits index address) = Fits circuit address × IsMemory circuit index bits (width address)
 Fits circuit (invert a) = Fits circuit a
 Fits circuit (math _ a b) = Fits circuit a × Fits circuit b × (width a ≡ width b)
 Fits circuit (test _ a b) = Fits circuit a × Fits circuit b × (width a ≡ width b)
@@ -115,7 +118,7 @@ Allows circuit (drive index expr) =
   Fits circuit expr × IsRegister circuit index (width expr)
 Allows circuit (write index enable address value) =
   Fits circuit enable × Fits circuit address × Fits circuit value × (width enable ≡ 1)
-  × ((name : Name) × (get_elem? circuit index ≡ some (memory name (width value) (width address))))
+  × IsMemory circuit index (width value) (width address)
 
 -- A sound circuit is one that was built by adding only what is allowed.
 abbrev pub Sound : Circuit → Type 0

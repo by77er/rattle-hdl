@@ -1,7 +1,7 @@
 -- Every value fits into its bits: in a sound circuit nothing overflows unseen.
 
 from Circuits.Circuit use
-    Allows, Circuit, Fits, Follows, IsWidth, Item, Settled, Sound, input, item_bits, memory, output, register, signal_bits, wire,
+    IsMemory, Allows, Circuit, Fits, Follows, IsWidth, Item, Settled, Sound, input, item_bits, memory, output, register, signal_bits, wire,
     write, drive
 from Circuits.Expr use
     Expr, Math, Moment, Shift, Test, add, both, choose, compute, differ, either, equal, holds, invert, join, left, less,
@@ -59,6 +59,7 @@ mod _ (c : Circuit) (now : Moment)
     (words : (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → (at : ℕ) → now.word i at < 2 ^ bits)
     where
   pub meaning_fits : (e : Expr) → Fits c e → meaning now e < 2 ^ width e
+  unfolding IsMemory
   meaning_fits (signal bits i) f = signals i bits f
   meaning_fits (literal _ _) f = f.1
   meaning_fits (read bits i a) (_, name_at) = words i bits (width a) name_at.0 name_at.1 (meaning now a)
@@ -125,6 +126,7 @@ value_fits c {now} sound follows = meaning_fits c now (signal_fits c sound follo
 mod _ (c : Circuit) (signals : (i bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits)
     (words : (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → IsWidth bits) where
   width_of : (e : Expr) → Fits c e → IsWidth (width e)
+  unfolding IsMemory
   width_of (signal bits i) f = signals i bits f
   width_of (literal _ _) f = f.0
   width_of (read bits i a) (_, name_at) = words i bits (width a) name_at.0 name_at.1

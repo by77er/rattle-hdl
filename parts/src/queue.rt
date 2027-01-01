@@ -1,0 +1,88 @@
+//! A queue of any width and depth.
+
+use hdl::circuit::{Circuit, Memory, Next, Port, Signal};
+use hdl::expr::{Expr, and, equal, join, less, lit, minus, mux, not, plus, slice};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+
+/// The signals of a queue. Contracts see what it holds as the list `specs.contents`.
+#[derive(Clone, Copy)]
+pub struct Queue {
+    /// 1 if it can take one more.
+    pub ready: Signal,
+    /// 1 if it holds something.
+    pub valid: Signal,
+    /// The oldest of what it holds.
+    pub data: Signal,
+    pub front: Signal,
+    pub count: Signal,
+    pub memory: Memory,
+}
+
+/// What a queue still lacks: what goes in, and when its oldest goes out.
+pub struct Ends {
+    pub front: Next,
+    pub count: Next,
+    pub port: Port,
+}
+
+/// A queue that holds up to `depth` words, in a memory of 2^places.
+pub fn queue(circuit: &mut Circuit, name: &str, bits: u32, places: u32, depth: u64) -> (Queue, Ends)
+    requires { logic.IsWidth bits × 0 < places × places ≤ 32 × 0 < depth × depth ≤ 2 ^ places }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures has { specs.HasQueue circuit.new result.0 bits places }
+    ensures lacks { specs.LacksEnds circuit.new result.0 result.1 bits places }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        specs.QueueKeeps result.0 depth now × specs.contents result.0 now ≡ []
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now → specs.QueueKeeps result.0 depth now →
+        (now.value result.0.ready.index ≡ cond (ltb (length (specs.contents result.0 now)) depth) 1 0)
+        × (now.value result.0.valid.index ≡ cond (eqb (length (specs.contents result.0 now)) 0) 0 1)
+        × ((x : ℕ) (rest : List ℕ) → specs.contents result.0 now ≡ x ∷ rest → now.value result.0.data.index ≡ x)
+    }
+{
+    let (front, front_next) = circuit.register(name, places, Some(0));
+    let (count, count_next) = circuit.register(name, places + 1, Some(0));
+    let (memory, port) = circuit.memory(name, bits, places);
+    let ready = circuit.wire("ready", less(count.get(), lit(places + 1, depth)));
+    let valid = circuit.wire("valid", not(equal(count.get(), lit(places + 1, 0))));
+    let data = circuit.wire("data", memory.at(front.get()));
+    (
+        Queue { ready, valid, data, front, count, memory },
+        Ends { front: front_next, count: count_next, port },
+    )
+}
+
+/// Says what goes in, when `push` is 1 and the queue is ready, and that its oldest goes out, when `pop` is 1 and the
+/// queue holds something.
+pub fn connect(circuit: &mut Circuit, queue: Queue, ends: Ends, push: Expr, value: Expr, pop: Expr)
+    requires has { specs.HasQueue circuit.old queue (expr.width value) queue.memory.places }
+    requires lacks { specs.LacksEnds circuit.old queue ends (expr.width value) queue.memory.places }
+    requires push { logic.Fits circuit.old push × expr.width push ≡ 1 }
+    requires value { logic.Fits circuit.old value }
+    requires pop { logic.Fits circuit.old pop × expr.width pop ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures moves {
+        (now next : expr.Moment) (depth : ℕ) → logic.Follows circuit.new now next →
+        depth ≤ 2 ^ queue.memory.places →
+        now.value queue.ready.index ≡ cond (ltb (length (specs.contents queue now)) depth) 1 0 →
+        now.value queue.valid.index ≡ cond (eqb (length (specs.contents queue now)) 0) 0 1 →
+        specs.QueueKeeps queue depth now →
+        specs.QueueKeeps queue depth next
+        × specs.contents queue next ≡ specs.queue_step depth (specs.contents queue now)
+            (expr.meaning now push) (expr.meaning now value) (expr.meaning now pop)
+    }
+{
+    let places = queue.memory.places;
+    let gives = circuit.wire("push", and(push, queue.ready.get()));
+    let takes = circuit.wire("pop", and(pop, queue.valid.get()));
+    let back = circuit.wire("back", plus(queue.front.get(), slice(queue.count.get(), 0, places)));
+    circuit.write(ends.port, gives.get(), back.get(), value);
+    circuit.drive(ends.front, plus(queue.front.get(), mux(takes.get(), lit(places, 1), lit(places, 0))));
+    let less_one = minus(queue.count.get(), mux(takes.get(), lit(places + 1, 1), lit(places + 1, 0)));
+    circuit.drive(ends.count, plus(less_one, mux(gives.get(), lit(places + 1, 1), lit(places + 1, 0))));
+}

@@ -53,6 +53,30 @@ pub struct Next {
     pub index: usize,
 }
 
+/// A memory of 2^places words.
+#[derive(Clone, Copy)]
+pub struct Memory {
+    pub bits: u32,
+    pub places: u32,
+    pub index: usize,
+}
+
+impl Memory {
+    /// The expression that reads the word at an address, in the same clock.
+    pub fn at(self, address: Expr) -> Expr
+        ensures { result ≡ expr.read self.bits self.index address }
+    {
+        Expr::Read(self.bits, self.index, Box::new(address))
+    }
+}
+
+/// What a memory still lacks: what is written to it. It can't be dropped, as a register's `Next` can't.
+pub struct Port {
+    pub bits: u32,
+    pub places: u32,
+    pub index: usize,
+}
+
 #[derive(Drop)]
 #[total]
 pub struct Circuit {
@@ -137,5 +161,38 @@ impl Circuit {
     {
         let Next { bits: _, index } = next;
         self.items.push(Item::Drive(index, value));
+    }
+
+    /// Adds a memory of 2^places words, which hold anything at the start.
+    pub fn memory(&mut self, name: &str, bits: u32, places: u32) -> (Memory, Port)
+        requires { logic.IsWidth bits × 0 < places × places ≤ 32 }
+        ensures { self.new ≡ self.old ++ [ logic.memory name.now bits places ] }
+        ensures grows { Extends self.old self.new }
+        ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) × (result.0.places ≡ places) }
+        ensures port { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) × (result.1.places ≡ places) }
+        ensures has { logic.IsMemory self.new result.0.index bits places }
+    {
+        let index = self.items.len();
+        self.items.push(Item::Memory(String::from(name), bits, places));
+        (Memory { bits, places, index }, Port { bits, places, index })
+    }
+
+    /// At the end of each clock in which `enable` is 1, the word at `address` becomes `value`.
+    pub fn write(&mut self, port: Port, enable: Expr, address: Expr, value: Expr)
+        requires fits { logic.Fits self.old enable × logic.Fits self.old address × logic.Fits self.old value }
+        requires bit { expr.width enable ≡ 1 }
+        requires has { logic.IsMemory self.old port.index (expr.width value) (expr.width address) }
+        ensures { self.new ≡ self.old ++ [ logic.write port.index enable address value ] }
+        ensures grows { Extends self.old self.new }
+        ensures moves {
+            (now next : expr.Moment) → logic.Follows self.new now next → (place : ℕ) →
+            next.word port.index place ≡
+                cond (eqb (expr.meaning now enable) 1 && eqb place (expr.meaning now address))
+                    (expr.meaning now value)
+                    (now.word port.index place)
+        }
+    {
+        let Port { bits: _, places: _, index } = port;
+        self.items.push(Item::Write(index, enable, address, value));
     }
 }

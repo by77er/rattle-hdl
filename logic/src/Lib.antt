@@ -5,6 +5,9 @@ pub mod Circuit
 pub mod Growth
 pub mod Bounds
 pub mod Runs
+pub mod Ring
+pub mod Bits
+pub mod Gates
 pub mod Text
 pub mod Verilog
 pub mod Written

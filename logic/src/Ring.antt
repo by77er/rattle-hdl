@@ -1,0 +1,62 @@
+-- A list that is kept in a ring: n places of a memory of some size, from one place on, and round its end.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+abbrev pub ring : (word : ℕ → ℕ) → (size front n : ℕ) → List ℕ
+ring _ _ _ zero = []
+ring word size front (suc n) = word front ∷ ring word size ((front + 1) % size) n
+
+pub length-ring : (word : ℕ → ℕ) (size front n : ℕ) → length (ring word size front n) ≡ n
+length-ring _ _ _ zero = refl
+length-ring word size front (suc n) = ap suc (length-ring word size ((front + 1) % size) n)
+
+-- Going round: one step is one more, or back to 0.
+round : (size a : ℕ) → a < size → ((a + 1 < size) × ((a + 1) % size ≡ a + 1)) ⊎ ((a + 1 ≡ size) × ((a + 1) % size ≡ 0))
+round size a h = grind
+
+small_mod : (size a : ℕ) → a < size → a % size ≡ a
+small_mod size a h = grind
+
+wrap_mod : (size a : ℕ) → size ≤ a → a < size + size → a % size ≡ a - size
+wrap_mod size a h k = grind
+
+step_mod : (size front n : ℕ) → front < size → n < size → ((front + 1) % size + n) % size ≡ (front + suc n) % size
+step_mod size front n h k = elim (round size front h) [
+  | inl (_, is) ↦ rw is (ap (λ x. x % size) omega)
+  | inr (last, is) ↦ rw is (ap (λ x. x % size) omega ∙ small_mod size n k ∙ sym (wrap_mod size (front + suc n) omega omega ∙ omega))
+]
+
+not_round : (size front n : ℕ) → front < size → suc n < size → front ≢ (front + suc n) % size
+not_round size front n h k e = elim cases [
+  | inl low ↦ absurd (omega (e ∙ small_mod size (front + suc n) low))
+  | inr high ↦ absurd (omega (e ∙ wrap_mod size (front + suc n) high omega))
+]
+  where
+    cases : (front + suc n < size) ⊎ (size ≤ front + suc n)
+    cases = omega
+
+pub within : (size front n : ℕ) → 0 < size → (front + n) % size < size
+within size front n h = grind
+
+-- Another word at the place after the last one is one more at the end.
+pub ring-push : (old new : ℕ → ℕ) (size front n value : ℕ) → front < size → n < size
+    → ((p : ℕ) → p ≢ (front + n) % size → new p ≡ old p) → new ((front + n) % size) ≡ value
+    → ring new size front (suc n) ≡ ring old size front n ++ [ value ]
+ring-push old new size front zero value h _ _ is =
+  ap (λ v. [ v ]) (ap new (sym (small_mod size front h) ∙ ap (λ x. x % size) omega) ∙ is)
+ring-push old new size front (suc n) value h k same is =
+  let place = step_mod size front n h omega in
+  let apart : front ≢ (front + suc n) % size = not_round size front n h k in
+  rw (same front apart)
+    (ap (λ r. old front ∷ r)
+      (ring-push old new size ((front + 1) % size) n value (within size front 1 omega) omega
+        (λ p other. same p (λ e. other (e ∙ sym place))) (ap new place ∙ is)))
+
+-- Words elsewhere don't matter.
+pub ring-same : (old new : ℕ → ℕ) (size front n : ℕ) → ((p : ℕ) → new p ≡ old p) → ring new size front n ≡ ring old size front n
+ring-same _ _ _ _ zero _ = refl
+ring-same old new size front (suc n) same = rw (same front) (ap (λ r. old front ∷ r) (ring-same old new size ((front + 1) % size) n same))
