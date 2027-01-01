@@ -3,19 +3,20 @@
 from Circuits.Circuit use Circuit, Follows, IsMemory, IsMemoryOn, IsRegisterOn, Settled, signal_bits
 from Circuits.Growth use Extends, still_memory, still_register_on, still_signal
 from Circuits.Expr use Moment, meaning
+from Circuits.Time use always
 use Circuits.Risc as Risc
 from Circuits.Risc use State, address_from, alt, arith, step, step_on, taken, touches, value_of, funct3, imm_b, imm_i, imm_j, imm_s, imm_u, loaded, next_from,
     opcode, put, rd, result_from, rs1, rs2, store_strobe, store_value, writes, op_auipc, op_branch, op_imm, op_jal, op_jalr, op_load, op_lui,
     op_reg, op_store, and_left, and_right, next_straight, taken, not_true, rd_not_zero, and_right_false, and_or_false,
     or_left_false, or_right_false, and_right_true, bit_test, cond_swap, stores, when_store_at,
     address_of, store_value, result_of, writes_rd, eqb-flip, loaded
-from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Next, circuit-Signal
 from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields, pipeline-Access, pipeline-AccessEnds, pipeline-Carried, pipeline-CarriedEnds,
     pipeline-Back, pipeline-BackEnds, pipeline-Deep, pipeline-DeepEnds, pipeline-Front,
     pipeline-FrontEnds, pipeline-Fetched, pipeline-FetchedEnds, pipeline-Issued, pipeline-IssuedEnds, pipeline-Wires
 from native.Bool use eqb, eqb-eq-true_iff
-from native.Nat use mod-eq_of_lt
+from native.Nat use mod-eq_of_lt, add-suc, add-zero
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, some
 from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
@@ -1523,6 +1524,35 @@ deep_holds_start now d places starts regs = record
     ; place = λ gone. rw (starts.fetched, starts.issued, starts.accessing) refl
     }
   }
+
+-- ---- The core over a whole run ---------------------------------------------------------------------------------
+
+-- A clock later, said as the library's `Run` says it.
+pub one_more : (t : ℕ) → t + 1 ≡ suc t
+one_more t = add-suc t 0 ∙ ap suc (add-zero t)
+
+-- Given the invariant at the start and a clock that keeps it, the invariant is there at every clock of the run.
+pub deep_always : (moments : ℕ → Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds (moments 0) d places
+    → ((t : ℕ) → DeepFits (moments t) d places)
+    → ((t : ℕ) → DeepStep (moments t) (moments (t + 1)) d places)
+    → (t : ℕ) → DeepHolds (moments t) d places
+deep_always moments d places first fits steps =
+  always (λ t. DeepHolds (moments t) d places) first
+    (λ t holds.
+      rw (one_more t) at (deep_runs (moments t) (moments (t + 1)) d places holds (fits t) (steps t)).holds)
+
+-- And so every clock of the run moves the machine on by the instruction the memory stage was holding. This is the
+-- retirement theorem over a run rather than over one clock: nothing is assumed of the core's state at any clock, only
+-- that the memory is big enough for what each clock asks of it.
+pub deep_run : (moments : ℕ → Moment) (d : pipeline-Deep) (places : ℕ)
+    → DeepHolds (moments 0) d places
+    → ((t : ℕ) → DeepFits (moments t) d places)
+    → ((t : ℕ) → DeepStep (moments t) (moments (t + 1)) d places)
+    → (t : ℕ) → DeepRuns (moments t) (moments (t + 1)) d places
+deep_run moments d places first fits steps t =
+  deep_runs (moments t) (moments (t + 1)) d places
+    (deep_always moments d places first fits steps t) (fits t) (steps t)
 
 -- ---- That every instruction fetched is worked out, and soon ----------------------------------------------------
 

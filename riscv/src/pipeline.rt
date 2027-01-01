@@ -20,6 +20,7 @@ ghost { from native.List use get_or };
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Rattle.riscv.specs as specs };
+ghost { use Circuits.Time as time };
 ghost { use Circuits.Risc as risc };
 ghost { from Circuits.Growth use Extends };
 
@@ -1847,6 +1848,16 @@ pub fn deep(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> Deep
         (now : expr.Moment) → logic.Made circuit.new now →
         ((place : ℕ) → now.word result.ram.index place ≡ get_or program place 0)
         × ((place : ℕ) → now.word result.regs.index place ≡ 0)
+    }
+    /// The whole of it, over a whole run: on every clock the machine moves on by the instruction the memory stage was
+    /// holding, and the core is left holding the next one. Nothing is asked of the core's own state at any clock --
+    /// the invariant is proved at the first and carried by each -- only that the memory is big enough for what each
+    /// clock asks of it.
+    ensures over_a_run {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments →
+        logic.Made circuit.new (moments 0) →
+        ((t : ℕ) → specs.DeepFits (moments t) result places) →
+        (t : ℕ) → specs.DeepRuns (moments t) (moments (t + 1)) result places
     }
     /// The invariant holds as soon as the core is let go, so `runs` below applies from the first clock onwards and
     /// carries itself from there: nothing is in flight, the registers read out as zeros, and the core is fetching
