@@ -280,7 +280,8 @@ file, which is kept as the work goes, not written up at the end.
   the proof. A pipelined core that passes both with the proof half written is worth more than a finished proof of
   something never run. If the theorem starts to look like it will eat everything else, say so early.
 - Report when it runs a program, when riscv-formal passes on it, and when it is known whether the retirement theorem is
-  days or weeks.
+  days or weeks. All three were reported: it runs, riscv-formal agrees, and the theorem was a day once the invariant's
+  shape was settled, against the weeks guessed below.
 
 **Where the deeper core stands.** `riscv/src/pipeline.rt` holds it: the state, what each stage works out, and what the
 clock's edge does to it, ending in `deep`, which hands back a circuit. `examples/deep` runs one of the official
@@ -336,6 +337,10 @@ two-stage core's `before now b = machine regs ram pc` a one-liner. Three ways ou
   model and survive a stall, a flush and a bubble in every combination. Start from the invariant's statement, not from
   the proof, and write it in `riscv/specs/Lib.antt` beside `Runs` so that the two cores' theorems can be read side by
   side.
+  That last sentence was the useful half and the estimate was wrong: with the invariant stated first, and split into
+  what the core has right of the words and what it has right of the place, the whole theorem took a day. The advice
+  stands, the arithmetic does not, and the reason it was wrong is worth more than the number was -- nearly all of the
+  work is in the invariant's shape, and once the shape is right the clauses fall out of the same few lemmas.
 
 **Where the retirement theorem stands: it is proved, for one clock, from reset.** The second way out was taken -- the
 hardware is untouched and the pending register write is carried in the abstraction. `riscv/specs/Lib.antt` holds the
@@ -620,7 +625,8 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   prediction would have been, because the mistake is the finding: nothing in the riscv crate pointed at `Time`, the
   two-stage core's theorem stops at one clock and so gave no hint that runs were sayable, and a file of notes written
   while working is exactly where such a claim goes unchecked. What is missing is not a facility but a way to find
-  one -- a library of proofs wants an index of what can be said, not only of what is defined.
+  one -- a library of proofs wants an index of what can be said, not only of what is defined. The riscv crate now
+  imports `Circuits.Time`, so the next person to look will at least find it from here.
 - **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
   means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
   promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the
@@ -628,7 +634,19 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   wire has to say what it is. The two kinds of checking ask different things of the same hardware, and the gap between
   them is most of what writing this core cost -- twenty-seven clauses that riscv-formal never needed. Anyone choosing
   between a solver and a proof for a piece of hardware should know that before starting, and nothing in this library
-  says it.
+  says it. It is no longer true of this core, which now says what every wire means; the entry below on stating a
+  clause against the specification is how those twenty-seven were got, and between them the two entries are the cost
+  of the change and the way to pay it.
+- **A fact that one clock makes structural becomes an invariant over registers in five, and nothing warns you which
+  facts those are.** In the two-stage core `rd` and `writes` come off the one instruction word in the same clock, so
+  "a stage that writes never names x0" is true by construction and needs no saying. In the deeper core they are two
+  registers, and from a state where one holds 0 and the other 1 the core writes x0 and forwards it. riscv-formal found
+  it by starting the core where it liked; the proof met the same thing from the other side, where `no_load_use` -- the
+  interlock's own promise -- has to be re-established across each edge from the stall's condition, because carrying it
+  would assume exactly what the clock is supposed to establish. Both halves are the same lesson: deepening a pipeline
+  turns facts that were structural into obligations, and the list of which facts those are is not written anywhere. A
+  library that knew which of a contract's clauses were true by construction could say when a change had made them
+  claims instead.
 - **This library says what a circuit does from its own reset; every tool around it has an opinion about what is true
   before that, and they do not agree.** Four times in this work the cost was a disagreement about the starting state,
   never about the circuit:
