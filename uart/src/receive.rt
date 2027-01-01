@@ -1,0 +1,94 @@
+//! The receiver.
+
+use hdl::circuit::{Circuit, Signal};
+use hdl::expr::{Expr, and, equal, join, less, lit, minus, mux, not, slice};
+use parts::size::bits_for;
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { from Circuits.Growth use Extends };
+
+/// The signals of a receiver.
+#[derive(Clone, Copy)]
+pub struct Receiver {
+    /// 1 on the clock at which it has heard a word.
+    pub valid: Signal,
+    /// The word, on that clock.
+    pub word: Signal,
+    /// 1 on the clock at which the line is at 0 where a word should end.
+    pub broken: Signal,
+    /// How many times it still looks at the line for this word, 0 when it waits for one.
+    pub left: Signal,
+    /// How many clocks until the next time.
+    pub ticks: Signal,
+    /// The last levels that it saw, the newest highest.
+    pub seen: Signal,
+    /// The line's level on the clock before.
+    pub last: Signal,
+}
+
+/// Hears words of `bits` bits. It waits for the line to fall, looks at it `half` clocks later, and gives the word up if
+/// the line is at 1 again, and looks at it after each `period` from then on.
+///
+/// The line is to be in step with the circuit's clock: `parts::sync::synchronised` sees to that.
+pub fn receiver(circuit: &mut Circuit, bits: u32, period: u64, half: u64, line: Expr) -> Receiver
+    requires bits { 0 < bits × bits ≤ 32 }
+    requires period { 0 < half × half ≤ period }
+    requires line { logic.Fits circuit.old line × expr.width line ≡ 1 }
+    ensures grows { Extends circuit.old circuit.new }
+    ensures at {
+        logic.signal_bits circuit.new result.valid.index ≡ Some 1 × result.valid.bits ≡ 1
+        × logic.signal_bits circuit.new result.word.index ≡ Some bits × result.word.bits ≡ bits
+        × logic.signal_bits circuit.new result.broken.index ≡ Some 1 × result.broken.bits ≡ 1
+    }
+    ensures starts {
+        (now : expr.Moment) → logic.Starts circuit.new now →
+        (now.value result.left.index ≡ 0) × (now.value result.last.index ≡ 1)
+    }
+    ensures shows {
+        (now : expr.Moment) → logic.Settled circuit.new now →
+        (now.value result.valid.index ≡ cond (specs.hears result now (expr.meaning now line)) 1 0)
+        × (now.value result.broken.index ≡ cond (specs.breaks result now (expr.meaning now line)) 1 0)
+        × (now.value result.word.index ≡ (now.value result.seen.index / 2) % 2 ^ bits)
+    }
+    ensures moves {
+        (now next : expr.Moment) → logic.Follows circuit.new now next →
+        specs.Listens period half bits result now next (expr.meaning now line)
+    }
+{
+    let all = bits as u64 + 2;
+    let count = bits_for(all);
+    let time = bits_for(period);
+    let (left, left_next) = circuit.register("left", count, Some(0));
+    let (ticks, ticks_next) = circuit.register("ticks", time, Some(0));
+    let (seen, seen_next) = circuit.register("seen", bits + 1, None);
+    let (last, last_next) = circuit.register("last", 1, Some(1));
+    let level = circuit.wire("level", line);
+    let idle = circuit.wire("idle", equal(left.get(), lit(count, 0)));
+    let look = circuit.wire("look", equal(ticks.get(), lit(time, 0)));
+    let falls = circuit.wire("falls", less(level.get(), last.get()));
+    let gives_up = circuit.wire("gives_up", and(equal(left.get(), lit(count, all)), level.get()));
+    let ends = circuit.wire("ends", and(equal(left.get(), lit(count, 1)), look.get()));
+    let valid = circuit.wire("valid", and(ends.get(), level.get()));
+    let broken = circuit.wire("broken", and(ends.get(), not(level.get())));
+    let word = circuit.wire("word", slice(seen.get(), 1, bits));
+    circuit.drive(
+        left_next,
+        mux(
+            idle.get(),
+            mux(falls.get(), lit(count, all), lit(count, 0)),
+            mux(look.get(), mux(gives_up.get(), lit(count, 0), minus(left.get(), lit(count, 1))), left.get()),
+        ),
+    );
+    circuit.drive(
+        ticks_next,
+        mux(
+            idle.get(),
+            lit(time, half - 1),
+            mux(look.get(), lit(time, period - 1), minus(ticks.get(), lit(time, 1))),
+        ),
+    );
+    circuit.drive(seen_next, mux(look.get(), join(level.get(), slice(seen.get(), 1, bits)), seen.get()));
+    circuit.drive(last_next, level.get());
+    Receiver { valid, word, broken, left, ticks, seen, last }
+}

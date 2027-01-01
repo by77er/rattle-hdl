@@ -1,13 +1,13 @@
 -- What the circuits' expressions give, in the words of the sender and the receiver.
 
 from Circuits.Plain use down, either_bit, is_one
-from Prim.Native.Nat use bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Serial.Line use digits, repeat
 from Serial.Send use level, next_ahead
 from Serial.Sender use Offers, SenderKeeps, ahead_of, clock, line_is
-from native.Bool use eqb
+from native.Bool use eqb, ltb
 from native.List use length
-from std.Bool use cond, false, true, ◌||◌
+from std.Bool use Bool, cond, false, true, ◌&&◌, ◌||◌
 from std.List use List, [], ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -70,3 +70,88 @@ sender_shows period bits left ticks shift keeps idle_is line_is' =
     none : (left : ℕ) → eqb left 0 ≡ eqb (length (ahead_of period bits left ticks shift)) 0
     none zero = refl
     none (suc n) = grind
+
+-- ---- The receiver
+
+fallen : (level last : ℕ) → level < 2 → last < 2 → ltb level last ≡ (eqb last 1 && eqb level 0)
+fallen zero zero h k = refl
+fallen zero (suc zero) h k = refl
+fallen (suc zero) zero h k = refl
+fallen (suc zero) (suc zero) h k = refl
+fallen (suc (suc _)) _ h k = absurd omega
+fallen _ (suc (suc _)) h k = absurd omega
+
+-- A bit and a one-bit signal.
+with_bit : (a : Bool) (b : ℕ) → b < 2 → bit_and (cond a 1 0) b ≡ cond (a && eqb b 1) 1 0
+with_bit true zero h = refl
+with_bit false zero h = refl
+with_bit true (suc zero) h = refl
+with_bit false (suc zero) h = refl
+with_bit _ (suc (suc _)) h = absurd omega
+
+pub receiver_clock : (period half bits count time : ℕ) (line left ticks seen last : ℕ) {level idle look falls gives_up left' ticks' seen' last' : ℕ}
+  → line < 2 → last < 2 → left < 2 ^ count → ticks < 2 ^ time
+  → level ≡ line → idle ≡ cond (eqb left 0) 1 0 → look ≡ cond (eqb ticks 0) 1 0 → falls ≡ cond (ltb level last) 1 0
+  → gives_up ≡ bit_and (cond (eqb left (bits + 2)) 1 0) level
+  → left' ≡ cond (eqb idle 1) (cond (eqb falls 1) (bits + 2) 0)
+      (cond (eqb look 1) (cond (eqb gives_up 1) 0 ((left + (2 ^ count - 1)) % 2 ^ count)) left)
+  → ticks' ≡ cond (eqb idle 1) (half - 1) (cond (eqb look 1) (period - 1) ((ticks + (2 ^ time - 1)) % 2 ^ time))
+  → seen' ≡ cond (eqb look 1) (level * 2 ^ bits + (seen / 2 ^ 1) % 2 ^ bits) seen
+  → last' ≡ level
+  → (left' ≡ cond (eqb left 0) (cond (eqb last 1 && eqb line 0) (suc (suc bits)) 0)
+      (cond (eqb ticks 0) (cond (eqb left (suc (suc bits)) && eqb line 1) 0 (left - 1)) left))
+    × (ticks' ≡ cond (eqb left 0) (half - 1) (cond (eqb ticks 0) (period - 1) (ticks - 1)))
+    × (seen' ≡ cond (eqb ticks 0) (line * 2 ^ bits + (seen / 2) % 2 ^ bits) seen)
+    × (last' ≡ line)
+receiver_clock period half bits count time line left ticks seen last bit bit' small small' level_is idle_is look_is falls_is up_is l t s p =
+  (l ∙ rw (idle_is, look_is, falls_is, up_is, level_is, with_bit (eqb left (bits + 2)) line bit, fallen line last bit bit',
+        is_one (eqb left 0), is_one (eqb ticks 0), is_one (eqb last 1 && eqb line 0), is_one (eqb left (bits + 2) && eqb line 1), two) (left_next left refl),
+   t ∙ rw (idle_is, look_is, is_one (eqb left 0), is_one (eqb ticks 0)) (ticks_next ticks refl),
+   s ∙ rw (look_is, level_is, is_one (eqb ticks 0)) refl,
+   p ∙ level_is)
+  where
+    two : bits + 2 ≡ suc (suc bits)
+    two = omega
+    left_next : (n : ℕ) → n ≡ left →
+      cond (eqb n 0) (cond (eqb last 1 && eqb line 0) (suc (suc bits)) 0)
+        (cond (eqb ticks 0) (cond (eqb n (suc (suc bits)) && eqb line 1) 0 ((n + (2 ^ count - 1)) % 2 ^ count)) n)
+      ≡ cond (eqb n 0) (cond (eqb last 1 && eqb line 0) (suc (suc bits)) 0)
+        (cond (eqb ticks 0) (cond (eqb n (suc (suc bits)) && eqb line 1) 0 (n - 1)) n)
+    left_next zero is = refl
+    left_next (suc n) is = rw (down (suc n) (2 ^ count) omega omega) refl
+    ticks_next : (n : ℕ) → n ≡ ticks → cond (eqb left 0) (half - 1) (cond (eqb n 0) (period - 1) ((n + (2 ^ time - 1)) % 2 ^ time))
+      ≡ cond (eqb left 0) (half - 1) (cond (eqb n 0) (period - 1) (n - 1))
+    ticks_next zero is = refl
+    ticks_next (suc n) is = rw (down (suc n) (2 ^ time) omega omega) refl
+
+-- What it gives, and when.
+pub receiver_shows : (bits line left ticks seen : ℕ) {level look ends valid broken word : ℕ} → line < 2
+  → level ≡ line → look ≡ cond (eqb ticks 0) 1 0 → ends ≡ bit_and (cond (eqb left 1) 1 0) look
+  → valid ≡ bit_and ends level → broken ≡ bit_and ends (2 ^ 1 - 1 - level) → word ≡ (seen / 2 ^ 1) % 2 ^ bits
+  → (valid ≡ cond (eqb left 1 && (eqb ticks 0 && eqb line 1)) 1 0)
+    × (broken ≡ cond (eqb left 1 && (eqb ticks 0 && eqb line 0)) 1 0)
+    × (word ≡ (seen / 2) % 2 ^ bits)
+receiver_shows bits line left ticks seen bit level_is look_is ends_is v b w =
+  (v ∙ rw (ends_is, look_is, level_is) (good (eqb left 1) (eqb ticks 0) line bit),
+   b ∙ rw (ends_is, look_is, level_is) (bad (eqb left 1) (eqb ticks 0) line bit), w ∙ refl)
+  where
+    good : (a b : Bool) (n : ℕ) → n < 2 → bit_and (bit_and (cond a 1 0) (cond b 1 0)) n ≡ cond (a && (b && eqb n 1)) 1 0
+    good true true zero h = refl
+    good true true (suc zero) h = refl
+    good true false zero h = refl
+    good true false (suc zero) h = refl
+    good false true zero h = refl
+    good false true (suc zero) h = refl
+    good false false zero h = refl
+    good false false (suc zero) h = refl
+    good _ _ (suc (suc _)) h = absurd omega
+    bad : (a b : Bool) (n : ℕ) → n < 2 → bit_and (bit_and (cond a 1 0) (cond b 1 0)) (2 ^ 1 - 1 - n) ≡ cond (a && (b && eqb n 0)) 1 0
+    bad true true zero h = refl
+    bad true true (suc zero) h = refl
+    bad true false zero h = refl
+    bad true false (suc zero) h = refl
+    bad false true zero h = refl
+    bad false true (suc zero) h = refl
+    bad false false zero h = refl
+    bad false false (suc zero) h = refl
+    bad _ _ (suc (suc _)) h = absurd omega

@@ -1,8 +1,11 @@
 from Circuits.Expr use Moment
-from Prim.Native.Nat use ℕ
-from Rattle.uart.types use send-Sender
+from Prim.Native.Nat use ℕ, suc, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Rattle.uart.types use receive-Receiver, send-Sender
 use Serial.Sender as sender
+from native.Bool use eqb
+from std.Bool use Bool, cond, ◌&&◌
 from std.List use List
+from std.Path use ◌≡◌
 
 -- The levels of the line that are still to come of the word being sent.
 unfoldable pub ahead : (period bits : ℕ) → send-Sender → Moment → List ℕ
@@ -15,3 +18,26 @@ SenderKeeps period bits s now = sender.SenderKeeps period bits (now.value s.left
 -- What the sender is offered is the oldest of the words that wait.
 unfoldable pub Offers : (waiting : List ℕ) → (offers word : ℕ) → Type 0
 Offers = sender.Offers
+
+-- ---- The receiver
+
+-- It is the last look at a word, and the line is at 1, as it should be.
+abbrev pub hears : receive-Receiver → Moment → (line : ℕ) → Bool
+hears r now line = eqb (now.value r.left.index) 1 && (eqb (now.value r.ticks.index) 0 && eqb line 1)
+
+-- It is the last look at a word, and the line is at 0.
+abbrev pub breaks : receive-Receiver → Moment → (line : ℕ) → Bool
+breaks r now line = eqb (now.value r.left.index) 1 && (eqb (now.value r.ticks.index) 0 && eqb line 0)
+
+-- What one clock does to a receiver's registers.
+abbrev pub Listens : (period half bits : ℕ) → receive-Receiver → (now next : Moment) → (line : ℕ) → Type 0
+Listens period half bits r now next line =
+  let left = now.value r.left.index in
+  let ticks = now.value r.ticks.index in
+  let seen = now.value r.seen.index in
+  (next.value r.left.index ≡
+    cond (eqb left 0) (cond (eqb (now.value r.last.index) 1 && eqb line 0) (suc (suc bits)) 0)
+      (cond (eqb ticks 0) (cond (eqb left (suc (suc bits)) && eqb line 1) 0 (left - 1)) left))
+  × (next.value r.ticks.index ≡ cond (eqb left 0) (half - 1) (cond (eqb ticks 0) (period - 1) (ticks - 1)))
+  × (next.value r.seen.index ≡ cond (eqb ticks 0) (line * 2 ^ bits + (seen / 2) % 2 ^ bits) seen)
+  × (next.value r.last.index ≡ line)
