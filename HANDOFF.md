@@ -487,4 +487,25 @@ why the owner said yes to a second core: every place where something was reached
 to be said more clumsily than it should be, every proof that went through a case analysis that better primitives would have
 avoided. Nothing here is a complaint; each entry is a candidate for the library's next piece.
 
-- Nothing yet. The first entries will come from the five-stage core.
+- **A function that makes more than about six items loses its facts, and nothing says where the edge is.** The eleven
+  registers of a stage boundary in one function left every goal unproved, including `grows`, which is only a chain of
+  `extends_trans`; the same registers in two records of six and five went through at once. A function of seven wires
+  failed on the sixth wire's `Fits`; four went through. You find the edge by the goals failing, which means writing the
+  function twice. A note in the contract's own language — how many items a clause is expected to reach over — would turn
+  this from a guess into a rule.
+- **The two-stage core's helpers could not be reused, because they take its state record.** `addressed`, `aligned`,
+  `stores`, `merged`, `valued`, `jumped` and `writing` are all private and all take `Base`, so the pipeline, whose state
+  is a different shape, had to write each of them again over plain signals. Nothing about the load alignment or the
+  store strobe is two-stage. A library of parts wants functions over the signals they read, and the state record only at
+  the top; the rule "pass the signals, not the state" would have cost nothing to follow and saved all of it.
+- **A crate has one tactic, so a new core cannot extend it without risking the old one.** Adding five `*_stays` lemmas
+  to `riscv/proofs/Lib.antt`'s `default_tactic` was enough to make `core-control`, which had been green for days, stop
+  going — more lemmas in reach, a different search, a goal that no longer closes. The pipeline therefore keeps its own
+  ruleset in `Pipelines.antt` and names it in each proof, which is safe but means the automation cannot be shared. A
+  tactic scoped to a module, or to a function, would let two cores live in one crate without one of them being hostage
+  to the other's search.
+- **Every record in a contract costs a lemma and a clause.** `HasCarried`, `HasAccess`, `HasFetched`, `HasIssued` and
+  `HasDeep` each needed a `*_stays` lemma written out field by field, and every function that takes one needs a `keeps`
+  clause and a proof that chains `extends_trans` through its own items by hand. That is most of the proof text written
+  so far and none of it says anything about a RISC-V core. A derived `stays` for a record of `Has`es, and a `keeps` that
+  defaults to "everything this function was given", would remove nearly all of it.

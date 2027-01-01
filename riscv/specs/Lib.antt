@@ -8,7 +8,9 @@ from Circuits.Risc use State, address_from, alt, arith, step, touches, value_of,
     op_reg, op_store
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from Rattle.hdl.types use circuit-Memory, circuit-Signal
-from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields
+from Rattle.riscv.types use core-Base, core-Ends, core-Kinds, core-Works, decode-Fields, pipeline-Access, pipeline-AccessEnds, pipeline-Carried, pipeline-CarriedEnds,
+    pipeline-Back, pipeline-BackEnds, pipeline-Deep, pipeline-DeepEnds, pipeline-Front,
+    pipeline-FrontEnds, pipeline-Fetched, pipeline-Issued
 from native.Bool use eqb
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Option use none, some
@@ -41,6 +43,167 @@ pub record HasBase (c : Circuit) (b : core-Base) (places : ℕ) : Type 0 where
   pub ram : IsMemory c b.ram.index 32 places
   pub ram_bits : b.ram.bits ≡ 32
   pub ram_places : b.ram.places ≡ places
+
+-- The deeper core's stages. Each record says only that the signals are in the circuit and how wide they are, which
+-- is what the builder of the stage after it needs. Eleven of these in one function is more than a tactic will carry,
+-- which is why the execute stage's registers come in two records rather than one.
+pub record HasFetched (c : Circuit) (f : pipeline-Fetched) : Type 0 where
+  pub pc : Has c f.pc 32
+  pub ir : Has c f.ir 32
+  pub valid : Has c f.valid 1
+
+pub record HasIssued (c : Circuit) (i : pipeline-Issued) : Type 0 where
+  pub pc : Has c i.pc 32
+  pub ir : Has c i.ir 32
+  pub valid : Has c i.valid 1
+  pub first : Has c i.first 32
+  pub second : Has c i.second 32
+
+pub record HasCarried (c : Circuit) (a : pipeline-Carried) : Type 0 where
+  pub pc : Has c a.pc 32
+  pub ir : Has c a.ir 32
+  pub valid : Has c a.valid 1
+  pub value : Has c a.value 32
+  pub rd : Has c a.rd 5
+  pub writes : Has c a.writes 1
+
+-- Each of those registers is the one its own signal reads, and is on the circuit's own clock.
+pub record EndsCarried (a : pipeline-Carried) (e : pipeline-CarriedEnds) : Type 0 where
+  pub pc : (e.pc.index ≡ a.pc.index) × (e.pc.bits ≡ 32)
+  pub ir : (e.ir.index ≡ a.ir.index) × (e.ir.bits ≡ 32)
+  pub valid : (e.valid.index ≡ a.valid.index) × (e.valid.bits ≡ 1)
+  pub value : (e.value.index ≡ a.value.index) × (e.value.bits ≡ 32)
+  pub rd : (e.rd.index ≡ a.rd.index) × (e.rd.bits ≡ 5)
+  pub writes : (e.writes.index ≡ a.writes.index) × (e.writes.bits ≡ 1)
+
+pub record DrivesCarried (c : Circuit) (e : pipeline-CarriedEnds) : Type 0 where
+  pub pc : IsRegisterOn c e.pc.index none 32
+  pub ir : IsRegisterOn c e.ir.index none 32
+  pub valid : IsRegisterOn c e.valid.index none 1
+  pub value : IsRegisterOn c e.value.index none 32
+  pub rd : IsRegisterOn c e.rd.index none 5
+  pub writes : IsRegisterOn c e.writes.index none 1
+
+pub record HasAccess (c : Circuit) (a : pipeline-Access) : Type 0 where
+  pub address : Has c a.address 32
+  pub written : Has c a.written 32
+  pub strobe : Has c a.strobe 4
+  pub loads : Has c a.loads 1
+  pub stores : Has c a.stores 1
+
+pub record EndsAccess (a : pipeline-Access) (e : pipeline-AccessEnds) : Type 0 where
+  pub address : (e.address.index ≡ a.address.index) × (e.address.bits ≡ 32)
+  pub written : (e.written.index ≡ a.written.index) × (e.written.bits ≡ 32)
+  pub strobe : (e.strobe.index ≡ a.strobe.index) × (e.strobe.bits ≡ 4)
+  pub loads : (e.loads.index ≡ a.loads.index) × (e.loads.bits ≡ 1)
+  pub stores : (e.stores.index ≡ a.stores.index) × (e.stores.bits ≡ 1)
+
+pub record DrivesAccess (c : Circuit) (e : pipeline-AccessEnds) : Type 0 where
+  pub address : IsRegisterOn c e.address.index none 32
+  pub written : IsRegisterOn c e.written.index none 32
+  pub strobe : IsRegisterOn c e.strobe.index none 4
+  pub loads : IsRegisterOn c e.loads.index none 1
+  pub stores : IsRegisterOn c e.stores.index none 1
+
+-- The front and the back of the deeper core, which are only a way of keeping each builder's facts few enough.
+pub record HasFront (c : Circuit) (f : pipeline-Front) (places : ℕ) : Type 0 where
+  pub pc : Has c f.pc 32
+  pub fetched : HasFetched c f.fetched
+  pub issued : HasIssued c f.issued
+  pub regs : IsMemory c f.regs.index 32 5
+  pub regs_bits : f.regs.bits ≡ 32
+  pub regs_places : f.regs.places ≡ 5
+  pub ram : IsMemory c f.ram.index 32 places
+  pub ram_bits : f.ram.bits ≡ 32
+  pub ram_places : f.ram.places ≡ places
+
+pub record EndsFront (f : pipeline-Front) (e : pipeline-FrontEnds) (places : ℕ) : Type 0 where
+  pub pc : (e.pc.index ≡ f.pc.index) × (e.pc.bits ≡ 32)
+  pub d_pc : (e.fetched.pc.index ≡ f.fetched.pc.index) × (e.fetched.pc.bits ≡ 32)
+  pub d_ir : (e.fetched.ir.index ≡ f.fetched.ir.index) × (e.fetched.ir.bits ≡ 32)
+  pub d_valid : (e.fetched.valid.index ≡ f.fetched.valid.index) × (e.fetched.valid.bits ≡ 1)
+  pub x_pc : (e.issued.pc.index ≡ f.issued.pc.index) × (e.issued.pc.bits ≡ 32)
+  pub x_ir : (e.issued.ir.index ≡ f.issued.ir.index) × (e.issued.ir.bits ≡ 32)
+  pub x_valid : (e.issued.valid.index ≡ f.issued.valid.index) × (e.issued.valid.bits ≡ 1)
+  pub x_first : (e.issued.first.index ≡ f.issued.first.index) × (e.issued.first.bits ≡ 32)
+  pub x_second : (e.issued.second.index ≡ f.issued.second.index) × (e.issued.second.bits ≡ 32)
+  pub regs : (e.regs.index ≡ f.regs.index) × (e.regs.bits ≡ 32) × (e.regs.places ≡ 5)
+  pub ram : (e.ram.index ≡ f.ram.index) × (e.ram.bits ≡ 32) × (e.ram.places ≡ places)
+
+pub record DrivesFront (c : Circuit) (e : pipeline-FrontEnds) (places : ℕ) : Type 0 where
+  pub pc : IsRegisterOn c e.pc.index none 32
+  pub d_pc : IsRegisterOn c e.fetched.pc.index none 32
+  pub d_ir : IsRegisterOn c e.fetched.ir.index none 32
+  pub d_valid : IsRegisterOn c e.fetched.valid.index none 1
+  pub x_pc : IsRegisterOn c e.issued.pc.index none 32
+  pub x_ir : IsRegisterOn c e.issued.ir.index none 32
+  pub x_valid : IsRegisterOn c e.issued.valid.index none 1
+  pub x_first : IsRegisterOn c e.issued.first.index none 32
+  pub x_second : IsRegisterOn c e.issued.second.index none 32
+  pub regs : IsMemoryOn c e.regs.index none 32 5
+  pub ram : IsMemoryOn c e.ram.index none 32 places
+
+pub record HasBack (c : Circuit) (b : pipeline-Back) : Type 0 where
+  pub access : HasAccess c b.access
+  pub accessing : HasCarried c b.accessing
+  pub retiring : HasCarried c b.retiring
+
+pub record EndsBack (b : pipeline-Back) (e : pipeline-BackEnds) : Type 0 where
+  pub access : EndsAccess b.access e.access
+  pub accessing : EndsCarried b.accessing e.accessing
+  pub retiring : EndsCarried b.retiring e.retiring
+
+pub record DrivesBack (c : Circuit) (e : pipeline-BackEnds) : Type 0 where
+  pub access : DrivesAccess c e.access
+  pub accessing : DrivesCarried c e.accessing
+  pub retiring : DrivesCarried c e.retiring
+
+-- The whole of the deeper core's state.
+pub record HasDeep (c : Circuit) (d : pipeline-Deep) (places : ℕ) : Type 0 where
+  pub pc : Has c d.pc 32
+  pub fetched : HasFetched c d.fetched
+  pub issued : HasIssued c d.issued
+  pub access : HasAccess c d.access
+  pub accessing : HasCarried c d.accessing
+  pub retiring : HasCarried c d.retiring
+  pub regs : IsMemory c d.regs.index 32 5
+  pub regs_bits : d.regs.bits ≡ 32
+  pub regs_places : d.regs.places ≡ 5
+  pub ram : IsMemory c d.ram.index 32 places
+  pub ram_bits : d.ram.bits ≡ 32
+  pub ram_places : d.ram.places ≡ places
+
+pub record EndsDeep (d : pipeline-Deep) (e : pipeline-DeepEnds) (places : ℕ) : Type 0 where
+  pub pc : (e.pc.index ≡ d.pc.index) × (e.pc.bits ≡ 32)
+  pub d_pc : (e.fetched.pc.index ≡ d.fetched.pc.index) × (e.fetched.pc.bits ≡ 32)
+  pub d_ir : (e.fetched.ir.index ≡ d.fetched.ir.index) × (e.fetched.ir.bits ≡ 32)
+  pub d_valid : (e.fetched.valid.index ≡ d.fetched.valid.index) × (e.fetched.valid.bits ≡ 1)
+  pub x_pc : (e.issued.pc.index ≡ d.issued.pc.index) × (e.issued.pc.bits ≡ 32)
+  pub x_ir : (e.issued.ir.index ≡ d.issued.ir.index) × (e.issued.ir.bits ≡ 32)
+  pub x_valid : (e.issued.valid.index ≡ d.issued.valid.index) × (e.issued.valid.bits ≡ 1)
+  pub x_first : (e.issued.first.index ≡ d.issued.first.index) × (e.issued.first.bits ≡ 32)
+  pub x_second : (e.issued.second.index ≡ d.issued.second.index) × (e.issued.second.bits ≡ 32)
+  pub access : EndsAccess d.access e.access
+  pub accessing : EndsCarried d.accessing e.accessing
+  pub retiring : EndsCarried d.retiring e.retiring
+  pub regs : (e.regs.index ≡ d.regs.index) × (e.regs.bits ≡ 32) × (e.regs.places ≡ 5)
+  pub ram : (e.ram.index ≡ d.ram.index) × (e.ram.bits ≡ 32) × (e.ram.places ≡ places)
+
+pub record DrivesDeep (c : Circuit) (e : pipeline-DeepEnds) (places : ℕ) : Type 0 where
+  pub pc : IsRegisterOn c e.pc.index none 32
+  pub d_pc : IsRegisterOn c e.fetched.pc.index none 32
+  pub d_ir : IsRegisterOn c e.fetched.ir.index none 32
+  pub d_valid : IsRegisterOn c e.fetched.valid.index none 1
+  pub x_pc : IsRegisterOn c e.issued.pc.index none 32
+  pub x_ir : IsRegisterOn c e.issued.ir.index none 32
+  pub x_valid : IsRegisterOn c e.issued.valid.index none 1
+  pub x_first : IsRegisterOn c e.issued.first.index none 32
+  pub x_second : IsRegisterOn c e.issued.second.index none 32
+  pub access : DrivesAccess c e.access
+  pub accessing : DrivesCarried c e.accessing
+  pub retiring : DrivesCarried c e.retiring
+  pub regs : IsMemoryOn c e.regs.index none 32 5
+  pub ram : IsMemoryOn c e.ram.index none 32 places
 
 -- The fields of the instruction are all in the circuit.
 pub record HasFields (c : Circuit) (f : decode-Fields) : Type 0 where
@@ -265,6 +428,59 @@ pub record Runs (b : core-Base) (w : core-Works) (places : ℕ) (now next : Mome
   pub shows : WorksShow now b w
 
 -- What the core keeps between clocks, and what a clock of it works out, stay in the circuit as it grows.
+-- The deeper core's records travel as the circuit grows, the same way.
+pub fetched_stays : {c d : Circuit} (f : pipeline-Fetched) → Extends c d → HasFetched c f → HasFetched d f
+fetched_stays f more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  ir = (still_signal more has.ir.0, has.ir.1);
+  valid = (still_signal more has.valid.0, has.valid.1);
+}
+
+pub issued_stays : {c d : Circuit} (i : pipeline-Issued) → Extends c d → HasIssued c i → HasIssued d i
+issued_stays i more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  ir = (still_signal more has.ir.0, has.ir.1);
+  valid = (still_signal more has.valid.0, has.valid.1);
+  first = (still_signal more has.first.0, has.first.1);
+  second = (still_signal more has.second.0, has.second.1);
+}
+
+pub carried_stays : {c d : Circuit} (a : pipeline-Carried) → Extends c d → HasCarried c a → HasCarried d a
+carried_stays a more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  ir = (still_signal more has.ir.0, has.ir.1);
+  valid = (still_signal more has.valid.0, has.valid.1);
+  value = (still_signal more has.value.0, has.value.1);
+  rd = (still_signal more has.rd.0, has.rd.1);
+  writes = (still_signal more has.writes.0, has.writes.1);
+}
+
+pub access_stays : {c d : Circuit} (a : pipeline-Access) → Extends c d → HasAccess c a → HasAccess d a
+access_stays a more has = record {
+  address = (still_signal more has.address.0, has.address.1);
+  written = (still_signal more has.written.0, has.written.1);
+  strobe = (still_signal more has.strobe.0, has.strobe.1);
+  loads = (still_signal more has.loads.0, has.loads.1);
+  stores = (still_signal more has.stores.0, has.stores.1);
+}
+
+pub deep_stays : {c d : Circuit} (x : pipeline-Deep) (places : ℕ)
+    → Extends c d → HasDeep c x places → HasDeep d x places
+deep_stays x places more has = record {
+  pc = (still_signal more has.pc.0, has.pc.1);
+  fetched = fetched_stays x.fetched more has.fetched;
+  issued = issued_stays x.issued more has.issued;
+  access = access_stays x.access more has.access;
+  accessing = carried_stays x.accessing more has.accessing;
+  retiring = carried_stays x.retiring more has.retiring;
+  regs = still_memory more has.regs;
+  regs_bits = has.regs_bits;
+  regs_places = has.regs_places;
+  ram = still_memory more has.ram;
+  ram_bits = has.ram_bits;
+  ram_places = has.ram_places;
+}
+
 pub base_stays : {c d : Circuit} (b : core-Base) (places : ℕ)
     → Extends c d → HasBase c b places → HasBase d b places
 base_stays b places more has = record {

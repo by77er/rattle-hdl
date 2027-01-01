@@ -1,0 +1,105 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Pipelines ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use one_fits, zero_fits
+from Circuits.Growth use
+    extends_refl, extends_trans, follows_settled, still_clock, still_fits, still_follows, still_made, still_memory,
+    still_memory_on, still_register, still_register_on, still_settled, still_signal, still_starts
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.riscv.specs use access_stays, carried_stays, deep_stays, fetched_stays, issued_stays
+from Rattle.riscv.specs use base_stays
+from Rattle.riscv.crate.proofs.Cores use fields_stay, kinds_stay
+use Rattle.riscv.crate.needs as needs
+
+-- The deeper core's own ruleset. The crate's default tactic is left exactly as the two-stage core needs it: adding
+-- these five lemmas to it was enough to make `core-control` stop going, so the pipeline's goals name them here
+-- instead.
+ruleset pipes = (auto, access_stays, carried_stays, deep_stays, fetched_stays, issued_stays, base_stays, fields_stay,
+    kinds_stay, extends_trans, still_fits, still_follows, still_memory, still_memory_on, still_register,
+    still_register_on, still_settled, still_signal, still_starts, follows_settled, one_fits, zero_fits)
+
+-- What a run of wires leaves the records saying.
+pub pipeline-writes_one-returns-clause-keeps {𝓁} : needs.pipeline-writes_one-returns-clause-keeps-goal {𝓁}
+pipeline-writes_one-returns-clause-keeps known =
+  let whole = extends_trans known.wire-sums.ensures.grows
+    (extends_trans known.wire-jumps.ensures.grows
+      (extends_trans known.wire-any.ensures.grows
+        (extends_trans known.wire-zero.ensures.grows known.wire.ensures.grows))) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+-- What the memories hold when the circuit is made, they still hold once the stages are there as well.
+pub pipeline-front_state-returns-clause-made {𝓁} : needs.pipeline-front_state-returns-clause-made-goal {𝓁}
+pipeline-front_state-returns-clause-made known = λ now made.
+  let after_regs = extends_trans known.register-pc.ensures.grows
+    (extends_trans known.fetched_state-fetched.ensures.grows known.issued_state-issued.ensures.grows) in
+  let after_ram = extends_trans known.memory_with-regs.ensures.grows after_regs in
+  ( known.memory_with-ram.ensures.holds now (still_made after_ram made)
+  , rw (known.new.ensures.value) at (known.memory_with-regs.ensures.holds now (still_made after_regs made))
+  )
+
+-- And once the back of the core is there too.
+pub pipeline-deep_state-returns-clause-made {𝓁} : needs.pipeline-deep_state-returns-clause-made-goal {𝓁}
+pipeline-deep_state-returns-clause-made known = λ now made.
+  known.front_state-front.ensures.made now (still_made known.back_state-back.ensures.grows made)
+
+-- The same for the execute stage's wires: what the fields and the kinds say, they go on saying.
+pub pipeline-operand-returns-clause-keeps {𝓁} : needs.pipeline-operand-returns-clause-keeps-goal {𝓁}
+pipeline-operand-returns-clause-keeps known =
+  let whole = extends_trans known.wire-other.ensures.grows
+    (extends_trans known.wire-shifts.ensures.grows
+      (extends_trans known.wire-kept.ensures.grows known.wire-way.ensures.grows)) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+pub pipeline-picked_word-returns-clause-keeps {𝓁} : needs.pipeline-picked_word-returns-clause-keeps-goal {𝓁}
+pipeline-picked_word-returns-clause-keeps known =
+  let whole = extends_trans known.wire-or_after.ensures.grows
+    (extends_trans known.wire-or_upper.ensures.grows
+      (extends_trans known.wire-sums.ensures.grows known.wire.ensures.grows)) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+pub pipeline-worked_out-returns-clause-keeps {𝓁} : needs.pipeline-worked_out-returns-clause-keeps-goal {𝓁}
+pipeline-worked_out-returns-clause-keeps known =
+  let whole = extends_trans known.operand-other.ensures.grows
+    (extends_trans known.arith-sum.ensures.grows
+      (extends_trans known.wire-upper.ensures.grows
+        (extends_trans known.wire-after.ensures.grows known.picked_word.ensures.grows))) in
+  ( (still_signal whole known.requires.pc.0, known.requires.pc.1)
+  , fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+pub pipeline-worked_out-picked_word-requires-clause-fields {𝓁} :
+    needs.pipeline-worked_out-picked_word-requires-clause-fields-goal {𝓁}
+pipeline-worked_out-picked_word-requires-clause-fields known =
+  let whole = extends_trans known.operand-other.ensures.grows
+    (extends_trans known.arith-sum.ensures.grows
+      (extends_trans known.wire-upper.ensures.grows known.wire-after.ensures.grows)) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+pub pipeline-goes_away-returns-clause-keeps {𝓁} : needs.pipeline-goes_away-returns-clause-keeps-goal {𝓁}
+pipeline-goes_away-returns-clause-keeps known =
+  let whole = extends_trans known.branches-hit.ensures.grows
+    (extends_trans known.wire-taken.ensures.grows
+      (extends_trans known.wire-jumps.ensures.grows known.wire.ensures.grows)) in
+  ( fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+
+pub pipeline-goes_to-returns-clause-keeps {𝓁} : needs.pipeline-goes_to-returns-clause-keeps-goal {𝓁}
+pipeline-goes_to-returns-clause-keeps known =
+  let whole = extends_trans known.wire-offset.ensures.grows
+    (extends_trans known.wire-target.ensures.grows
+      (extends_trans known.wire-even.ensures.grows known.wire.ensures.grows)) in
+  ( (still_signal whole known.requires.pc.0, known.requires.pc.1)
+  , fields_stay known.args.f whole known.requires.fields.0
+  , kinds_stay known.args.k whole known.requires.fields.1
+  )
+

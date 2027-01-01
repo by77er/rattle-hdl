@@ -4,6 +4,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Cores
 pub mod Decoded
 pub mod Machines
+pub mod Pipelines
 
 from Circuits.Bounds use one_fits, zero_fits
 from Circuits.Growth use
