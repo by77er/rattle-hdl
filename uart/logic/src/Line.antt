@@ -1,0 +1,114 @@
+-- What a serial line carries: the level of each clock, 1 when nothing is sent.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Nat use add-mul-mod_self_left, div-add-mod, mod-eq_of_lt, mod-lt
+from native.List use drop, get_or, get_or-append, get_or-append_right, length, length-append
+from std.List use List, append_assoc, append-nil, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The lowest bits of a word, the lowest first.
+abbrev pub digits : (bits word : ℕ) → List ℕ
+digits zero _ = []
+digits (suc bits) word = word % 2 ∷ digits bits (word / 2)
+
+-- The bits that are sent for a word: 0, the word from its lowest bit on, and 1.
+abbrev pub frame : (bits word : ℕ) → List ℕ
+frame bits word = 0 ∷ digits bits word ++ [ 1 ]
+
+abbrev pub repeat : (n level : ℕ) → List ℕ
+repeat zero _ = []
+repeat (suc n) level = level ∷ repeat n level
+
+-- Each bit is held for `period` clocks.
+abbrev pub held : (period : ℕ) → (levels : List ℕ) → List ℕ
+held _ [] = []
+held period (level ∷ rest) = repeat period level ++ held period rest
+
+-- A line, from a clock in which nothing was being sent, that carried these words and no others: the words' frames in
+-- their order, whole, with any number of clocks at 1 between them.
+pub data Carries (period bits : ℕ) : List ℕ → List ℕ → Type 0 where
+  no_word : Carries period bits [] []
+  at_rest : {words line : List ℕ} → Carries period bits words line → Carries period bits words (line ++ [ 1 ])
+  one_word : {words line : List ℕ} (w : ℕ) → w < 2 ^ bits → Carries period bits words line → Carries period bits (words ++ [ w ]) (line ++ held period (frame bits w))
+
+pub length-repeat : (n level : ℕ) → length (repeat n level) ≡ n
+length-repeat zero _ = refl
+length-repeat (suc n) level = ap suc (length-repeat n level)
+
+-- All that a signal gave before clock t, in order.
+abbrev pub before : (ℕ → List ℕ) → ℕ → List ℕ
+before _ zero = []
+before gives (suc t) = before gives t ++ gives t
+
+pub length-digits : (bits w : ℕ) → length (digits bits w) ≡ bits
+length-digits zero _ = refl
+length-digits (suc bits) w = ap suc (length-digits bits (w / 2))
+
+pub length-held : (period : ℕ) (levels : List ℕ) → length (held period levels) ≡ length levels * period
+length-held _ [] = omega
+length-held period (level ∷ rest) =
+  length-append (repeat period level) (held period rest) ∙ rw (length-repeat period level, length-held period rest) omega
+
+pub length-frame : (period bits w : ℕ) → length (held period (frame bits w)) ≡ (bits + 2) * period
+length-frame period bits w =
+  length-held period (frame bits w) ∙ rw (length-append (digits bits w) [ 1 ], length-digits bits w) (ap (λ n. n * period) omega)
+
+-- ---- Words in a register
+
+-- A word with one more bit in front.
+pub digits-top : (bits top w : ℕ) → top < 2 → w < 2 ^ bits → digits (suc bits) (top * 2 ^ bits + w) ≡ digits bits w ++ [ top ]
+digits-top zero top w h k = ap (λ x. [ x ]) omega
+digits-top (suc bits) top w h k =
+  let low : (top * 2 ^ suc bits + w) % 2 ≡ w % 2 = grind in
+  let high : (top * 2 ^ suc bits + w) / 2 ≡ top * 2 ^ bits + w / 2 = grind in
+  rw (low, high) (ap (λ l. w % 2 ∷ l) (digits-top bits top (w / 2) h omega))
+
+-- The lowest bits, from the lowest one and those of the half.
+lowest : (bits w : ℕ) → w % 2 ^ suc bits ≡ ((w / 2) % 2 ^ bits) * 2 + w % 2
+lowest bits w =
+  let low = ((w / 2) % 2 ^ bits) * 2 + w % 2 in
+  let some : 0 < 2 ^ bits = omega in
+  let twice : 2 ^ bits * ((w / 2) / 2 ^ bits) * 2 ≡ 2 ^ suc bits * ((w / 2) / 2 ^ bits) = grind in
+  let parts : w ≡ low + 2 ^ suc bits * ((w / 2) / 2 ^ bits) = omega (div-add-mod (w / 2) (2 ^ bits), twice) in
+  ap (λ x. x % 2 ^ suc bits) parts ∙ add-mul-mod_self_left low (2 ^ suc bits) ((w / 2) / 2 ^ bits)
+    ∙ mod-eq_of_lt (omega (mod-lt (w / 2) some))
+
+-- Bits above those read make no difference.
+pub digits-mod : (bits w : ℕ) → digits bits (w % 2 ^ bits) ≡ digits bits w
+digits-mod zero _ = refl
+digits-mod (suc bits) w =
+  let low : (w % 2 ^ suc bits) % 2 ≡ w % 2 = omega (lowest bits w) in
+  let high : (w % 2 ^ suc bits) / 2 ≡ (w / 2) % 2 ^ bits = omega (lowest bits w) in
+  rw (low, high) (ap (λ l. w % 2 ∷ l) (digits-mod bits (w / 2)))
+
+-- The bits of a word give it back.
+pub digits-give : (bits v w : ℕ) → v < 2 ^ bits → w < 2 ^ bits → digits bits v ≡ digits bits w → v ≡ w
+digits-give zero v w h k is = omega
+digits-give (suc bits) v w h k is =
+  let low : v % 2 ≡ w % 2 = ap (λ l. get_or l 0 0) is in
+  let high : v / 2 ≡ w / 2 = digits-give bits (v / 2) (w / 2) omega omega (ap (drop 1) is) in
+  omega
+
+pub frame-length : (bits w : ℕ) → length (frame bits w) ≡ suc (suc bits)
+frame-length bits w = ap suc (length-append (digits bits w) [ 1 ]) ∙ rw (length-digits bits w) omega
+
+-- The last bit of a frame is a 1.
+pub frame-end : (bits w : ℕ) → get_or (frame bits w) (suc bits) 1 ≡ 1
+frame-end bits w =
+  get_or-append_right (digits bits w) [ 1 ] 1 bits (omega (length-digits bits w))
+    ∙ rw (length-digits bits w) (let none : bits - bits ≡ 0 = omega in rw none refl)
+
+get_or-repeat : (period x n : ℕ) → n < period → get_or (repeat period x) n 1 ≡ x
+get_or-repeat zero x n h = absurd omega
+get_or-repeat (suc period) x zero h = refl
+get_or-repeat (suc period) x (suc n) h = get_or-repeat period x n omega
+
+-- What the line is at while a bit is held.
+pub held-at : (period : ℕ) (levels : List ℕ) (i n : ℕ) → i < length levels → i * period ≤ n → n < suc i * period
+  → get_or (held period levels) n 1 ≡ get_or levels i 1
+held-at period [] i n few from until = absurd omega
+held-at period (x ∷ levels) zero n few from until =
+  get_or-append (repeat period x) (held period levels) 1 n (omega (length-repeat period x)) ∙ get_or-repeat period x n omega
+held-at period (x ∷ levels) (suc i) n few from until =
+  get_or-append_right (repeat period x) (held period levels) 1 n (omega (length-repeat period x))
+    ∙ held-at period levels i _ omega (omega (length-repeat period x)) (omega (length-repeat period x))

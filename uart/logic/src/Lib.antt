@@ -1,0 +1,7 @@
+-- A serial line, and what it means to send words over it and to receive them from it.
+
+pub mod Line
+pub mod Send
+pub mod Sender
+pub mod Receive
+pub mod Pair

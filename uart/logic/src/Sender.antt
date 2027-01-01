@@ -1,0 +1,124 @@
+-- The sender's registers, and what they say is still to be sent.
+--
+-- `frame` holds the bits to send, the next one lowest, with ones after them; `left` says how many are left, and
+-- `ticks` how many clocks the one on the line has after this one.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Serial.Line use digits, digits-top, frame, held, length-digits, repeat
+from Serial.Send use level, next_ahead
+from native.Bool use eqb
+from native.List use drop, drop-append_of_le, drop_of_length-le, length, take, take-append_of_le, take_of_length-le
+from std.Bool use cond, ◌||◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The levels still to come: the first bit for the clocks it has left, and then the others.
+abbrev pub coming : (period ticks : ℕ) → (todo : List ℕ) → List ℕ
+coming _ _ [] = []
+coming period ticks (now ∷ others) = repeat (suc ticks) now ++ held period others
+
+abbrev pub to_send : (bits left shift : ℕ) → List ℕ
+to_send bits left shift = take left (digits (suc (suc bits)) shift)
+
+abbrev pub ahead_of : (period bits left ticks shift : ℕ) → List ℕ
+ahead_of period bits left ticks shift = coming period ticks (to_send bits left shift)
+
+-- What is always true of the registers.
+abbrev pub SenderKeeps : (period bits left ticks shift : ℕ) → Type 0
+SenderKeeps period bits left ticks shift =
+  (left ≤ suc (suc bits)) × (ticks < period) × (shift < 2 ^ (suc (suc bits))) × (drop left (digits (suc (suc bits)) shift) ≡ repeat (suc (suc bits) - left) 1)
+
+-- The line is the lowest bit of the register, at 1 when nothing is sent.
+pub line_is : (period bits left ticks shift : ℕ) → SenderKeeps period bits left ticks shift
+  → shift % 2 ≡ level (ahead_of period bits left ticks shift)
+line_is period bits zero ticks shift (_, _, _, ones) = grind
+line_is period bits (suc left) ticks shift keeps = grind
+
+-- ---- One clock
+
+held_bits : (bits w : ℕ) → w < 2 ^ bits → digits (suc (suc bits)) ((1 * 2 ^ bits + w) * 2 + 0) ≡ frame bits w
+held_bits bits w h =
+  let low : ((1 * 2 ^ bits + w) * 2 + 0) % 2 ≡ 0 = omega in
+  let high : ((1 * 2 ^ bits + w) * 2 + 0) / 2 ≡ 1 * 2 ^ bits + w = omega in
+  rw (low, high) (ap (λ l. 0 ∷ l) (digits-top bits 1 w omega h))
+
+shifted : (n shift : ℕ) → shift < 2 ^ suc n → digits (suc n) (1 * 2 ^ n + (shift / 2) % 2 ^ n) ≡ drop 1 (digits (suc n) shift) ++ [ 1 ]
+shifted n shift h =
+  let same : (shift / 2) % 2 ^ n ≡ shift / 2 = grind in
+  rw same (digits-top n 1 (shift / 2) omega omega)
+
+-- Full periods.
+fresh : (period : ℕ) (todo : List ℕ) → 0 < period → coming period (period - 1) todo ≡ held period todo
+fresh zero _ h = absurd omega
+fresh (suc period) [] h = refl
+fresh (suc period) (x ∷ todo) h = ap (λ n. x ∷ (repeat n x ++ held (suc period) todo)) omega
+
+one_more : (n : ℕ) → repeat n 1 ++ [ 1 ] ≡ repeat (suc n) 1
+one_more zero = refl
+one_more (suc n) = ap (λ l. 1 ∷ l) (one_more n)
+
+after_load : (period bits w : ℕ) → 0 < period → w < 2 ^ bits
+  → SenderKeeps period bits (suc (suc bits)) (period - 1) ((1 * 2 ^ bits + w) * 2 + 0)
+    × (ahead_of period bits (suc (suc bits)) (period - 1) ((1 * 2 ^ bits + w) * 2 + 0) ≡ held period (frame bits w))
+after_load period bits w h k =
+  ((omega, omega, omega, rw none (drop_of_length-le (digits (suc (suc bits)) shift) full)), ap (coming period (period - 1)) (take_of_length-le (digits (suc (suc bits)) shift) full ∙ held_bits bits w k) ∙ fresh period (frame bits w) h)
+  where
+    shift : ℕ
+    shift = (1 * 2 ^ bits + w) * 2 + 0
+    none : suc (suc bits) - suc (suc bits) ≡ 0
+    none = omega
+    full : length (digits (suc (suc bits)) shift) ≤ suc (suc bits)
+    full = omega (length-digits (suc (suc bits)) shift)
+
+after_shift : (period bits left shift : ℕ) → 0 < period → SenderKeeps period bits (suc left) 0 shift
+  → SenderKeeps period bits left (period - 1) (1 * 2 ^ suc bits + (shift / 2) % 2 ^ suc bits)
+    × ((waiting : List ℕ) → ahead_of period bits left (period - 1) (1 * 2 ^ suc bits + (shift / 2) % 2 ^ suc bits)
+        ≡ next_ahead period bits waiting (ahead_of period bits (suc left) 0 shift))
+after_shift period bits left shift h keeps =
+  ((omega (keeps.0), omega, grind, rw (after, drop-append_of_le left others [ 1 ] long, keeps.3) (one_more _ ∙ ap (λ n. repeat n 1) fewer)), λ waiting. rw (after, take-append_of_le left others [ 1 ] long) (fresh period (take left others) h))
+  where
+    others : List ℕ
+    others = digits (suc bits) (shift / 2)
+    long : left ≤ length others
+    long = omega (length-digits (suc bits) (shift / 2), keeps.0)
+    after : digits (suc (suc bits)) (1 * 2 ^ suc bits + (shift / 2) % 2 ^ suc bits) ≡ others ++ [ 1 ]
+    after = shifted (suc bits) shift keeps.2
+    fewer : suc (suc (suc bits) - suc left) ≡ suc (suc bits) - left
+    fewer = omega (keeps.0)
+
+-- ---- What the sender's expressions say of its registers on the next clock
+
+-- There is a word to take.
+abbrev pub Offers : (waiting : List ℕ) → (offers w : ℕ) → Type 0
+Offers [] offers _ = offers ≡ 0
+Offers (first ∷ _) offers w = (offers ≡ 1) × (w ≡ first)
+
+pub clock : (period bits : ℕ) (waiting : List ℕ) (offers w left ticks shift left' ticks' shift' : ℕ)
+  → 0 < period → w < 2 ^ bits → Offers waiting offers w
+  → SenderKeeps period bits left ticks shift
+  → left' ≡ cond (eqb left 0) (cond (eqb offers 1) (suc (suc bits)) 0) (cond (eqb ticks 0) (left - 1) left)
+  → ticks' ≡ cond (eqb left 0 || eqb ticks 0) (period - 1) (ticks - 1)
+  → shift' ≡ cond (eqb left 0) (cond (eqb offers 1) ((1 * 2 ^ bits + w) * 2 + 0) shift)
+        (cond (eqb ticks 0) (1 * 2 ^ suc bits + (shift / 2) % 2 ^ suc bits) shift)
+  → SenderKeeps period bits left' ticks' shift'
+    × (ahead_of period bits left' ticks' shift' ≡ next_ahead period bits waiting (ahead_of period bits left ticks shift))
+clock period bits [] offers w zero ticks shift left' ticks' shift' h k none keeps l t s = 
+  let l' : left' ≡ 0 = grind in
+  let t' : ticks' ≡ period - 1 = grind in
+  let s' : shift' ≡ shift = grind in
+  rw (l', t', s') ((keeps.0, omega, keeps.2, keeps.3), refl)
+clock period bits (first ∷ _) offers w zero ticks shift left' ticks' shift' h k (some, is) keeps l t s = 
+  let l' : left' ≡ suc (suc bits) = grind in
+  let t' : ticks' ≡ period - 1 = grind in
+  let s' : shift' ≡ (1 * 2 ^ bits + w) * 2 + 0 = grind in
+  rw (l', t', s') (rw (sym is) (after_load period bits w h k))
+clock period bits waiting offers w (suc left) zero shift left' ticks' shift' h k offer keeps l t s = 
+  let l' : left' ≡ left = grind in
+  let t' : ticks' ≡ period - 1 = grind in
+  let s' : shift' ≡ 1 * 2 ^ suc bits + (shift / 2) % 2 ^ suc bits = grind in
+  rw (l', t', s') (let (keep, ahead) = after_shift period bits left shift h keeps in (keep, ahead waiting))
+clock period bits waiting offers w (suc left) (suc ticks) shift left' ticks' shift' h k offer keeps l t s = 
+  let l' : left' ≡ suc left = grind in
+  let t' : ticks' ≡ ticks = grind in
+  let s' : shift' ≡ shift = grind in
+  rw (l', t', s') ((keeps.0, omega (keeps.1), keeps.2, keeps.3), refl)

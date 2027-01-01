@@ -1,0 +1,155 @@
+-- A sender with a queue of waiting words: what it does on each clock, and that it sends the words it was given.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Serial.Line use Carries, at_rest, before, frame, held, length-frame, no_word, one_word
+from native.List use length
+from std.List use List, append_assoc, append-nil, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- The level of the line, from the levels that are still to come of the word being sent.
+abbrev pub level : List ℕ → ℕ
+level [] = 1
+level (now ∷ _) = now
+
+-- One clock: the next level of the word being sent, or, when none is, the oldest waiting word's first.
+abbrev pub next_ahead : (period bits : ℕ) → (waiting ahead : List ℕ) → List ℕ
+next_ahead period bits [] [] = []
+next_ahead period bits (w ∷ _) [] = held period (frame bits w)
+next_ahead period bits _ (_ ∷ ahead) = ahead
+
+-- The word that the sender takes from those waiting, if it takes one.
+abbrev pub taken : (waiting ahead : List ℕ) → List ℕ
+taken (w ∷ _) [] = [ w ]
+taken _ _ = []
+
+-- Those that still wait.
+abbrev pub left : (waiting ahead : List ℕ) → List ℕ
+left (_ ∷ waiting) [] = waiting
+left waiting _ = waiting
+
+-- Words that fit.
+abbrev pub Small : (bits : ℕ) → List ℕ → Type 0
+Small _ [] = Unit
+Small bits (w ∷ words) = (w < 2 ^ bits) × Small bits words
+
+-- A run of the sender. `given t` is the word that it is given in clock t, if it is given one and there is room.
+pub record Sends (period bits : ℕ) (given : ℕ → List ℕ) (line : ℕ → ℕ) : Type 0 where
+  pub waiting : ℕ → List ℕ
+  pub ahead : ℕ → List ℕ
+  pub small : (t : ℕ) → Small bits (given t)
+  pub starts : (waiting 0 ≡ []) × (ahead 0 ≡ [])
+  pub waits : (t : ℕ) → waiting (suc t) ≡ left (waiting t) (ahead t) ++ given t
+  pub goes : (t : ℕ) → ahead (suc t) ≡ next_ahead period bits (waiting t) (ahead t)
+  pub shows : (t : ℕ) → line t ≡ level (ahead t)
+
+mod _ {period bits : ℕ} {given : ℕ → List ℕ} {line : ℕ → ℕ} (run : Sends period bits given line) where
+  abbrev pub begun : ℕ → List ℕ
+  begun = before (λ t. taken (run.waiting t) (run.ahead t))
+
+  split : (waiting ahead : List ℕ) → taken waiting ahead ++ left waiting ahead ≡ waiting
+  split [] [] = refl
+  split [] (_ ∷ _) = refl
+  split (_ ∷ _) [] = refl
+  split (_ ∷ _) (_ ∷ _) = refl
+
+  -- No word is lost, none is made up, and they keep their order.
+  pub kept : (t : ℕ) → before given t ≡ begun t ++ run.waiting t
+  kept zero = sym run.starts.0
+  kept (suc t) = rw (kept t, run.waits t)
+    (ap (λ l. (begun t ++ l) ++ given t) (sym (split (run.waiting t) (run.ahead t)))
+      ∙ simp (append_assoc))
+
+  small-append : (words more : List ℕ) → Small bits words → Small bits more → Small bits (words ++ more)
+  small-append [] more _ h = h
+  small-append (w ∷ words) more (first, others) h = (first, small-append words more others h)
+
+  small-left : (waiting ahead : List ℕ) → Small bits waiting → Small bits (left waiting ahead)
+  small-left [] [] h = h
+  small-left [] (_ ∷ _) h = h
+  small-left (_ ∷ _) [] h = h.1
+  small-left (_ ∷ _) (_ ∷ _) h = h
+
+  all_small : (t : ℕ) → Small bits (run.waiting t)
+  all_small zero = rw run.starts.0 tt
+  all_small (suc t) = rw (run.waits t) (small-append _ _ (small-left (run.waiting t) (run.ahead t) (all_small t)) (run.small t))
+
+  step : {words so_far : List ℕ} (waiting ahead : List ℕ) → Small bits waiting → Carries period bits words (so_far ++ ahead)
+    → Carries period bits (words ++ taken waiting ahead) ((so_far ++ [ level ahead ]) ++ next_ahead period bits waiting ahead)
+  step {words} {so_far} [] [] _ c = rw (append-nil words, append-nil (so_far ++ [ 1 ])) (at_rest (rw (append-nil so_far) at c))
+  step {words} {so_far} (w ∷ _) [] h c = one_word w h.0 (at_rest (rw (append-nil so_far) at c))
+  step {words} {so_far} [] (x ∷ ahead) _ c = rw (append-nil words, append_assoc so_far [ x ] ahead) c
+  step {words} {so_far} (_ ∷ _) (x ∷ ahead) _ c = rw (append-nil words, append_assoc so_far [ x ] ahead) c
+
+  -- At any time the line has carried the words begun, and only them, once the word being sent is finished.
+  pub clean : (t : ℕ) → Carries period bits (begun t) (before (λ t. [ line t ]) t ++ run.ahead t)
+  clean zero = rw run.starts.1 no_word
+  clean (suc t) = rw (run.shows t, run.goes t) (step (run.waiting t) (run.ahead t) (all_small t) (clean t))
+
+  -- A later clock, in which nothing is being sent and these words have been begun since.
+  record Done (t limit : ℕ) (words waiting : List ℕ) : Type 0 where
+    at : ℕ
+    after : t ≤ at
+    soon : at ≤ t + limit
+    idle : run.ahead at ≡ []
+    has_begun : begun at ≡ begun t ++ words
+    more : List ℕ
+    waits : run.waiting at ≡ waiting ++ more
+
+  busy : (waiting : List ℕ) (x : ℕ) (ahead : List ℕ)
+    → (taken waiting (x ∷ ahead) ≡ []) × (left waiting (x ∷ ahead) ≡ waiting) × (next_ahead period bits waiting (x ∷ ahead) ≡ ahead)
+  busy [] x ahead = (refl, refl, refl)
+  busy (_ ∷ _) x ahead = (refl, refl, refl)
+
+  finish : (ahead : List ℕ) (t : ℕ) → run.ahead t ≡ ahead → Done t (length ahead) [] (run.waiting t)
+  finish [] t is = record {
+    at = t; after = omega; soon = omega; idle = is; has_begun = sym (append-nil _); more = []; waits = sym (append-nil _) }
+  finish (x ∷ ahead) t is =
+    let (none, all, rest) = busy (run.waiting t) x ahead in
+    let then = finish ahead (suc t) (run.goes t ∙ rw is rest) in
+    record {
+      at = then.at;
+      after = omega (then.after);
+      soon = omega (then.soon);
+      idle = then.idle;
+      has_begun = then.has_begun ∙ rw (is, none) (append-nil _);
+      more = given t ++ then.more;
+      waits = then.waits ∙ rw (run.waits t, is, all) (append_assoc (run.waiting t) (given t) then.more)
+    }
+
+  drain : (words others : List ℕ) (t : ℕ) → run.ahead t ≡ [] → run.waiting t ≡ words ++ others
+    → Done t (length words * suc ((bits + 2) * period)) words others
+  drain [] others t idle is = record {
+    at = t; after = omega; soon = omega; idle = idle; has_begun = sym (append-nil _); more = []; waits = is ∙ sym (append-nil _) }
+  drain (w ∷ words) others t idle is =
+    let sending = finish (held period (frame bits w)) (suc t) (run.goes t ∙ rw (is, idle) refl) in
+    let then = drain words (others ++ given t ++ sending.more) sending.at sending.idle
+          (sending.waits ∙ rw (run.waits t, is, idle) (simp (append_assoc))) in
+    record {
+      at = then.at;
+      after = omega (then.after, sending.after);
+      soon = omega (then.soon, sending.soon, length-frame period bits w);
+      idle = then.idle;
+      has_begun = then.has_begun ∙ rw (sending.has_begun, is, idle) (simp (append_assoc));
+      more = given t ++ sending.more ++ then.more;
+      waits = then.waits ∙ simp (append_assoc)
+    }
+
+  short : (t : ℕ) → length (run.ahead t) ≤ (bits + 2) * period
+  short zero = rw run.starts.1 omega
+  short (suc t) = rw (run.goes t) (one (run.waiting t) (run.ahead t) (short t))
+    where
+      one : (waiting ahead : List ℕ) → length ahead ≤ (bits + 2) * period → length (next_ahead period bits waiting ahead) ≤ (bits + 2) * period
+      one [] [] h = h
+      one (w ∷ _) [] h = omega (length-frame period bits w)
+      one [] (_ ∷ _) h = omega
+      one (_ ∷ _) (_ ∷ _) h = omega
+
+  -- The sender sends what it was given: there is a clock, no later than all words that waited at clock t need, by which
+  -- the line has carried the words given before clock t, all of them and nothing else.
+  pub sent : (t : ℕ) → (done : ℕ) × (t ≤ done) × (done ≤ t + suc (length (run.waiting t)) * suc ((bits + 2) * period))
+    × Carries period bits (before given t) (before (λ t. [ line t ]) done)
+  sent t =
+    let first = finish (run.ahead t) t refl in
+    let then = drain (run.waiting t) first.more first.at first.idle first.waits in
+    (then.at, omega (first.after, then.after), omega (first.soon, then.soon, short t),
+      rw (then.idle, append-nil _, then.has_begun, first.has_begun, append-nil _, sym (kept t)) at (clean then.at))

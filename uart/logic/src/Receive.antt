@@ -1,0 +1,189 @@
+-- A receiver: what it does on each clock, and that it hears the words that a line carries.
+--
+-- It waits for the line to fall, and looks at it `half` clocks later, and then once in each `period`.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌*◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Serial.Line use Carries, at_rest, before, digits, digits-give, digits-mod, digits-top, frame, frame-end, frame-length, held, held-at, length-digits, length-frame, no_word, one_word, repeat
+from native.Bool use eqb
+from native.Nat use mul-le-mul_right
+from native.List use drop, drop-append_of_le, drop_of_length-le, get_or, get_or-append, get_or-append_right, length, length-append, take, take-append_of_le, take-suc, take_of_length-le
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append_assoc, append-nil, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- A run of the receiver. `heard t` is the word that it gives in clock t, if it gives one.
+--
+-- `left` is how many times it still looks at the line for this word, 0 when it waits for one; `ticks` how many clocks
+-- until the next time; `seen` holds the last levels that it saw, the newest highest; `last` is the line's level on the
+-- clock before.
+pub record Hears (period half bits : ℕ) (line : ℕ → ℕ) (heard : ℕ → List ℕ) : Type 0 where
+  pub left : ℕ → ℕ
+  pub ticks : ℕ → ℕ
+  pub seen : ℕ → ℕ
+  pub last : ℕ → ℕ
+  pub is_bit : (t : ℕ) → line t < 2
+  pub starts : (left 0 ≡ 0) × (last 0 ≡ 1)
+  pub left_is : (t : ℕ) → left (suc t) ≡
+    cond (eqb (left t) 0) (cond (eqb (last t) 1 && eqb (line t) 0) (suc (suc bits)) 0)
+      (cond (eqb (ticks t) 0) (cond (eqb (left t) (suc (suc bits)) && eqb (line t) 1) 0 (left t - 1)) (left t))
+  pub ticks_is : (t : ℕ) → ticks (suc t) ≡ cond (eqb (left t) 0) (half - 1) (cond (eqb (ticks t) 0) (period - 1) (ticks t - 1))
+  pub seen_is : (t : ℕ) → seen (suc t) ≡ cond (eqb (ticks t) 0) (line t * 2 ^ bits + (seen t / 2) % 2 ^ bits) (seen t)
+  pub last_is : (t : ℕ) → last (suc t) ≡ line t
+  pub heard_is : (t : ℕ) → heard t ≡ cond (eqb (left t) 1 && (eqb (ticks t) 0 && eqb (line t) 1)) [ (seen t / 2) % 2 ^ bits ] []
+
+silent : {A : Type 0} {x : A} (b : Bool) → cond (b && false) [ x ] [] ≡ []
+silent true = refl
+silent false = refl
+
+not_yet : (j : ℕ) → eqb (suc j) 0 ≡ false
+not_yet j = grind
+
+two_left : {A : Type 0} (k : ℕ) (b : Bool) {x : A} → cond (eqb (suc (suc k)) 1 && b) [ x ] [] ≡ []
+two_left k b = rw (other k) refl
+  where
+    other : (k : ℕ) → eqb (suc (suc k)) 1 ≡ false
+    other k = grind
+
+-- Only the first look can give a word up, and a word starts with a 0.
+goes_on : (bits w k : ℕ) → k ≤ bits → (offers : Bool)
+  → cond (eqb (suc (suc k)) 0) (cond offers (suc (suc bits)) 0)
+      (cond (eqb (suc (suc k)) (suc (suc bits)) && eqb (get_or (frame bits w) (suc bits - suc k) 1) 1) 0 (suc (suc k) - 1)) ≡ suc k
+goes_on bits w k few offers = elim cases [
+  | inl at_first ↦
+      let none : suc bits - suc k ≡ 0 = omega in
+      rw none grind
+  | inr later ↦
+      let differs : eqb (suc (suc k)) (suc (suc bits)) ≡ false = grind in
+      rw differs grind
+]
+  where
+    cases : (k ≡ bits) ⊎ (k < bits)
+    cases = omega
+
+word_seen : (bits seen w : ℕ) → w < 2 ^ bits → digits bits (seen / 2) ≡ digits bits w → (seen / 2) % 2 ^ bits ≡ w
+word_seen bits seen w h is = digits-give bits _ w omega h (digits-mod bits (seen / 2) ∙ is)
+
+saw_all : {bits seen w : ℕ} → drop 0 (digits (suc bits) seen) ≡ take (suc bits - 0) (frame bits w) → digits bits (seen / 2) ≡ digits bits w
+saw_all {bits} {seen} {w} is =
+  let all : suc bits - 0 ≡ suc bits = omega in
+  ap (drop 1) (is ∙ ap (λ n. take n (frame bits w)) all)
+    ∙ take-append_of_le bits (digits bits w) [ 1 ] (omega (length-digits bits w))
+    ∙ take_of_length-le (digits bits w) (omega (length-digits bits w))
+
+-- One more look: the levels seen so far, and this one.
+newest : (bits w k seen : ℕ) → k ≤ bits → get_or (frame bits w) (suc bits - suc k) 1 < 2
+  → drop (suc k) (digits (suc bits) seen) ≡ take (suc bits - suc k) (frame bits w)
+  → drop k (digits (suc bits) (get_or (frame bits w) (suc bits - suc k) 1 * 2 ^ bits + (seen / 2) % 2 ^ bits)) ≡ take (suc bits - k) (frame bits w)
+newest bits w k seen few bit saw =
+  let now = get_or (frame bits w) (suc bits - suc k) 1 in
+  let one_on : suc (suc bits - suc k) ≡ suc bits - k = omega in
+  rw (digits-top bits now ((seen / 2) % 2 ^ bits) bit omega, digits-mod bits (seen / 2),
+      drop-append_of_le k (digits bits (seen / 2)) [ now ] (omega (length-digits bits (seen / 2))))
+    (ap (λ l. l ++ [ now ]) saw ∙ sym (take-suc (frame bits w) (suc bits - suc k) 1 (omega (frame-length bits w))) ∙ ap (λ n. take n (frame bits w)) one_on)
+
+-- Before the first look nothing is seen.
+nothing_seen : (bits w seen : ℕ) → drop (suc bits) (digits (suc bits) seen) ≡ take (suc bits - suc bits) (frame bits w)
+nothing_seen bits w seen =
+  let none : suc bits - suc bits ≡ 0 = omega in
+  rw none (drop_of_length-le (digits (suc bits) seen) {i = suc bits} (omega (length-digits (suc bits) seen)))
+
+mod _ {period half bits : ℕ} {line : ℕ → ℕ} {heard : ℕ → List ℕ} (run : Hears period half bits line heard) where
+
+  -- While the line is at 1, nothing is heard.
+  pub rests : (n t u : ℕ) → u ≡ t + n → run.left t ≡ 0 → run.last t ≡ 1 → ((i : ℕ) → i < n → line (t + i) ≡ 1)
+    → (run.left u ≡ 0) × (run.last u ≡ 1) × (before heard u ≡ before heard t)
+  rests zero t u is idle up high =
+    let same : u ≡ t = omega in
+    rw same (idle, up, refl)
+  rests (suc n) t u is idle up high =
+    let first : t ≡ t + 0 = omega in
+    let now : line t ≡ 1 = ap line first ∙ high 0 omega in
+    let (idle', up', same) = rests n (suc t) u omega (run.left_is t ∙ rw (idle, now) grind) (run.last_is t ∙ now)
+          (λ i h. (let later : suc t + i ≡ t + suc i = omega in ap line later ∙ high (suc i) omega)) in
+    (idle', up', same ∙ rw (run.heard_is t, idle) (append-nil _))
+
+  -- Until the next look.
+  waits : (j t u k : ℕ) → u ≡ t + j → run.left t ≡ suc k → run.ticks t ≡ j
+    → (run.left u ≡ suc k) × (run.ticks u ≡ 0) × (run.seen u ≡ run.seen t) × (before heard u ≡ before heard t)
+  waits zero t u k at l is =
+    let same : u ≡ t = omega in
+    rw same (l, is, refl, refl)
+  waits (suc j) t u k at l is =
+    let (l', is', seen, same) = waits j (suc t) u k omega (run.left_is t ∙ rw (l, is) grind) (run.ticks_is t ∙ rw (l, is) grind) in
+    (l', is', seen ∙ run.seen_is t ∙ rw is grind, same ∙ rw (run.heard_is t, l, is, not_yet j, silent (eqb (suc k) 1)) (append-nil _))
+
+  -- The looks at the line that are left for a word, when it holds the word's bits at each of them.
+  looks : (w : ℕ) → w < 2 ^ bits → 0 < period → (k j t u : ℕ) → k ≤ suc bits → run.left t ≡ suc k → run.ticks t ≡ j
+    → drop k (digits (suc bits) (run.seen t)) ≡ take (suc bits - k) (frame bits w)
+    → ((i : ℕ) → i ≤ k → line (t + j + i * period) ≡ get_or (frame bits w) (suc bits - k + i) 1)
+    → u ≡ suc (t + j + k * period)
+    → (run.left u ≡ 0) × (run.last u ≡ 1) × (before heard u ≡ before heard t ++ [ w ])
+  looks w small some zero j t u few l is saw level at =
+    let v = t + j in
+    let (l', is', seen, same) = waits j t v 0 refl l is in
+    let high : line v ≡ 1 = (let first : v ≡ t + j + 0 * period = omega in let end : suc bits - 0 + 0 ≡ suc bits = omega in ap line first ∙ level 0 omega ∙ ap (λ n. get_or (frame bits w) n 1) end ∙ frame-end bits w) in
+    let end : u ≡ suc v = omega in
+    rw end (run.left_is v ∙ rw (l', is', high) grind, run.last_is v ∙ high, rw (run.heard_is v, l', is', high, same, seen) (ap (λ x. before heard t ++ [ x ]) (word_seen bits (run.seen t) w small (saw_all saw))))
+  looks w small some (suc k) j t u few l is saw level at =
+    let v = t + j in
+    let (l', is', seen, same) = waits j t v (suc k) refl l is in
+    let now : line v ≡ get_or (frame bits w) (suc bits - suc k) 1 = (let first : v ≡ t + j + 0 * period = omega in let same : suc bits - suc k + 0 ≡ suc bits - suc k = omega in ap line first ∙ level 0 omega ∙ ap (λ n. get_or (frame bits w) n 1) same) in
+    let (idle, up, got) = looks w small some k (period - 1) (suc v) u omega (run.left_is v ∙ rw (l', is', now) (goes_on bits w k omega _)) (run.ticks_is v ∙ rw (l', is') grind)
+          (rw (run.seen_is v, is', now, seen) (newest bits w k (run.seen t) omega (rw now at (run.is_bit v)) saw)) (λ i h.
+            let here : suc v + (period - 1) + i * period ≡ t + j + suc i * period = grind in
+            let there : suc bits - suc k + suc i ≡ suc bits - k + i = omega in
+            ap line here ∙ level (suc i) omega ∙ ap (λ n. get_or (frame bits w) n 1) there) grind in
+    (idle, up, got ∙ rw (run.heard_is v, l', is', same) (ap (λ l. l ++ [ w ]) (ap (λ l. before heard t ++ l) (two_left k _) ∙ append-nil _)))
+
+  -- The receiver looks at each bit of a sender's frame while the sender holds it. It does when their periods are the
+  -- same, and when they differ by little.
+  abbrev pub Near : (other : ℕ) → Type 0
+  Near other = (i : ℕ) → i ≤ suc bits → (i * other ≤ half + i * period) × (half + i * period < suc i * other)
+
+  -- What the line is at during what it carries last.
+  last_part : (l part : List ℕ) (t : ℕ) → ((i : ℕ) → i < length (l ++ part) → line (t + i) ≡ get_or (l ++ part) i 1)
+    → (i : ℕ) → i < length part → line (t + length l + i) ≡ get_or part i 1
+  last_part l part t on i h =
+    let place : t + length l + i ≡ t + (length l + i) = omega in
+    let index : length l + i - length l ≡ i = omega in
+    ap line place ∙ on (length l + i) (omega (length-append l part)) ∙ get_or-append_right l part 1 (length l + i) omega ∙ ap (λ n. get_or part n 1) index
+
+  first_part : (l part : List ℕ) (t : ℕ) → ((i : ℕ) → i < length (l ++ part) → line (t + i) ≡ get_or (l ++ part) i 1)
+    → (i : ℕ) → i < length l → line (t + i) ≡ get_or l i 1
+  first_part l part t on i h = on i (omega (length-append l part)) ∙ get_or-append l part 1 i h
+
+  -- A receiver that waits hears the words that the line then carries, all of them and nothing else.
+  pub hears : {other : ℕ} {words levels : List ℕ} → 0 < half → 0 < period → Near other → Carries other bits words levels → (t u : ℕ)
+    → run.left t ≡ 0 → run.last t ≡ 1 → ((i : ℕ) → i < length levels → line (t + i) ≡ get_or levels i 1) → u ≡ t + length levels
+    → (run.left u ≡ 0) × (run.last u ≡ 1) × (before heard u ≡ before heard t ++ words)
+  hears _ _ _ no_word t u idle up on at =
+    let same : u ≡ t = omega in
+    rw same (idle, up, sym (append-nil _))
+  hears some often near (at_rest {line = l} c) t u idle up on at =
+    let (idle', up', got) = hears some often near c t (t + length l) idle up (first_part l [ 1 ] t on) refl in
+    let (idle'', up'', got') = rests 1 (t + length l) u (omega (length-append l [ 1 ])) idle' up' (λ i h. last_part l [ 1 ] t on i h ∙ only i h) in
+    (idle'', up'', got' ∙ got)
+    where
+      only : (i : ℕ) → i < 1 → get_or {A = ℕ} [ 1 ] i 1 ≡ 1
+      only zero _ = refl
+      only (suc i) h = absurd omega
+  hears {other} some often near (one_word {words = words} {line = l} w small c) t u idle up on at =
+    let v = t + length l in
+    let (idle', up', got) = hears some often near c t v idle up (first_part l _ t on) refl in
+    let long = length-frame other bits w in
+    let level : (i n : ℕ) → i ≤ suc bits → i * other ≤ n → n < suc i * other → line (v + n) ≡ get_or (frame bits w) i 1 =
+          λ i n few from until. last_part l (held other (frame bits w)) t on n (omega (long, until, mul-le-mul_right {m = suc i} {n = suc (suc bits)} other (omega (few))))
+            ∙ held-at other (frame bits w) i n (omega (frame-length bits w)) from until in
+    let falls : line v ≡ 0 = (let place : v ≡ v + 0 = omega in ap line place ∙ level 0 0 omega omega (omega (near 0 omega))) in
+    let looked : (i : ℕ) → i ≤ suc bits → line (v + (half + i * period)) ≡ get_or (frame bits w) i 1 =
+          λ i few. level i (half + i * period) few (near i few).0 (near i few).1 in
+    let (idle'', up'', got') = looks w small often (suc bits) (half - 1) (suc v) _ omega (run.left_is v ∙ rw (idle', up', falls) refl)
+          (run.ticks_is v ∙ rw idle' refl) (nothing_seen bits w (run.seen (suc v))) (λ i few.
+            let place : suc v + (half - 1) + i * period ≡ v + (half + i * period) = omega in
+            let index : i ≡ suc bits - suc bits + i = omega in
+            ap line place ∙ looked i few ∙ ap (λ n. get_or (frame bits w) n 1) index) refl in
+    let (idle3, up3, got3) = rests (suc (suc bits) * other - suc (half + suc bits * period)) _ u (omega (at, length-append l (held other (frame bits w)), long, near (suc bits) omega)) idle'' up'' (λ i h.
+            let place : suc (suc v + (half - 1) + suc bits * period) + i ≡ v + (suc (half + suc bits * period) + i) = omega in
+            ap line place ∙ level (suc bits) (suc (half + suc bits * period) + i) omega (omega (near (suc bits) omega)) omega ∙ frame-end bits w) in
+    (idle3, up3, got3 ∙ got' ∙ (ap (λ l. l ++ [ w ]) (rw (run.heard_is v, idle') (append-nil _) ∙ got) ∙ append_assoc (before heard t) words [ w ]))
