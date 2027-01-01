@@ -50,10 +50,32 @@ width (join high low) = width high + width low
 width (slice _ bits _) = bits
 width (shift _ value _) = width value
 
--- What a circuit holds during one clock cycle: the value of each signal, and the words of each memory.
+-- What a circuit holds during one clock cycle: the value of each signal, the words of each memory, and the same for
+-- what stands inside each instance, named by the instance and the path from there. A record can't hold a record of
+-- its own kind, which is why the paths are here instead.
 pub record Moment : Type 0 where
   pub value : ℕ → ℕ
   pub word : ℕ → ℕ → ℕ
+  pub deep_value : ℕ → List ℕ → ℕ → ℕ
+  pub deep_word : ℕ → List ℕ → ℕ → ℕ → ℕ
+
+-- What the instance at a place holds, one step down. `inside j (inside i now)` is two steps down, and computes.
+abbrev pub inside : ℕ → Moment → Moment
+inside i now = record {
+  value = now.deep_value i [];
+  word = now.deep_word i [];
+  deep_value = λ j path. now.deep_value i (j ∷ path);
+  deep_word = λ j path. now.deep_word i (j ∷ path);
+}
+
+-- A moment of a circuit with nothing inside it.
+abbrev pub flat : (ℕ → ℕ) → (ℕ → ℕ → ℕ) → Moment
+flat value word = record {
+  value = value;
+  word = word;
+  deep_value = λ _ _ _. 0;
+  deep_word = λ _ _ _ _. 0;
+}
 
 abbrev pub compute : Math → (bits a b : ℕ) → ℕ
 compute both _ a b = bit_and a b

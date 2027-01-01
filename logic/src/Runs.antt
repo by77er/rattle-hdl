@@ -19,7 +19,12 @@ from std.Path use ap, fun_ext, refl, subst, sym, ◌∙◌, ◌≡◌
 
 -- A moment in which one signal has another value.
 abbrev pub put : Moment → (index value : ℕ) → Moment
-put now i v = record { value = λ j. cond (eqb j i) v (now.value j); word = now.word }
+put now i v = record {
+  value = λ j. cond (eqb j i) v (now.value j);
+  word = now.word;
+  deep_value = now.deep_value;
+  deep_word = now.deep_word;
+}
 
 -- What an item's place gets, once all before it have their values: only a wire's changes.
 abbrev pub place : Item → (index : ℕ) → Moment → Moment
@@ -130,7 +135,8 @@ fill_wires (head ∷ rest) i zero now front name e size at fits k here =
         subst (λ item. (place item i now).value k ≡ meaning now e) (sym is)
           (subst (λ m. cond (eqb m i) (meaning now e) (now.value m) ≡ meaning now e) {x = i} {y = k} omega (this i _ _)) in
   let later : meaning (fill rest (suc i) (place head i now)) e ≡ meaning now e =
-        meaning_same front _ now (fill_words rest (suc i) _ ∙ place_words head i now)
+        meaning_same front (fill rest (suc i) (place head i now)) now
+          (fill_words rest (suc i) (place head i now) ∙ place_words head i now)
           (λ m h. fill_before rest (suc i) m _ omega ∙ place_other head i m now omega) e fits_front in
   fill_before rest (suc i) k _ omega ∙ placed ∙ sym later
 fill_wires (head ∷ rest) i (suc j) now front name e size at fits k here =
@@ -171,7 +177,12 @@ eqb_same : (i : ℕ) → eqb i i ≡ true
 eqb_same i = grind
 
 abbrev pub put_word : Moment → (index : ℕ) → (ℕ → ℕ) → Moment
-put_word now m words = record { value = now.value; word = λ j p. cond (eqb j m) (words p) (now.word j p) }
+put_word now m words = record {
+  value = now.value;
+  word = λ j p. cond (eqb j m) (words p) (now.word j p);
+  deep_value = now.deep_value;
+  deep_word = now.deep_word;
+}
 
 -- What the edge changes in what the outside gives.
 abbrev pub edge : Item → (now next : Moment) → Moment
