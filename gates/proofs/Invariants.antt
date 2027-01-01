@@ -3,7 +3,7 @@ mod invariants ⦃this_target : ThisTarget⦄ where
 
 from Circuits.Bits use any, binary, last_carry, not_bits, nothing, number, ripple, zip_bits
 from Circuits.Circuit use Circuit, Fits, Follows, Settled, Starts, input, signal_bits
-from Circuits.Expr use Moment, meaning, moved, width
+from Circuits.Expr use Expr, Moment, choose, invert, join, literal, math, meaning, moved, read, shift, signal, slice, test, width
 from Circuits.Gates use AreBits, AreFlops, IsBit, IsBundle, Part, level, levels
 from Circuits.Growth use Extends
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
@@ -131,3 +131,19 @@ words-feed = record {
     × ((m n : Moment) → Follows now.g.old m n → levels n (take now.i now.flops.now) ≡ levels m (take now.i now.values.now));
   loop-i-measure = λ now. length now.flops - now.i;
 }
+
+-- How many operations an expression has, which each step of value takes away.
+abbrev pub size : Expr → ℕ
+size (signal _ _) = 0
+size (literal _ _) = 0
+size (read _ _ address) = size address + 1
+size (invert a) = size a + 1
+size (math _ a b) = size a + size b + 1
+size (test _ a b) = size a + size b + 1
+size (choose when then otherwise) = size when + size then + size otherwise + 1
+size (join high low) = size high + size low + 1
+size (slice _ _ a) = size a + 1
+size (shift _ value amount) = size value + size amount + 1
+
+abbrev pub lower-value-size : MutValue Circuit → RefValue Circuit → RefValue (List (List (List ℕ))) → RefValue Expr → ℕ
+lower-value-size _ _ _ e = size e.now

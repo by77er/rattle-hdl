@@ -1,0 +1,322 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Lower ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bits use binary, not_bits, number, number-binary, number-not
+from Circuits.Bounds use signal_width
+from Circuits.Circuit use Circuit, Fits, IsMemory, IsWidth, Settled, signal_bits
+from Circuits.Expr use Expr, Moment, meaning, width
+from Circuits.Gates use
+    AreBits, AreWords, Covers, IsWord, bits-at, bits-drop, bits-append, bits-take, covers_length, covers_memory,
+    covers_signal, is_word, length-levels, length_middle, level, level_head, levels, memory_there, nth, nth_is,
+    number_cond, number_middle, number_sides, reads_middle, reads_word, row, row_filled, row_is, seen, signal_there,
+    still_bits, still_covers, still_words, word_bits, word_one, word_says, word_width, words-nth
+from Circuits.Growth use Extends, extends_refl, extends_trans, still_settled
+use Rattle.gates.crate.needs as needs
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from native.List use drop, get_elem?, length, length-append, length-drop, take
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- ---- Where the row of a signal or a memory stands
+
+pub lower-value-in_bounds-places {𝓁} : needs.lower-value-in_bounds-places-goal {𝓁}
+lower-value-in_bounds-places known =
+  let at : signal_bits known.args.source.now known.in-Signal.field-1 ≡ some known.in-Signal.field-0
+    = rw (known.in-Signal.is) at known.requires.fits in
+  omega (signal_there known.args.source.now known.in-Signal.field-1 known.in-Signal.field-0 at,
+    covers_length known.requires.covers)
+
+pub lower-value-in_bounds-value {𝓁} : needs.lower-value-in_bounds-value-goal {𝓁}
+lower-value-in_bounds-value known =
+  let at : signal_bits known.args.source.now known.in-Signal.field-1 ≡ some known.in-Signal.field-0
+    = rw (known.in-Signal.is) at known.requires.fits in
+  let here : row known.args.places.now known.in-Signal.field-1 ≡ known.element-places.value
+    = row_is known.args.places.now known.in-Signal.field-1 known.element-places.value known.element-places.is in
+  let wide = signal_width known.args.source.now known.requires.sound known.in-Signal.field-1 known.in-Signal.field-0 at in
+  rw (known.deref.ensures.value)
+    (row_filled known.element-places.value known.in-Signal.field-0 wide.0
+      (rw (here) at (covers_signal known.requires.covers known.in-Signal.field-1 known.in-Signal.field-0 at).1))
+
+pub lower-value-in_bounds-places-2 {𝓁} : needs.lower-value-in_bounds-places-2-goal {𝓁}
+lower-value-in_bounds-places-2 known =
+  let fits = rw (known.in-Read.is) at known.requires.fits in
+  let (fa, mem) = fits in
+  omega (memory_there known.args.source.now known.in-Read.field-1 known.in-Read.field-0 (width known.in-Read.field-2) mem,
+    covers_length known.requires.covers)
+
+-- ---- What each operation asks of its operands
+
+pub lower-value-pick-requires-clause-address {𝓁} : needs.lower-value-pick-requires-clause-address-goal {𝓁}
+lower-value-pick-requires-clause-address known =
+  rw (known.deref-in-Read-2.ensures.value) (word_bits known.value-where_to.ensures.word)
+
+pub lower-value-pick-requires-clause-words {𝓁} : needs.lower-value-pick-requires-clause-words-goal {𝓁}
+lower-value-pick-requires-clause-words known =
+  let fits = rw (known.in-Read.is) at known.requires.fits in
+  let (fa, mem) = fits in
+  let here : row known.args.places.now known.in-Read.field-1 ≡ known.element-places.value
+    = row_is known.args.places.now known.in-Read.field-1 known.element-places.value known.element-places.is in
+  let (are, deep) = covers_memory known.requires.covers known.in-Read.field-1 known.in-Read.field-0 (width known.in-Read.field-2) mem in
+  let first : length (nth (row known.args.places.now known.in-Read.field-1) 0) ≡ known.in-Read.field-0
+    = (words-nth 0 (row known.args.places.now known.in-Read.field-1) (omega (deep)) are).1 in
+  let size : length known.value-where_to.result ≡ width known.in-Read.field-2
+    = rw (known.deref-address.ensures.value) at (word_width known.value-where_to.ensures.word) in
+  rw (known.deref-in-Read.ensures.value, known.deref-in-Read-2.ensures.value, sym here, first)
+    (still_words (row known.args.places.now known.in-Read.field-1) known.value-where_to.ensures.grows are,
+     deep ∙ ap (λ n. 2 ^ n) (sym size))
+
+pub lower-value-invert-requires {𝓁} : needs.lower-value-invert-requires-goal {𝓁}
+lower-value-invert-requires known =
+  rw (known.deref-in-Invert.ensures.value) (word_bits known.value-word.ensures.word)
+
+pub lower-value-value-second-requires-clause-covers {𝓁} : needs.lower-value-value-second-requires-clause-covers-goal {𝓁}
+lower-value-value-second-requires-clause-covers known =
+  still_covers known.value-first.ensures.grows known.requires.covers
+
+pub lower-value-math-requires {𝓁} : needs.lower-value-math-requires-goal {𝓁}
+lower-value-math-requires known =
+  let fits = rw (known.in-Math.is) at known.requires.fits in
+  let (fa, fb, same) = fits in
+  let first = rw (known.deref-a-in-Math.ensures.value) at known.value-first.ensures.word in
+  let second = rw (known.deref-b.ensures.value) at known.value-second.ensures.word in
+  rw (known.deref-in-Math.ensures.value, known.deref-in-Math-2.ensures.value)
+    (still_bits known.value-second.ensures.grows (word_bits first),
+     word_bits second,
+     word_width first ∙ same ∙ sym (word_width second))
+
+pub lower-value-value-second-in-Test-requires-clause-covers {𝓁} : needs.lower-value-value-second-in-Test-requires-clause-covers-goal {𝓁}
+lower-value-value-second-in-Test-requires-clause-covers known =
+  still_covers known.value-first-in-Test.ensures.grows known.requires.covers
+
+pub lower-value-test-only-requires {𝓁} : needs.lower-value-test-only-requires-goal {𝓁}
+lower-value-test-only-requires known =
+  let fits = rw (known.in-Test.is) at known.requires.fits in
+  let (fa, fb, same) = fits in
+  let first = rw (known.deref-a-in-Test.ensures.value) at known.value-first-in-Test.ensures.word in
+  let second = rw (known.deref-b-in-Test.ensures.value) at known.value-second-in-Test.ensures.word in
+  rw (known.deref-in-Test.ensures.value, known.deref-in-Test-2.ensures.value)
+    (still_bits known.value-second-in-Test.ensures.grows (word_bits first),
+     word_bits second,
+     word_width first ∙ same ∙ sym (word_width second))
+
+pub lower-value-value-yes-requires-clause-covers {𝓁} : needs.lower-value-value-yes-requires-clause-covers-goal {𝓁}
+lower-value-value-yes-requires-clause-covers known =
+  still_covers known.value-ask.ensures.grows known.requires.covers
+
+pub lower-value-value-no-requires-clause-covers {𝓁} : needs.lower-value-value-no-requires-clause-covers-goal {𝓁}
+lower-value-value-no-requires-clause-covers known =
+  still_covers (extends_trans known.value-ask.ensures.grows known.value-yes.ensures.grows) known.requires.covers
+
+pub lower-value-in_bounds-value-2 {𝓁} : needs.lower-value-in_bounds-value-2-goal {𝓁}
+lower-value-in_bounds-value-2 known =
+  let fits = rw (known.in-Choose.is) at known.requires.fits in
+  let (fw, ft, fo, one, same) = fits in
+  let ask = rw (known.deref-when.ensures.value) at known.value-ask.ensures.word in
+  rw (known.deref-in-Choose.ensures.value) (omega (word_width ask, one))
+
+pub lower-value-choose-requires {𝓁} : needs.lower-value-choose-requires-goal {𝓁}
+lower-value-choose-requires known =
+  let fits = rw (known.in-Choose.is) at known.requires.fits in
+  let (fw, ft, fo, one, same) = fits in
+  let ask = rw (known.deref-when.ensures.value) at known.value-ask.ensures.word in
+  let yes = rw (known.deref-then.ensures.value) at known.value-yes.ensures.word in
+  let no = rw (known.deref-otherwise.ensures.value) at known.value-no.ensures.word in
+  let at0 : get_elem? known.value-ask.result 0 ≡ some known.element-value.value
+    = rw (known.deref-in-Choose.ensures.value) at known.element-value.is in
+  rw (known.deref-in-Choose-2.ensures.value, known.deref-in-Choose-3.ensures.value)
+    (bits-at known.value-ask.result 0 known.element-value.value
+       (still_bits (extends_trans known.value-yes.ensures.grows known.value-no.ensures.grows) (word_bits ask)) at0,
+     still_bits known.value-no.ensures.grows (word_bits yes),
+     word_bits no,
+     word_width yes ∙ same ∙ sym (word_width no))
+
+pub lower-value-value-below-requires-clause-covers {𝓁} : needs.lower-value-value-below-requires-clause-covers-goal {𝓁}
+lower-value-value-below-requires-clause-covers known =
+  still_covers known.value-above.ensures.grows known.requires.covers
+
+pub lower-value-index-rest-requires {𝓁} : needs.lower-value-index-rest-requires-goal {𝓁}
+lower-value-index-rest-requires known =
+  let fits = rw (known.in-Slice.is) at known.requires.fits in
+  let (fa, small, room) = fits in
+  let word = rw (known.deref-a-in-Slice.ensures.value) at known.value-word-in-Slice.ensures.word in
+  let same : length known.deref-in-Slice.result.now ≡ length known.value-word-in-Slice.result
+    = ap length known.deref-in-Slice.ensures.value in
+  omega (known.from.is, room, word_width word, same)
+
+pub lower-value-index-requires {𝓁} : needs.lower-value-index-requires-goal {𝓁}
+lower-value-index-requires known =
+  let fits = rw (known.in-Slice.is) at known.requires.fits in
+  let (fa, small, room) = fits in
+  let word = rw (known.deref-a-in-Slice.ensures.value) at known.value-word-in-Slice.ensures.word in
+  let cut : known.index-rest.result.now ≡ drop known.from.result known.value-word-in-Slice.result
+    = rw (known.deref-in-Slice.ensures.value) at known.index-rest.ensures.value in
+  let same : length known.index-rest.result.now ≡ length known.value-word-in-Slice.result - known.from.result
+    = ap length cut ∙ length-drop known.from.result known.value-word-in-Slice.result in
+  omega (known.from.is, room, word_width word, same)
+
+pub lower-value-value-steps-requires-clause-covers {𝓁} : needs.lower-value-value-steps-requires-clause-covers-goal {𝓁}
+lower-value-value-steps-requires-clause-covers known =
+  still_covers known.value-word-in-Shift.ensures.grows known.requires.covers
+
+pub lower-value-shift-requires {𝓁} : needs.lower-value-shift-requires-goal {𝓁}
+lower-value-shift-requires known =
+  let word = rw (known.deref-amount.ensures.value) at known.value-word-in-Shift.ensures.word in
+  let steps = rw (known.deref-by.ensures.value) at known.value-steps.ensures.word in
+  rw (known.deref-in-Shift.ensures.value, known.deref-in-Shift-2.ensures.value)
+    (still_bits known.value-steps.ensures.grows (word_bits word), word_bits steps)
+
+-- ---- The circuit only grows
+
+pub lower-value-returns-clause-grows {𝓁} : needs.lower-value-returns-clause-grows-goal {𝓁}
+lower-value-returns-clause-grows known = elim known.match-e.branch [
+  | inl way ↦ rw (way.end-g) (extends_refl _)
+  | inr (inl way) ↦ rw (way.end-g) (extends_refl _)
+  | inr (inr (inl way)) ↦ extends_trans way.value-where_to.ensures.grows way.pick.ensures.grows
+  | inr (inr (inr (inl way))) ↦ extends_trans way.value-word.ensures.grows way.invert.ensures.grows
+  | inr (inr (inr (inr (inl way)))) ↦
+    extends_trans (extends_trans way.value-first.ensures.grows way.value-second.ensures.grows) way.math.ensures.grows
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+    extends_trans (extends_trans way.value-first-in-Test.ensures.grows way.value-second-in-Test.ensures.grows) way.test-only.ensures.grows
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+    extends_trans (extends_trans (extends_trans way.value-ask.ensures.grows way.value-yes.ensures.grows) way.value-no.ensures.grows)
+      way.choose.ensures.grows
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+    extends_trans way.value-above.ensures.grows way.value-below.ensures.grows
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦ way.value-word-in-Slice.ensures.grows
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦
+    extends_trans (extends_trans way.value-word-in-Shift.ensures.grows way.value-steps.ensures.grows) way.shift.ensures.grows
+]
+
+-- ---- The gates stand for the expression's value
+
+pub lower-value-returns-clause-word {𝓁} : needs.lower-value-returns-clause-word-goal {𝓁}
+lower-value-returns-clause-word known = elim known.match-e.branch [
+  | inl way ↦
+    (let at : signal_bits known.args.source.now way.in-Signal.field-1 ≡ some way.in-Signal.field-0
+       = rw (way.in-Signal.is) at known.requires.fits in
+     let here : row known.args.places.now way.in-Signal.field-1 ≡ way.element-places.value
+       = row_is known.args.places.now way.in-Signal.field-1 way.element-places.value way.element-places.is in
+     let first : nth (row known.args.places.now way.in-Signal.field-1) 0 ≡ way.element-value.value
+       = ap (λ r. nth r 0) here
+         ∙ nth_is way.element-places.value 0 way.element-value.value (rw (way.deref.ensures.value) at way.element-value.is) in
+     let (are, size) = covers_signal known.requires.covers way.in-Signal.field-1 way.in-Signal.field-0 at in
+     rw (way.end-g, way.value-is, way.append.ensures.value, way.new-out.ensures.value,
+         way.deref-in-Signal.ensures.value, way.in-Signal.is, sym first)
+       (is_word are size (λ now _. refl)))
+  | inr (inl way) ↦
+    (let fits = rw (way.in-Literal.is) at known.requires.fits in
+     let small : way.in-Literal.field-1 < 2 ^ way.in-Literal.field-0 = grind only (fits) in
+     rw (way.end-g, way.value-is, way.in-Literal.is)
+       (reads_word way.constant.ensures.reads way.constant.ensures.width
+         (λ now _. number-binary way.in-Literal.field-0 way.in-Literal.field-1 small)))
+  | inr (inr (inl way)) ↦
+    (let fits = rw (way.in-Read.is) at known.requires.fits in
+     let (fa, mem) = fits in
+     let here : row known.args.places.now way.in-Read.field-1 ≡ way.element-places.value
+       = row_is known.args.places.now way.in-Read.field-1 way.element-places.value way.element-places.is in
+     let (are, deep) = covers_memory known.requires.covers way.in-Read.field-1 way.in-Read.field-0 (width way.in-Read.field-2) mem in
+     let first : length (nth (row known.args.places.now way.in-Read.field-1) 0) ≡ way.in-Read.field-0
+       = (words-nth 0 (row known.args.places.now way.in-Read.field-1) (omega (deep)) are).1 in
+     let address = rw (way.deref-address.ensures.value) at way.value-where_to.ensures.word in
+     let words_is : way.deref-in-Read.result.now ≡ row known.args.places.now way.in-Read.field-1
+       = way.deref-in-Read.ensures.value ∙ sym here in
+     let reads = rw (words_is, way.deref-in-Read-2.ensures.value) at way.pick.ensures.reads in
+     let size = rw (words_is) at way.pick.ensures.width in
+     rw (way.value-is, way.in-Read.is)
+       (reads_word reads (size ∙ first)
+         (λ now settled. ap (λ p. number (levels now (nth (row known.args.places.now way.in-Read.field-1) p)))
+           (word_says address (still_settled way.pick.ensures.grows settled)))))
+  | inr (inr (inr (inl way))) ↦
+    (let word = rw (way.deref-a.ensures.value) at way.value-word.ensures.word in
+     let reads = rw (way.deref-in-Invert.ensures.value) at way.invert.ensures.reads in
+     let size = rw (way.deref-in-Invert.ensures.value) at way.invert.ensures.width in
+     rw (way.value-is, way.in-Invert.is)
+       (reads_word reads (size ∙ word_width word)
+         (λ now settled.
+           number-not (levels now way.value-word.result)
+             ∙ rw (length-levels now way.value-word.result, word_width word,
+                   word_says word (still_settled way.invert.ensures.grows settled)) refl)))
+  | inr (inr (inr (inr (inl way)))) ↦
+    (let first = rw (way.deref-a-in-Math.ensures.value) at way.value-first.ensures.word in
+     let second = rw (way.deref-b.ensures.value) at way.value-second.ensures.word in
+     let whole = rw (way.deref-in-Math.ensures.value, way.deref-in-Math-2.ensures.value) at way.math.ensures.word in
+     rw (way.value-is, way.in-Math.is)
+       (is_word (word_bits whole) (word_width whole ∙ word_width first)
+         (λ now settled.
+           word_says whole settled
+             ∙ rw (word_width first,
+                   word_says first (still_settled (extends_trans way.value-second.ensures.grows way.math.ensures.grows) settled),
+                   word_says second (still_settled way.math.ensures.grows settled)) refl)))
+  | inr (inr (inr (inr (inr (inl way))))) ↦
+    (let first = rw (way.deref-a-in-Test.ensures.value) at way.value-first-in-Test.ensures.word in
+     let second = rw (way.deref-b-in-Test.ensures.value) at way.value-second-in-Test.ensures.word in
+     let holds = rw (way.deref-in-Test.ensures.value, way.deref-in-Test-2.ensures.value) at way.test-only.ensures.level in
+     rw (way.value-is, way.push.ensures.value, way.new-out-in-Test.ensures.value, way.in-Test.is)
+       (word_one way.test-only.ensures.bit
+         (λ now settled.
+           holds now settled
+             ∙ rw (word_says first (still_settled (extends_trans way.value-second-in-Test.ensures.grows way.test-only.ensures.grows) settled),
+                   word_says second (still_settled way.test-only.ensures.grows settled)) refl)))
+  | inr (inr (inr (inr (inr (inr (inl way)))))) ↦
+    (let fits = rw (way.in-Choose.is) at known.requires.fits in
+     let (fw, ft, fo, one, same) = fits in
+     let ask = rw (one) at (rw (way.deref-when.ensures.value) at way.value-ask.ensures.word) in
+     let yes = rw (way.deref-then.ensures.value) at way.value-yes.ensures.word in
+     let no = rw (way.deref-otherwise.ensures.value) at way.value-no.ensures.word in
+     let reads = rw (way.deref-in-Choose-2.ensures.value, way.deref-in-Choose-3.ensures.value) at way.choose.ensures.reads in
+     let size = rw (way.deref-in-Choose-2.ensures.value) at way.choose.ensures.width in
+     let at0 : get_elem? way.value-ask.result 0 ≡ some way.element-value.value
+       = rw (way.deref-in-Choose.ensures.value) at way.element-value.is in
+     rw (way.value-is, way.in-Choose.is)
+       (reads_word reads (size ∙ word_width yes)
+         (λ now settled.
+           number_cond (level now way.element-value.value) (levels now way.value-yes.result) (levels now way.value-no.result)
+             ∙ rw (level_head way.element-value.value ask at0
+                     (still_settled (extends_trans (extends_trans way.value-yes.ensures.grows way.value-no.ensures.grows) way.choose.ensures.grows) settled),
+                   word_says yes (still_settled (extends_trans way.value-no.ensures.grows way.choose.ensures.grows) settled),
+                   word_says no (still_settled way.choose.ensures.grows settled)) refl)))
+  | inr (inr (inr (inr (inr (inr (inr (inl way))))))) ↦
+    (let above = rw (way.deref-high.ensures.value) at way.value-above.ensures.word in
+     let below = rw (way.deref-low.ensures.value) at way.value-below.ensures.word in
+     rw (way.value-is, way.append-in-Join-2.ensures.value, way.append-in-Join.ensures.value,
+         way.new-out-in-Join.ensures.value, way.deref-in-Join.ensures.value, way.deref-in-Join-2.ensures.value, way.in-Join.is)
+       (is_word
+         (bits-append way.value-below.result way.value-above.result (word_bits below)
+           (still_bits way.value-below.ensures.grows (word_bits above)))
+         (length-append way.value-below.result way.value-above.result ∙ omega (word_width below, word_width above))
+         (λ now settled.
+           number_sides now way.value-below.result way.value-above.result
+             ∙ rw (word_width below, word_says below settled,
+                   word_says above (still_settled way.value-below.ensures.grows settled)) refl)))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inl way)))))))) ↦
+    (let fits = rw (way.in-Slice.is) at known.requires.fits in
+     let (fa, small, room) = fits in
+     let word = rw (way.deref-a-in-Slice.ensures.value) at way.value-word-in-Slice.ensures.word in
+     let cut : way.index-rest.result.now ≡ drop way.from.result way.value-word-in-Slice.result
+       = rw (way.deref-in-Slice.ensures.value) at way.index-rest.ensures.value in
+     let cut2 : way.index.result.now ≡ take way.in-Slice.field-1 (drop way.from.result way.value-word-in-Slice.result)
+       = rw (cut) at way.index.ensures.value in
+     rw (way.value-is, way.append-in-Slice.ensures.value, way.new-out-in-Slice.ensures.value, cut2, way.from.is, way.in-Slice.is)
+       (reads_word (reads_middle way.in-Slice.field-0 way.in-Slice.field-1 way.value-word-in-Slice.result (word_bits word))
+         (length_middle way.in-Slice.field-0 way.in-Slice.field-1 way.value-word-in-Slice.result
+           (omega (room, word_width word)))
+         (λ now settled.
+           number_middle way.in-Slice.field-0 way.in-Slice.field-1 (levels now way.value-word-in-Slice.result)
+             ∙ rw (word_says word settled) refl)))
+  | inr (inr (inr (inr (inr (inr (inr (inr (inr way)))))))) ↦
+    (let word = rw (way.deref-amount.ensures.value) at way.value-word-in-Shift.ensures.word in
+     let steps = rw (way.deref-by.ensures.value) at way.value-steps.ensures.word in
+     let shape = rw (way.deref-in-Shift.ensures.value) at way.shift.ensures.bits in
+     let number_is = rw (way.deref-in-Shift.ensures.value, way.deref-in-Shift-2.ensures.value) at way.shift.ensures.number in
+     rw (way.value-is, way.in-Shift.is)
+       (is_word shape.0 (shape.1 ∙ word_width word)
+         (λ now settled.
+           number_is now settled
+             ∙ rw (word_width word,
+                   word_says word (still_settled (extends_trans way.value-steps.ensures.grows way.shift.ensures.grows) settled),
+                   word_says steps (still_settled way.shift.ensures.grows settled)) refl)))
+]

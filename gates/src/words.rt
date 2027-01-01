@@ -225,7 +225,7 @@ fn zeros(g: &Netlist, count: usize) -> Vec<usize>
     out
 }
 
-fn append(out: &mut Vec<usize>, a: &[usize])
+pub fn append(out: &mut Vec<usize>, a: &[usize])
     ensures { out.new ≡ out.old ++ a.now }
 {
     let mut i = 0;

@@ -1,15 +1,15 @@
 -- Circuits of gates: signals of one bit, and what they say of a circuit whose signals have many.
 
-from Circuits.Bits use bit, nothing, number, number-next, number_fits, slid, xor
-from Circuits.Bounds use signal_fits
+from Circuits.Bits use bit, nothing, number, number-append, number-drop, number-next, number-take, number_fits, slid, xor
+from Circuits.Bounds use at_or_not, signal_fits
 from Circuits.Circuit use
-    Circuit, Follows, IsRegister, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
+    Circuit, Follows, IsMemory, IsRegister, Item, Settled, Sound, Starts, drive, input, memory, output, register, signal_bits, wire, write
 from Circuits.Expr use
     Expr, Math, Moment, Test, both, choose, differ, either, invert, join, left, literal, math, meaning, read, right, shift, signal, slice, test
-from Circuits.Growth use Extends, old_or_last, still_register, still_settled, still_signal
-from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
+from Circuits.Growth use Extends, at_bound, old_or_last, still_register, still_settled, still_signal
+from Prim.Native.Nat use bit_and, bit_or, bit_xor, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
 from native.Bool use eqb
-from native.List use drop, drop_of_length-le, get_elem?, length, length-take_of_le, take, take_of_length-le
+from native.List use drop, drop_of_length-le, get_elem?, length, length-drop, length-take_of_le, take, take_of_length-le
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.List use List, append-nil, append_assoc, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌⊎◌
@@ -461,3 +461,101 @@ pub bundle-one : (c : Circuit) (word : List ℕ) (k i : ℕ) → Sound c → Are
   → (now : Moment) → Settled c now → meaning now (signal 1 i) ≡ number (levels now (drop k word))
 bundle-one c word k i sound bits at last now settled =
   rw (bit_value c sound settled (bits-at word k i bits at), drop_at word k i at, drop_all word (suc k) (omega (last))) omega
+
+-- ---- Where a whole circuit is among the gates
+
+--  covers a source circuit when each of its signals has its bits among the gates, with as many as it should,
+-- and each of its memories one word of bits for each place. Nothing is said of the other items, which hold no value.
+unfoldable pub Covers : Circuit → Places → Circuit → Type 0
+Covers g places source =
+  (length source ≤ length places)
+  × ((i bits : ℕ) → signal_bits source i ≡ some bits → AreBits g (nth (row places i) 0) × (length (nth (row places i) 0) ≡ bits))
+  × ((i bits p : ℕ) → IsMemory source i bits p → AreWords g bits (row places i) × (length (row places i) ≡ 2 ^ p))
+
+pub covers_of : {g : Circuit} {places : Places} {source : Circuit} → length source ≤ length places
+  → ((i bits : ℕ) → signal_bits source i ≡ some bits → AreBits g (nth (row places i) 0) × (length (nth (row places i) 0) ≡ bits))
+  → ((i bits p : ℕ) → IsMemory source i bits p → AreWords g bits (row places i) × (length (row places i) ≡ 2 ^ p))
+  → Covers g places source
+unfolding Covers
+covers_of a b c = (a, b, c)
+
+pub covers_length : {g : Circuit} {places : Places} {source : Circuit} → Covers g places source → length source ≤ length places
+unfolding Covers
+covers_length h = h.0
+
+pub covers_signal : {g : Circuit} {places : Places} {source : Circuit} → Covers g places source
+  → (i bits : ℕ) → signal_bits source i ≡ some bits → AreBits g (nth (row places i) 0) × (length (nth (row places i) 0) ≡ bits)
+unfolding Covers
+covers_signal h = h.1
+
+pub covers_memory : {g : Circuit} {places : Places} {source : Circuit} → Covers g places source
+  → (i bits p : ℕ) → IsMemory source i bits p → AreWords g bits (row places i) × (length (row places i) ≡ 2 ^ p)
+unfolding Covers
+covers_memory h = h.2
+
+pub still_covers : {old new : Circuit} {places : Places} {source : Circuit} → Extends old new → Covers old places source → Covers new places source
+unfolding Covers
+still_covers {places = places} more (len, signals, memories) =
+  (len,
+   λ i bits at. (still_bits more (signals i bits at).0, (signals i bits at).1),
+   λ i bits p at. (still_words (row places i) more (memories i bits p at).0, (memories i bits p at).1))
+
+-- A signal or a memory stands within the circuit, so it has a row of places.
+pub signal_there : (c : Circuit) (i bits : ℕ) → signal_bits c i ≡ some bits → i < length c
+signal_there c i bits at = elim (at_or_not c i) as (λ _. i < length c) [
+  | inl none_there ↦ absurd (grind only (at, none_there))
+  | inr there ↦ at_bound c i there.1
+]
+
+pub memory_there : (c : Circuit) (i bits p : ℕ) → IsMemory c i bits p → i < length c
+unfolding IsMemory
+memory_there c i bits p h = at_bound c i h.1
+
+-- ---- Words of one bit, and parts of words
+
+pub word_one : {c : Circuit} {i : ℕ} {v : Moment → Bool} → IsBit c i
+  → ((now : Moment) → Settled c now → level now i ≡ v now) → IsWord c [ i ] 1 (λ now. cond (v now) 1 0)
+unfolding IsWord
+word_one bit says = ((bit, tt), refl, λ now settled. rw (says now settled) omega)
+
+-- A word of one bit is 1 exactly when its only bit is high.
+pub level_head : {c : Circuit} {ids : List ℕ} {value : Moment → ℕ} {now : Moment} (i : ℕ) → IsWord c ids 1 value
+  → get_elem? ids 0 ≡ some i → Settled c now → level now i ≡ eqb (value now) 1
+level_head {ids = []} i w at settled = absurd grind
+level_head {ids = x ∷ []} {value = value} {now = now} i w at settled =
+  rw (sym (some-injective _ _ at)) (sym (level_is (value now) (level now x) (sym (omega (word_says w settled)))))
+level_head {ids = x ∷ (y ∷ rest)} i w at settled = absurd (omega (word_width w))
+
+pub number_cond : (b : Bool) (x y : List Bool) → number (cond b x y) ≡ cond b (number x) (number y)
+number_cond true _ _ = refl
+number_cond false _ _ = refl
+
+pub reads_middle : {c : Circuit} (low bits : ℕ) (a : List ℕ) → AreBits c a
+  → Reads c (take bits (drop low a)) (λ now. take bits (drop low (levels now a)))
+unfolding Reads
+reads_middle low bits a h =
+  (bits-take bits (drop low a) (bits-drop low a h),
+   λ now _. levels-take now bits (drop low a) ∙ ap (take bits) (levels-drop now low a))
+
+pub number_middle : (low bits : ℕ) (bs : List Bool) → number (take bits (drop low bs)) ≡ number bs / 2 ^ low % 2 ^ bits
+number_middle low bits bs = number-take bits (drop low bs) ∙ ap (λ v. v % 2 ^ bits) (number-drop low bs)
+
+pub length_middle : (low bits : ℕ) (a : List ℕ) → low + bits ≤ length a → length (take bits (drop low a)) ≡ bits
+length_middle low bits a h = length-take_of_le bits (drop low a) (omega (length-drop low a))
+
+-- Two words side by side, the lower one first.
+pub number_sides : (now : Moment) (low high : List ℕ)
+  → number (levels now (low ++ high)) ≡ number (levels now high) * 2 ^ length low + number (levels now low)
+number_sides now low high =
+  ap number (levels-append now low high) ∙ number-append (levels now low) (levels now high)
+    ∙ ap (λ n. number (levels now high) * 2 ^ n + number (levels now low)) (length-levels now low)
+
+pub row_is : (places : Places) (i : ℕ) (r : List (List ℕ)) → get_elem? places i ≡ some r → row places i ≡ r
+row_is [] i r e = absurd grind
+row_is (x ∷ rest) zero r e = some-injective _ _ e
+row_is (x ∷ rest) (suc i) r e = row_is rest i r e
+
+-- A row that holds a word of at least one bit is not empty.
+pub row_filled : (r : List (List ℕ)) (bits : ℕ) → 0 < bits → length (nth r 0) ≡ bits → 0 < length r
+row_filled [] bits h e = absurd omega
+row_filled (w ∷ rest) bits h e = omega

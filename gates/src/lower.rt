@@ -1,0 +1,82 @@
+//! Turning a source circuit into gates.
+
+use crate::netlist::Netlist;
+use crate::words::{append, choose, constant, invert, math, pick, shift, test};
+use hdl::circuit::Circuit;
+use hdl::expr::Expr;
+use std::vec::Vec;
+
+ghost { use Circuits.Bits as bits };
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Gates as gates };
+ghost { from Circuits.Growth use Extends };
+
+/// The gates of one of the source circuit's expressions, as the bits of its value, the lowest first. `places` says
+/// where the source's own items stand among the gates.
+pub fn value(g: &mut Netlist, source: &Circuit, places: &[Vec<Vec<usize>>], e: &Expr) -> Vec<usize>
+    requires sound { logic.Sound source.now }
+    requires fits { logic.Fits source.now e.now }
+    requires covers { gates.Covers g.old places.now source.now }
+    ensures grows { Extends g.old g.new }
+    ensures word {
+        gates.IsWord g.new result (expr.width e.now) (λ now. expr.meaning (gates.seen places.now now) e.now)
+    }
+{
+    match e {
+        Expr::Signal(_, index) => {
+            let mut out = Vec::new();
+            append(&mut out, &places[*index][0]);
+            out
+        }
+        Expr::Literal(size, number) => constant(g, *size as usize, *number),
+        Expr::Read(_, store, address) => {
+            let where_to = value(g, source, places, address);
+            pick(g, &places[*store], &where_to)
+        }
+        Expr::Invert(a) => {
+            let word = value(g, source, places, a);
+            invert(g, &word)
+        }
+        Expr::Math(op, a, b) => {
+            let first = value(g, source, places, a);
+            let second = value(g, source, places, b);
+            math(g, *op, &first, &second)
+        }
+        Expr::Test(op, a, b) => {
+            let first = value(g, source, places, a);
+            let second = value(g, source, places, b);
+            let only = test(g, *op, &first, &second);
+            let mut out = Vec::new();
+            out.push(only);
+            out
+        }
+        Expr::Choose(when, then, otherwise) => {
+            let ask = value(g, source, places, when);
+            let yes = value(g, source, places, then);
+            let no = value(g, source, places, otherwise);
+            choose(g, ask[0], &yes, &no)
+        }
+        Expr::Join(high, low) => {
+            let above = value(g, source, places, high);
+            let below = value(g, source, places, low);
+            let mut out = Vec::new();
+            append(&mut out, &below);
+            append(&mut out, &above);
+            out
+        }
+        Expr::Slice(low, size, a) => {
+            let word = value(g, source, places, a);
+            let from = *low as usize;
+            let rest = &word[from..];
+            let mut out = Vec::new();
+            append(&mut out, &rest[..*size as usize]);
+            out
+        }
+        Expr::Shift(way, amount, by) => {
+            let word = value(g, source, places, amount);
+            let steps = value(g, source, places, by);
+            shift(g, *way, &word, &steps)
+        }
+    }
+}
