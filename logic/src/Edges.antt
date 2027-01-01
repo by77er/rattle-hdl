@@ -8,7 +8,7 @@ from Circuits.Expr use Expr, Moment, meaning, width
 from Circuits.Growth use at_bound, at_end, at_whole, old_or_last, still_fits, take_extends
 from Circuits.Gates use take_more
 from Circuits.Runs use at_least_once
-from Circuits.Values use Small, Within, moment, within_fits
+from Circuits.Values use Kept, Small, Within, moment, within_fits
 from native.Bool use eqb
 from native.List use
     drop, take-length,
@@ -19,6 +19,12 @@ from std.List use List, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Option use Option, some, some-injective
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+-- A circuit with the tables of one of its cycles.
+pub record Held : Type 0 where
+  pub circuit : Circuit
+  pub values : List ℕ
+  pub words : List (List ℕ)
 
 -- Every memory has room in the table for all of its words, and the tables are as long as the circuit.
 abbrev pub Roomy : Circuit → List ℕ → List (List ℕ) → Type 0
@@ -318,3 +324,22 @@ one_edge c i now next next' later later' item sound complete roomy within bounds
     by (wire a b) there (to_next, to_later) = quiet (wire a b) there to_next to_later tt
     by (register a b d f) there (to_next, to_later) = quiet (register a b d f) there to_next to_later tt
     by (memory a b d f g) there (to_next, to_later) = quiet (memory a b d f g) there to_next to_later tt
+
+-- Settling the tables again keeps the edge that was taken.
+pub still_follows : (c : Circuit) (now : Moment) (next values : List ℕ) (later : List (List ℕ))
+    → Sound c → Follows c now (moment next later) → Kept c next values
+    → Follows c now (moment values later)
+unfolding Sound Follows Steps IsRegisterOn
+still_follows c now next values later sound follows kept i item at = ((follows i item at).0, by item at)
+  where
+    by : (thing : Item) → get_elem? c i ≡ some thing → Moves thing (λ _. true) now (moment values later)
+    by (drive r which e) there =
+      let (name, first, register_there) = (sound i _ there).1 in
+      kept.1 r _ name which first (at_whole c i r register_there) ∙ (follows i _ there).1
+    by (write m which en ad va) there = (follows i _ there).1
+    by (input _ _) _ = tt
+    by (clock _) _ = tt
+    by (output _ _) _ = tt
+    by (wire _ _) _ = tt
+    by (register _ _ _ _) _ = tt
+    by (memory _ _ _ _ _) _ = tt

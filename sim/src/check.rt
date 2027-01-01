@@ -1,0 +1,140 @@
+//! Checking that a circuit can be run as it stands.
+
+use hdl::circuit::{Circuit, Item};
+use hdl::expr::{Expr, Tree};
+
+ghost { use Circuits.Circuit as logic };
+ghost { use Circuits.Expr as expr };
+ghost { use Circuits.Values as tables };
+ghost { from native.List use drop, get_elem?, length };
+
+/// Whether every number the expression works out fits a machine word.
+pub fn small(e: &Expr) -> bool
+    ensures { result ≡ true → tables.Small e.now }
+{
+    match e.tree() {
+        Tree::Signal(bits, _) => *bits <= 64,
+        Tree::Literal(bits, _) => *bits <= 64,
+        Tree::Read(bits, _, address) => *bits <= 64 && small(address),
+        Tree::Invert(a) => small(a),
+        Tree::Math(_, a, b) => small(a) && small(b),
+        Tree::Test(_, a, b) => small(a) && small(b),
+        Tree::Choose(when, then, otherwise) => small(when) && small(then) && small(otherwise),
+        Tree::Join(high, low) =>
+            (high.width() as u64) + (low.width() as u64) <= 64 && low.width() < 64
+                && small(high) && small(low),
+        Tree::Slice(_, bits, a) => *bits <= 64 && small(a),
+        Tree::Shift(_, value, amount) => small(value) && small(amount),
+    }
+}
+
+/// Whether the item's numbers fit a machine word.
+pub fn small_item(item: &Item) -> bool
+    ensures { result ≡ true → tables.SmallItem item.now }
+{
+    match item {
+        Item::Wire(_, e) => small(e),
+        Item::Output(_, e) => small(e),
+        Item::Drive(_, _, e) => small(e),
+        Item::Write(_, _, enable, address, value) => small(enable) && small(address) && small(value),
+        Item::Input(_, _) => true,
+        Item::Clock(_) => true,
+        Item::Register(_, _, _, _) => true,
+        Item::Memory(_, _, _, _, _) => true,
+    }
+}
+
+/// Whether every number in the circuit from the i-th item on fits a machine word.
+fn small_from(circuit: &Circuit, i: usize) -> bool
+    requires within_bound { i ≤ length circuit.now }
+    ensures {
+        result ≡ true → ((j : ℕ) (item : logic.Item) → i ≤ j
+          → get_elem? circuit.now j ≡ Some item → tables.SmallItem item) }
+{
+    if i == circuit.items().len() {
+        true
+    } else {
+        small_item(&circuit.items()[i]) && small_from(circuit, i + 1)
+    }
+}
+
+/// Whether every number in the circuit fits a machine word.
+pub fn all_small(circuit: &Circuit) -> bool
+    ensures { result ≡ true → tables.AllSmall circuit.now }
+{
+    small_from(circuit, 0)
+}
+
+/// Whether the item says what becomes of the place.
+pub fn sets(item: &Item, index: usize) -> bool
+    ensures { result ≡ logic.sets item.now index }
+{
+    match item {
+        Item::Drive(at, _, _) => *at == index,
+        Item::Write(at, _, _, _, _) => *at == index,
+        Item::Input(_, _) => false,
+        Item::Clock(_) => false,
+        Item::Output(_, _) => false,
+        Item::Wire(_, _) => false,
+        Item::Register(_, _, _, _) => false,
+        Item::Memory(_, _, _, _, _) => false,
+    }
+}
+
+/// Whether no item from the i-th on says what becomes of the place.
+fn none_from(circuit: &Circuit, index: usize, i: usize) -> bool
+    requires within_bound { i ≤ length circuit.now }
+    ensures { result ≡ true → logic.times_set (drop i circuit.now) index ≡ 0 }
+{
+    if i == circuit.items().len() {
+        true
+    } else {
+        !sets(&circuit.items()[i], index) && none_from(circuit, index, i + 1)
+    }
+}
+
+/// Whether exactly one item from the i-th on says what becomes of the place.
+fn once_from(circuit: &Circuit, index: usize, i: usize) -> bool
+    requires within_bound { i ≤ length circuit.now }
+    ensures { result ≡ true → logic.times_set (drop i circuit.now) index ≡ 1 }
+{
+    if i == circuit.items().len() {
+        false
+    } else if sets(&circuit.items()[i], index) {
+        none_from(circuit, index, i + 1)
+    } else {
+        once_from(circuit, index, i + 1)
+    }
+}
+
+/// Whether every register and memory from the i-th item on is set by exactly one item.
+fn complete_from(circuit: &Circuit, i: usize) -> bool
+    requires within_bound { i ≤ length circuit.now }
+    ensures {
+        result ≡ true → ((j : ℕ) (item : logic.Item) → i ≤ j
+          → get_elem? circuit.now j ≡ Some item → logic.keeps item ≡ true
+          → logic.times_set circuit.now j ≡ 1) }
+{
+    if i == circuit.items().len() {
+        true
+    } else {
+        let here = match &circuit.items()[i] {
+            Item::Register(_, _, _, _) => once_from(circuit, i, 0),
+            Item::Memory(_, _, _, _, _) => once_from(circuit, i, 0),
+            Item::Input(_, _) => true,
+            Item::Clock(_) => true,
+            Item::Output(_, _) => true,
+            Item::Wire(_, _) => true,
+            Item::Drive(_, _, _) => true,
+            Item::Write(_, _, _, _, _) => true,
+        };
+        here && complete_from(circuit, i + 1)
+    }
+}
+
+/// Whether every register is driven by one item and every memory written by one.
+pub fn complete(circuit: &Circuit) -> bool
+    ensures { result ≡ true → logic.Complete circuit.now }
+{
+    complete_from(circuit, 0)
+}

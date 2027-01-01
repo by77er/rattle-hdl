@@ -3,5 +3,6 @@
 #![targets("x86_64-linux")]
 #![total]
 
+pub mod check;
 pub mod state;
 pub mod cycle;

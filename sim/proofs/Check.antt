@@ -1,0 +1,155 @@
+from RattleGenerated.Prelude use ThisTarget, inl, inr
+mod Check ⦃this_target : ThisTarget⦄ where
+
+use Rattle.sim.crate.needs as needs
+
+from Circuits.Circuit use Complete, Item, sets, times_set
+from Circuits.Growth use at_bound
+from Circuits.Values use AllSmall, got
+from Circuits.Edges use same_or_not
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌
+from native.List use drop, drop-eq-get_or-cons, drop_of_length-le, get_elem?, get_or, length
+from native.Numerals use add-one
+from std.Bool use Bool, cond, false, true
+from std.List use [], ◌∷◌
+from std.Option use some, some-injective
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- ---- What fits a machine word
+
+-- Every item from this one on, if this one fits and so does every later one.
+pub check-small_from-returns {ᵍ} : needs.check-small_from-returns-goal {ᵍ}
+check-small_from-returns known =
+  let items_same : known.items.result.now ≡ known.args.circuit.now
+    = rw (known.items.ensures.value) refl in
+  λ yes. elim known.if-i-len.branch [
+  | inl way ↦ λ j item more at.
+    absurd (omega (at_bound known.args.circuit.now j at, more, way.if-i-len.is,
+      known.len.ensures.value, ap length items_same))
+  | inr way ↦ elim way.after-if-small_item.branch [
+    | inl one ↦ λ j item more at. elim (same_or_not known.args.i j) [
+      | inl here ↦
+        let same : item ≡ way.element-value.value
+          = some-injective _ _ (sym at ∙ rw (way.items-else-i-len.ensures.value, here) at way.element-value.is) in
+        rw (same) (way.small_item.ensures.value one.if-small_item.is)
+      | inr apart ↦ one.small_from.ensures.value one.if-small_from.is j item (omega (more, apart)) at
+      ]
+    | inr none ↦
+      let no : false ≡ true = sym (way.value-is ∙ none.value-is) ∙ yes in
+      absurd cc
+    ]
+  ]
+
+-- ---- What sets a place
+
+-- Nothing from this item on, if this one does not and nothing later does.
+pub check-none_from-returns {ᵍ} : needs.check-none_from-returns-goal {ᵍ}
+check-none_from-returns known =
+  let items_same : known.items.result.now ≡ known.args.circuit.now
+    = rw (known.items.ensures.value) refl in
+  λ yes. elim known.if-i-len.branch [
+  | inl way ↦
+    let gone : drop known.args.i known.args.circuit.now ≡ []
+      = drop_of_length-le known.args.circuit.now
+          (omega (way.if-i-len.is, known.len.ensures.value, ap length items_same)) in
+    rw (gone) refl
+  | inr way ↦ elim way.after-if-not-sets.branch [
+    | inl one ↦
+      let less : known.args.i < length known.args.circuit.now
+        = omega (known.requires.within_bound, known.len.ensures.value, ap length items_same,
+            way.if-i-len.is) in
+      let here : get_elem? known.args.circuit.now known.args.i ≡ some way.element-value.value
+        = rw (way.items-else-i-len.ensures.value) at way.element-value.is in
+      let one_item : drop known.args.i known.args.circuit.now
+          ≡ way.element-value.value ∷ drop (suc known.args.i) known.args.circuit.now
+        = drop-eq-get_or-cons known.args.circuit.now known.args.i way.element-value.value less
+          ∙ ap (λ x. x ∷ drop (suc known.args.i) known.args.circuit.now)
+              (got known.args.circuit.now known.args.i way.element-value.value
+                way.element-value.value here) in
+      rw (one_item, sym way.sets.ensures.value, one.if-not-sets.is, sym (add-one known.args.i))
+        (omega (one.none_from.ensures.value one.if-none_from.is))
+    | inr none ↦
+      let no : false ≡ true = sym (way.value-is ∙ none.value-is) ∙ yes in
+      absurd cc
+    ]
+  ]
+
+-- One item from this one on, if this one sets it and nothing later does, or this one does not and one later does.
+pub check-once_from-returns {ᵍ} : needs.check-once_from-returns-goal {ᵍ}
+check-once_from-returns known =
+  let items_same : known.items.result.now ≡ known.args.circuit.now
+    = rw (known.items.ensures.value) refl in
+  λ yes. elim known.if-i-len.branch [
+  | inl way ↦
+    let no : false ≡ true = sym way.value-is ∙ yes in
+    absurd cc
+  | inr way ↦
+    let less : known.args.i < length known.args.circuit.now
+      = omega (known.requires.within_bound, known.len.ensures.value, ap length items_same,
+          way.if-i-len.is) in
+    let here : get_elem? known.args.circuit.now known.args.i ≡ some way.element-value.value
+      = rw (way.items-else-i-len.ensures.value) at way.element-value.is in
+    let one_item : drop known.args.i known.args.circuit.now
+        ≡ way.element-value.value ∷ drop (suc known.args.i) known.args.circuit.now
+      = drop-eq-get_or-cons known.args.circuit.now known.args.i way.element-value.value less
+        ∙ ap (λ x. x ∷ drop (suc known.args.i) known.args.circuit.now)
+            (got known.args.circuit.now known.args.i way.element-value.value
+              way.element-value.value here) in
+    elim way.if-sets.branch [
+    | inl one ↦
+      rw (one_item, sym way.sets.ensures.value, one.if-sets.is, sym (add-one known.args.i))
+        (omega (one.none_from.ensures.value (sym (way.value-is ∙ one.value-is) ∙ yes)))
+    | inr none ↦
+      rw (one_item, sym way.sets.ensures.value, none.if-sets.is, sym (add-one known.args.i))
+        (omega (none.once_from.ensures.value (sym (way.value-is ∙ none.value-is) ∙ yes)))
+    ]
+  ]
+
+-- ---- What every register and memory needs
+
+-- Every register and memory from this item on, if this one is set once and so is every later one.
+pub check-complete_from-returns {ᵍ} : needs.check-complete_from-returns-goal {ᵍ}
+check-complete_from-returns known =
+  let items_same : known.items.result.now ≡ known.args.circuit.now
+    = rw (known.items.ensures.value) refl in
+  λ yes. elim known.if-i-len.branch [
+  | inl way ↦ λ j item more at keeps_it.
+    absurd (omega (at_bound known.args.circuit.now j at, more, way.if-i-len.is,
+      known.len.ensures.value, ap length items_same))
+  | inr way ↦ elim way.after-if-here.branch [
+    | inl one ↦ λ j item more at keeps_it. elim (same_or_not known.args.i j) [
+      | inl here ↦
+        let same : item ≡ way.element-value.value
+          = some-injective _ _ (sym at
+              ∙ rw (way.items-else-i-len.ensures.value, here) at way.element-value.is) in
+        elim way.match-items.branch [
+        | inl it ↦ rw (sym here) (it.once_from-here.ensures.value (sym it.here-is ∙ one.if-here.is))
+        | inr (inl it) ↦
+          rw (sym here) (it.once_from-here-in-Memory.ensures.value (sym it.here-is ∙ one.if-here.is))
+        | inr (inr (inl it)) ↦
+          let no : false ≡ true = rw (same, it.in-Input.is) at keeps_it in absurd cc
+        | inr (inr (inr (inl it))) ↦
+          let no : false ≡ true = rw (same, it.in-Clock.is) at keeps_it in absurd cc
+        | inr (inr (inr (inr (inl it)))) ↦
+          let no : false ≡ true = rw (same, it.in-Output.is) at keeps_it in absurd cc
+        | inr (inr (inr (inr (inr (inl it))))) ↦
+          let no : false ≡ true = rw (same, it.in-Wire.is) at keeps_it in absurd cc
+        | inr (inr (inr (inr (inr (inr (inl it)))))) ↦
+          let no : false ≡ true = rw (same, it.in-Drive.is) at keeps_it in absurd cc
+        | inr (inr (inr (inr (inr (inr (inr it)))))) ↦
+          let no : false ≡ true = rw (same, it.in-Write.is) at keeps_it in absurd cc
+        ]
+      | inr apart ↦
+        one.complete_from.ensures.value one.if-complete_from.is j item (omega (more, apart)) at keeps_it
+      ]
+    | inr none ↦
+      let no : false ≡ true = sym (way.value-is ∙ none.value-is) ∙ yes in
+      absurd cc
+    ]
+  ]
+
+-- So the whole circuit is complete.
+pub check-complete-returns {ᵍ} : needs.check-complete-returns-goal {ᵍ}
+unfolding Complete
+check-complete-returns known = λ yes i item at keeps_it.
+  known.complete_from.ensures.value yes i item omega at keeps_it

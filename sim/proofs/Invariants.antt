@@ -38,3 +38,20 @@ cycle-copy_rows-size words _ i = length words.now - i
 abbrev pub cycle-edge-size : RefValue Circuit → RefValue (List ℕ) → RefValue (List (List ℕ))
     → MutValue (List ℕ) → MutValue (List (List ℕ)) → ℕ → ℕ
 cycle-edge-size circuit _ _ _ _ i = length circuit.now - i
+
+-- Checking an expression, going into it.
+abbrev pub check-small-size : RefValue Expr → ℕ
+check-small-size e = size e.now
+
+-- Checking the items, one at a time.
+abbrev pub check-small_from-size : RefValue Circuit → ℕ → ℕ
+check-small_from-size circuit i = length circuit.now - i
+
+abbrev pub check-none_from-size : RefValue Circuit → ℕ → ℕ → ℕ
+check-none_from-size circuit _ i = length circuit.now - i
+
+abbrev pub check-once_from-size : RefValue Circuit → ℕ → ℕ → ℕ
+check-once_from-size circuit _ i = length circuit.now - i
+
+abbrev pub check-complete_from-size : RefValue Circuit → ℕ → ℕ
+check-complete_from-size circuit i = length circuit.now - i
