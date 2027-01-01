@@ -1,0 +1,145 @@
+//! One of the official riscv-tests on the core. The test comes as a file of words, one 32-bit word a line in
+//! hexadecimal, lowest place of memory first; `tests/riscv.sh` makes those files from the tests' own assembly.
+//!
+//! A test says how it went by storing 1, which is passed, or 2, which is failed, at the last word of the memory,
+//! and leaves the number of the check that failed in x3. The exit code says the same: 0 passed, 5 failed.
+
+#![targets("x86_64-linux")]
+
+use hdl::circuit::Circuit;
+use hdl::verilog;
+use riscv::core::core;
+use sim::run::Run;
+
+ghost { from native.List use get_or };
+
+/// How many bits of word address the memory has, and how many clocks to give the test.
+const PLACES: u32 = 12;
+const CLOCKS: usize = 40000;
+
+/// What a hexadecimal digit is worth. Anything else is worth nothing.
+fn digit(letter: u8) -> u64
+    ensures small { result < 16 }
+{
+    if letter >= 48 && letter <= 57 {
+        (letter - 48) as u64
+    } else if letter >= 97 && letter <= 102 {
+        (letter - 87) as u64
+    } else if letter >= 65 && letter <= 70 {
+        (letter - 55) as u64
+    } else {
+        0
+    }
+}
+
+/// Puts one word at the end, where every word so far is one the memory can hold.
+fn note(words: &mut Vec<u64>, value: u64)
+    requires small { (place : ℕ) → get_or words.old place 0 < 2 ^ 32 }
+    requires value { value < 2 ^ 32 }
+    ensures small { (place : ℕ) → get_or words.new place 0 < 2 ^ 32 }
+{
+    words.push(value);
+}
+
+/// Every word of `raw` from the i-th on, each cut down to what the memory can hold.
+fn bounded(raw: &[u64], i: usize, words: &mut Vec<u64>)
+    requires small { (place : ℕ) → get_or words.old place 0 < 2 ^ 32 }
+    ensures small { (place : ℕ) → get_or words.new place 0 < 2 ^ 32 }
+{
+    if i < raw.len() {
+        note(words, raw[i] % 4294967296);
+        bounded(raw, i + 1, words);
+    }
+}
+
+/// The words the file holds, in the order it gives them. A word is the digits of one line, and a line with no
+/// digits is no word.
+fn words_of(text: &[u8]) -> Vec<u64>
+    ensures small { (place : ℕ) → get_or result place 0 < 2 ^ 32 }
+{
+    let mut raw = Vec::new();
+    let mut value = 0;
+    let mut any = false;
+    let mut i = 0;
+    while i < text.len() {
+        let letter = text[i];
+        if letter == 10 || letter == 13 || letter == 32 {
+            if any {
+                raw.push(value);
+            }
+            value = 0;
+            any = false;
+        } else {
+            value = (value % 268435456) * 16 + digit(letter);
+            any = true;
+        }
+        i += 1;
+    }
+    if any {
+        raw.push(value);
+    }
+    let mut out = Vec::new();
+    bounded(raw.as_slice(), 0, &mut out);
+    out
+}
+
+#[unconfined]
+fn main() -> u8 {
+    match std::env::args().nth(1) {
+        None => {
+            eprintln!("give the file of words");
+            1
+        }
+        Some(path) => match std::fs::read(path) {
+            Err(_) => {
+                eprintln!("that file will not read");
+                1
+            }
+            Ok(text) => {
+                let mut circuit = Circuit::new();
+                let (base, works) = core(&mut circuit, PLACES, words_of(text.as_slice()));
+                // What a test bench outside would watch, and what says the circuit is sound, which a run asks for.
+                circuit.output("place", base.pc.get());
+                circuit.output("going", works.go.get());
+                let ram = base.ram.index;
+                let regs = base.regs.index;
+                let place = base.pc.index;
+                let last = (1usize << PLACES) - 1;
+                // Writing the circuit out is also what says it is sound, which a run of it asks for. The text
+                // goes to the file named second, so that Icarus and the rest of them can read it too.
+                match verilog::write(&circuit, "core") {
+                    Err(_) => return 2,
+                    Ok(written) => match std::env::args().nth(2) {
+                        None => (),
+                        Some(where_to) => match std::fs::write(where_to, &written) {
+                            Err(_) => return 4,
+                            Ok(()) => (),
+                        },
+                    },
+                }
+                match Run::new(circuit) {
+                    None => 3,
+                    Some(mut run) => {
+                        let mut time = 0;
+                        let mut said = 0;
+                        while time < CLOCKS && said == 0 {
+                            said = run.word(ram, last);
+                            run.cycle();
+                            time += 1;
+                        }
+                        if said == 1 {
+                            eprintln!("passed, in {} clocks", time);
+                            0
+                        } else if said == 2 {
+                            eprintln!("failed check {}, after {} clocks", run.word(regs, 3), time);
+                            5
+                        } else {
+                            eprintln!("no answer in {} clocks; it stopped at {}", CLOCKS, run.value(place));
+                            6
+                        }
+                    }
+                }
+            }
+        },
+    }
+}
