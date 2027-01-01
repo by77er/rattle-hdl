@@ -27,6 +27,10 @@ zero_fits = two-pow-pos
 pub one_fits : (k : ℕ) → 0 < k → 1 < 2 ^ k
 one_fits k some_bits = two-pow-lt-two-pow 0 k some_bits
 
+-- A count up to a power of two fits into one bit more.
+pub deeper : (n k : ℕ) → n ≤ 2 ^ k → n < 2 ^ (k + 1)
+deeper n k h = omega (h, two-pow-pos k, pow-add 2 k 1)
+
 compute_fits : (op : Math) (k a b : ℕ) → a < 2 ^ k → b < 2 ^ k → compute op k a b < 2 ^ k
 compute_fits both k a b f g = omega (bit_and-le_left a b)
 compute_fits either k a b f g = bit_or-lt-two-pow k a b f g
@@ -93,7 +97,7 @@ earlier c i j at h = omega (at_bound (take i c) j at, length-take i c)
 -- Every signal of a sound circuit fits into its bits.
 pub signal_fits : (c : Circuit) {now : Moment} → Sound c → Settled c now
     → (i bits : ℕ) → signal_bits c i ≡ some bits → now.value i < 2 ^ bits
-unfolding Settled
+unfolding Settled Sound
 signal_fits c {now} sound follows i bits is = below (suc i) i omega bits is
   where
     place : (i : ℕ) (it : Option Item) → get_elem? c i ≡ it → ((e : Expr) → Fits (take i c) e → meaning now e < 2 ^ width e)
@@ -139,9 +143,11 @@ mod _ (c : Circuit) (signals : (i bits : ℕ) → signal_bits c i ≡ some bits 
   width_of (shift _ a _) f = width_of a f.0
 
 memory_width : (c : Circuit) → Sound c → (i bits places : ℕ) (name : List ℕ) → get_elem? c i ≡ some (memory name bits places) → IsWidth bits
+unfolding Sound
 memory_width c sound i bits places name at = (sound i _ at).0
 
 pub signal_width : (c : Circuit) → Sound c → (i bits : ℕ) → signal_bits c i ≡ some bits → IsWidth bits
+unfolding Sound
 signal_width c sound i bits is = below (suc i) i omega bits is
   where
     place : (i : ℕ) (it : Option Item) → get_elem? c i ≡ it → ((e : Expr) → Fits (take i c) e → IsWidth (width e))
@@ -181,6 +187,7 @@ IsProper (drive _ _) = Unit
 IsProper (write _ _ _ _) = Unit
 
 pub proper_item : (c : Circuit) → Sound c → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → IsProper item
+unfolding Sound
 proper_item c sound i (input _ _) at = sound i _ at
 proper_item c sound i (output _ e) at = width_fits c sound e (fits_whole c i e (sound i _ at))
 proper_item c sound i (wire _ e) at = width_fits c sound e (fits_whole c i e (sound i _ at))

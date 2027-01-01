@@ -1,0 +1,44 @@
+from Circuits.Circuit use Circuit, IsMemory, IsRegister, signal_bits
+from Circuits.Expr use Moment
+from Circuits.Ring use ring
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.parts.types use queue-Ends, queue-Queue
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use cond, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use some
+from std.Path use ◌≡◌
+
+-- ---- Queues
+
+-- What a queue holds, the oldest first.
+unfoldable pub contents : queue-Queue → Moment → List ℕ
+contents q now = ring (now.word q.memory.index) (2 ^ q.memory.places) (now.value q.front.index) (now.value q.count.index)
+
+-- What is always true of a queue's registers.
+unfoldable pub QueueKeeps : queue-Queue → (depth : ℕ) → Moment → Type 0
+QueueKeeps q depth now = (now.value q.front.index < 2 ^ q.memory.places) × (now.value q.count.index ≤ depth)
+
+-- What one clock does to what a queue holds.
+abbrev pub queue_step : (depth : ℕ) → List ℕ → (push value pop : ℕ) → List ℕ
+queue_step depth held push value pop =
+  cond (eqb pop 1) (drop 1 held) held ++ cond (eqb push 1 && ltb (length held) depth) [ value ] []
+
+-- Its signals are in the circuit.
+abbrev pub HasQueue : Circuit → queue-Queue → (bits places : ℕ) → Type 0
+HasQueue c q bits places =
+  (signal_bits c q.ready.index ≡ some 1) × (q.ready.bits ≡ 1)
+  × (signal_bits c q.valid.index ≡ some 1) × (q.valid.bits ≡ 1)
+  × (signal_bits c q.data.index ≡ some bits) × (q.data.bits ≡ bits)
+  × (signal_bits c q.front.index ≡ some places) × (q.front.bits ≡ places)
+  × (signal_bits c q.count.index ≡ some (places + 1)) × (q.count.bits ≡ places + 1)
+  × IsMemory c q.memory.index bits places × (q.memory.bits ≡ bits) × (q.memory.places ≡ places)
+  × (0 < places) × (places ≤ 32)
+
+-- What is still to be set is the queue's own.
+abbrev pub LacksEnds : Circuit → queue-Queue → queue-Ends → (bits places : ℕ) → Type 0
+LacksEnds c q ends bits places =
+  IsRegister c ends.front.index places × (ends.front.index ≡ q.front.index)
+  × IsRegister c ends.count.index (places + 1) × (ends.count.index ≡ q.count.index)
+  × IsMemory c ends.port.index bits places × (ends.port.index ≡ q.memory.index)

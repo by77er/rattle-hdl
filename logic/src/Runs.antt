@@ -146,7 +146,7 @@ settled c now = fill c 0 now
 
 -- In each cycle the wires can have their values.
 pub settles : (c : Circuit) (now : Moment) → Sound c → Given c now → Settled c (settled c now)
-unfolding Settled Given
+unfolding Settled Given Sound
 settles c now sound given i item at = by item at
   where
     kept : {item : Item} → get_elem? c i ≡ some item → is_wire item ≡ false → (fill c 0 now).value i ≡ now.value i
@@ -231,7 +231,7 @@ decides (head ∷ rest) (suc j) i item now outside at is once =
 
 mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (settled_now : Settled c now) (outside : Moment) where
   drives : (j r : ℕ) (e : Expr) → get_elem? c j ≡ some (drive r e) → (after c now outside).value r ≡ meaning now e
-  unfolding Complete IsRegister
+  unfolding Complete IsRegister Sound
   drives j r e at =
     let (_, _, there) = (sound j _ at).1 in
     let (before, v, _) = decides c j r _ now outside at (eqb_same r) (complete r _ (at_whole c j r there) refl) in
@@ -239,7 +239,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
 
   writes : (j m : ℕ) (enable address value : Expr) → get_elem? c j ≡ some (write m enable address value) → (p : ℕ)
       → (after c now outside).word m p ≡ cond (eqb (meaning now enable) 1 && eqb p (meaning now address)) (meaning now value) (now.word m p)
-  unfolding Complete IsMemory
+  unfolding Complete IsMemory Sound
   writes j m enable address value at p =
     let (_, _, _, _, (_, there)) = sound j _ at in
     let (before, _, w) = decides c j m _ now outside at (eqb_same m) (complete m _ (at_whole c j m there) refl) in
@@ -247,7 +247,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
 
   -- What keeps nothing is set by nothing.
   free : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → keeps item ≡ false → times_set c i ≡ 0
-  unfolding IsRegister IsMemory
+  unfolding IsRegister IsMemory Sound
   free i item at no_keeper = go (times_set c i) refl
     where
       by : (j : ℕ) (it : Item) → get_elem? c j ≡ some it → sets it i ≡ true → times_set c i ≡ 0
@@ -272,7 +272,7 @@ mod _ (c : Circuit) (sound : Sound c) (complete : Complete c) {now : Moment} (se
   words_fit m at p = settled_now m _ at p
 
   given_after : Given c outside → Given c (after c now outside)
-  unfolding Given Complete IsRegister IsMemory
+  unfolding Given Complete IsRegister IsMemory Sound
   given_after given i (input _ bits) at _ =
     subst (λ v. v < 2 ^ bits) (sym (untouched c i now outside (free i _ at refl)).0) (given i _ at refl)
   given_after _ i (register n bits first) at _ =
@@ -338,7 +338,7 @@ begins c outside sound given first =
 pub goes_on : (c : Circuit) → Sound c → Complete c → (now outside : Moment) → Settled c now → Given c outside
     → (next : Moment) × Follows c now next × Settled c next
       × ((i : ℕ) (n : List ℕ) (bits : ℕ) → get_elem? c i ≡ some (input n bits) → next.value i ≡ outside.value i)
-unfolding Follows Settled
+unfolding Follows Settled Sound
 goes_on c sound complete now outside settled_now given =
   (settled c (after c now outside), moves, settles c _ sound (given_after c sound complete settled_now outside given), inputs)
   where

@@ -1,8 +1,10 @@
 -- A list that is kept in a ring: n places of a memory of some size, from one place on, and round its end.
 
-from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
-from native.List use length
-from std.List use List, [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, true, ◌&&◌
+from std.List use List, append-nil, [], ◌++◌, ◌∷◌
 from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -60,3 +62,89 @@ ring-push old new size front (suc n) value h k same is =
 pub ring-same : (old new : ℕ → ℕ) (size front n : ℕ) → ((p : ℕ) → new p ≡ old p) → ring new size front n ≡ ring old size front n
 ring-same _ _ _ _ zero _ = refl
 ring-same old new size front (suc n) same = rw (same front) (ap (λ r. old front ∷ r) (ring-same old new size ((front + 1) % size) n same))
+
+-- One clock of a queue that is kept in a ring: what goes out in front, and what comes in at the back.
+pub ring-moves : (old new : ℕ → ℕ) (size front count depth value : ℕ) (gives takes : Bool) (front' count' : ℕ)
+    → front < size → count ≤ depth → depth ≤ size
+    → (gives ≡ true → count < depth) → (takes ≡ true → 0 < count)
+    → ((p : ℕ) → new p ≡ cond (gives && eqb p ((front + count) % size)) value (old p))
+    → front' ≡ cond takes ((front + 1) % size) front → count' ≡ count - cond takes 1 0 + cond gives 1 0
+    → (front' < size) × (count' ≤ depth)
+      × (ring new size front' count' ≡ cond takes (drop 1 (ring old size front count)) (ring old size front count) ++ cond gives [ value ] [])
+ring-moves old new size front count depth value gives takes front' count' f c d room some_there words is_front is_count =
+  (in_ring takes is_front, fits gives takes room some_there is_count, holds gives takes count c room some_there words is_front is_count)
+  where
+    in_ring : (takes : Bool) → front' ≡ cond takes ((front + 1) % size) front → front' < size
+    in_ring true e = subst (λ x. x < size) (sym e) (within size front 1 omega)
+    in_ring false e = omega
+
+    fits : (gives takes : Bool) → (gives ≡ true → count < depth) → (takes ≡ true → 0 < count)
+        → count' ≡ count - cond takes 1 0 + cond gives 1 0 → count' ≤ depth
+    fits true true r _ e = omega (r refl)
+    fits true false r _ e = omega (r refl)
+    fits false true _ _ e = omega
+    fits false false _ _ e = omega
+
+    elsewhere : (place : ℕ) → ((p : ℕ) → new p ≡ cond (true && eqb p place) value (old p)) → (p : ℕ) → p ≢ place → new p ≡ old p
+    elsewhere place w p apart = w p ∙ grind
+
+    there : (place : ℕ) → ((p : ℕ) → new p ≡ cond (true && eqb p place) value (old p)) → new place ≡ value
+    there place w = w place ∙ grind
+
+    holds : (gives takes : Bool) (count : ℕ) → count ≤ depth → (gives ≡ true → count < depth) → (takes ≡ true → 0 < count)
+        → ((p : ℕ) → new p ≡ cond (gives && eqb p ((front + count) % size)) value (old p))
+        → front' ≡ cond takes ((front + 1) % size) front → count' ≡ count - cond takes 1 0 + cond gives 1 0
+        → ring new size front' count' ≡ cond takes (drop 1 (ring old size front count)) (ring old size front count) ++ cond gives [ value ] []
+    holds true true zero _ _ some_there _ _ _ = absurd (omega (some_there refl))
+    holds true true (suc n) _ r _ w ef ec =
+      let place = step_mod size front n f (omega (r refl)) in
+      rw (ef, ap (ring new size ((front + 1) % size)) {x = count'} {y = suc n} omega)
+        (ring-push old new size ((front + 1) % size) n value (within size front 1 omega) (omega (r refl))
+          (λ p apart. elsewhere _ w p (λ e. apart (e ∙ sym place))) (ap new place ∙ there _ w))
+    holds true false n _ r _ w ef ec =
+      rw (ef, ap (ring new size front) {x = count'} {y = suc n} omega)
+        (ring-push old new size front n value f (omega (r refl)) (elsewhere _ w) (there _ w))
+    holds false true zero _ _ some_there _ _ _ = absurd (omega (some_there refl))
+    holds false true (suc n) _ _ _ w ef ec =
+      rw (ef, ap (ring new size ((front + 1) % size)) {x = count'} {y = n} omega)
+        (ring-same old new size ((front + 1) % size) n w ∙ sym (append-nil _))
+    holds false false n _ _ _ w ef ec =
+      rw (ef, ap (ring new size front) {x = count'} {y = n} omega) (ring-same old new size front n w ∙ sym (append-nil _))
+
+-- Counting down and up again in words that wrap around, where the result fits.
+pub down_up : (p c t g : ℕ) → c < p → t ≤ c → c - t + g < p → ((c + (p - t)) % p + g) % p ≡ c - t + g
+down_up p c t g h k l = elim cases [
+  | inl zero_taken ↦
+      let inner : (c + (p - t)) % p ≡ c = wrap_mod p (c + (p - t)) omega omega ∙ omega in
+      rw inner (small_mod p (c + g) omega ∙ omega)
+  | inr some_taken ↦
+      let inner : (c + (p - t)) % p ≡ c - t = wrap_mod p (c + (p - t)) omega omega ∙ omega in
+      rw inner (small_mod p (c - t + g) l)
+]
+  where
+    cases : (t ≡ 0) ⊎ (0 < t)
+    cases = omega
+
+-- The place behind the last, from a count that may be as large as the ring.
+pub behind : (size front count : ℕ) → front < size → count ≤ size → (front + count % size) % size ≡ (front + count) % size
+behind size front count h k = elim cases [
+  | inl full ↦ rw full (let none_left : size % size ≡ 0 = wrap_mod size size omega omega ∙ omega in
+      rw none_left (small_mod size (front + 0) omega ∙ omega ∙ sym (wrap_mod size (front + size) omega omega)))
+  | inr less ↦ ap (λ x. (front + x) % size) (small_mod size count less)
+]
+  where
+    cases : (count ≡ size) ⊎ (count < size)
+    cases = omega
+
+pub ring-head : (word : ℕ → ℕ) (size front n : ℕ) {x : ℕ} {rest : List ℕ} → ring word size front n ≡ x ∷ rest → word front ≡ x
+ring-head _ _ _ zero e = absurd cc
+ring-head _ _ _ (suc n) e = cc
+
+pub and_bit : (a b : ℕ) → a < 2 ^ 1 → b < 2 ^ 1 → bit_and a b ≡ cond (eqb a 1 && eqb b 1) 1 0
+and_bit zero zero _ _ = refl
+and_bit zero (suc zero) _ _ = refl
+and_bit (suc zero) zero _ _ = refl
+and_bit (suc zero) (suc zero) _ _ = refl
+and_bit zero (suc (suc _)) _ h = absurd omega
+and_bit (suc zero) (suc (suc _)) _ h = absurd omega
+and_bit (suc (suc _)) _ h _ = absurd omega

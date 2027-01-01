@@ -1,0 +1,69 @@
+-- What the usual expressions of a component say, over plain numbers: signals of one bit, and a count that goes up and
+-- down.
+
+from Circuits.Ring use and_bit, behind, down_up
+from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from native.List use drop, length
+from std.Bool use Bool, cond, false, not, true, ◌&&◌
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub one_bit : (b : Bool) → cond b 1 0 < 2 ^ 1
+one_bit true = omega
+one_bit false = omega
+
+pub is_one : (b : Bool) → eqb (cond b 1 0) 1 ≡ b
+is_one true = refl
+is_one false = refl
+
+pub both : (v a r : ℕ) (b : Bool) → v ≡ bit_and a r → a < 2 ^ 1 → r ≡ cond b 1 0 → v ≡ cond (eqb a 1 && b) 1 0
+both v a r b is small e = is ∙ ap (bit_and a) e ∙ and_bit a (cond b 1 0) small (one_bit b) ∙ ap (λ x. cond (eqb a 1 && x) 1 0) (is_one b)
+
+pub flipped : (b : Bool) → ◌≡◌ {A = ℕ} (cond b 0 1) (cond (not b) 1 0)
+flipped true = refl
+flipped false = refl
+
+pub place : (v front count places : ℕ) → v ≡ (front + (count / 2 ^ 0) % 2 ^ places) % 2 ^ places → front < 2 ^ places → count ≤ 2 ^ places
+  → v ≡ (front + count) % 2 ^ places
+place v front count places is f c = is ∙ rw one (behind (2 ^ places) front count f c)
+  where
+    one : count / 2 ^ 0 ≡ count
+    one = omega
+
+pub front_is : (new front t size : ℕ) (b : Bool) → t ≡ cond b 1 0 → front < size → new ≡ (front + cond (eqb t 1) 1 0) % size
+  → new ≡ cond b ((front + 1) % size) front
+front_is new front t size true e f is = rw e at is
+front_is new front t size false e f is = (rw e at is) ∙ grind
+
+pub count_is : (new count t g size : ℕ) (takes gives : Bool) → t ≡ cond takes 1 0 → g ≡ cond gives 1 0
+  → count < size → cond takes 1 0 ≤ count → count - cond takes 1 0 + cond gives 1 0 < size
+  → new ≡ ((count + (size - cond (eqb t 1) 1 0)) % size + cond (eqb g 1) 1 0) % size
+  → new ≡ count - cond takes 1 0 + cond gives 1 0
+count_is new count t g size takes gives et eg c h k is = is ∙ rw (et, eg, is_one takes, is_one gives) (down_up size count (cond takes 1 0) (cond gives 1 0) c h k)
+
+pub taken_fits : (count : ℕ) (pop : Bool) → cond (pop && not (eqb count 0)) 1 0 ≤ count
+taken_fits zero true = omega
+taken_fits zero false = omega
+taken_fits (suc n) true = grind
+taken_fits (suc n) false = omega
+
+pub left_fits : (count depth size : ℕ) (push taken : Bool) → count ≤ depth → depth < size
+  → count - cond taken 1 0 + cond (push && ltb count depth) 1 0 < size
+left_fits count depth size false taken c d = omega
+left_fits count depth size true taken c d = grind
+
+-- Taking from what is empty changes nothing.
+pub nothing_taken : (held : List ℕ) (pop : Bool) → cond (pop && not (eqb (length held) 0)) (drop 1 held) held ≡ cond pop (drop 1 held) held
+nothing_taken [] true = refl
+nothing_taken [] false = refl
+nothing_taken (x ∷ held) true = grind
+nothing_taken (x ∷ held) false = refl
+
+pub one_step : (held : List ℕ) (count depth value : ℕ) (push pop : Bool) → length held ≡ count
+  → cond (pop && not (eqb count 0)) (drop 1 held) held ++ cond (push && ltb count depth) [ value ] []
+    ≡ cond pop (drop 1 held) held ++ cond (push && ltb (length held) depth) [ value ] []
+one_step held count depth value push pop is =
+  subst (λ n. cond (pop && not (eqb n 0)) (drop 1 held) held ++ cond (push && ltb n depth) [ value ] []
+      ≡ cond pop (drop 1 held) held ++ cond (push && ltb (length held) depth) [ value ] []) is
+    (ap (λ l. l ++ cond (push && ltb (length held) depth) [ value ] []) (nothing_taken held pop))

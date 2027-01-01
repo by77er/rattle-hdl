@@ -140,7 +140,12 @@ pub last_starts : (c : Circuit) (name : List ℕ) (bits first : ℕ) {now : Mome
 unfolding Starts
 last_starts c name bits first s = s (length c) name bits first (at_end c _)
 
+pub sound_empty : Sound []
+unfolding Sound
+sound_empty i item at = absurd cc
+
 pub sound_grows : (c : Circuit) (item : Item) → Sound c → Allows c item → Sound (c ++ [ item ])
+unfolding Sound
 sound_grows c item sound allowed i x at = elim (old_or_last c item i at) [
   | inl was ↦ subst (λ front. Allows front x) (sym (take-append_of_le i c [ item ] (le (at_bound c i was)))) (sound i x was)
   | inr (last, is) ↦

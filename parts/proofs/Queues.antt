@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod Queues ⦃this_target : ThisTarget⦄ where
+
+from Circuits.Bounds use deeper, one_fits, zero_fits
+from Circuits.Circuit use Sound
+from Circuits.Growth use
+    Extends, extends_refl, extends_trans, follows_settled, still_fits, still_follows, still_memory, still_register, still_settled, still_signal, still_starts
+from Circuits.Bounds use value_fits
+from Circuits.Plain use both, count_is, is_one, flipped, front_is, left_fits, one_step, place, taken_fits
+from Circuits.Ring use length-ring, ring, ring-head, ring-moves
+from Circuits.Expr use meaning
+from Prim.Native.Nat use ℕ, ◌%◌, ◌+◌, ◌-◌, ◌<◌, ◌^◌, ◌≤◌
+from native.Bool use eqb, ltb
+from std.Bool use Bool, cond, not, ◌&&◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+use Rattle.parts.crate.needs as needs
+from Rattle.parts.specs use QueueKeeps, contents
+
+ruleset circuits = (auto, extends_trans, still_fits, still_follows, still_memory, still_register, still_settled, still_signal,
+    still_starts, follows_settled, one_fits, zero_fits)
+
+pub queue-queue-returns-clause-starts {𝓁} : needs.queue-queue-returns-clause-starts-goal {𝓁}
+unfolding QueueKeeps contents
+queue-queue-returns-clause-starts known now starts = grind (circuits)
+
+pub queue-queue-returns-clause-shows {𝓁} : needs.queue-queue-returns-clause-shows-goal {𝓁}
+unfolding QueueKeeps contents
+queue-queue-returns-clause-shows known now settled keeps =
+  let size = length-ring (now.word known.memory-memory.result.0.index) (2 ^ known.memory-memory.result.0.places)
+        (now.value known.register-front.result.0.index) (now.value known.register-count.result.0.index) in
+  (rw size (grind (circuits)), rw size (grind (circuits)), λ x rest held. (let is : now.value known.wire-data.result.index ≡ now.word known.memory-memory.result.0.index (now.value known.register-front.result.0.index) = grind (circuits) in is ∙ ring-head _ _ _ _ held))
+
+pub queue-connect-returns-clause-moves {𝓁} : needs.queue-connect-returns-clause-moves-goal {𝓁}
+unfolding QueueKeeps contents
+queue-connect-returns-clause-moves known now next depth follows deep ready valid keeps =
+  let q = known.args.queue in
+  let front = now.value q.front.index in
+  let count = now.value q.count.index in
+  let places = q.memory.places in
+  let push = meaning now known.args.push in
+  let pop = meaning now known.args.pop in
+  let size = length-ring (now.word q.memory.index) (2 ^ places) front count in
+  let gives : Bool = eqb push 1 && ltb count depth in
+  let takes : Bool = eqb pop 1 && not (eqb count 0) in
+  let is_drive_2 = rw (known.plus-3.ensures.value, known.mux-3.ensures.value, known.lit-6.ensures.value, known.lit-5.ensures.value, known.get-11.ensures.value, known.minus-less_one.ensures.value, known.mux-2.ensures.value, known.lit-4.ensures.value, known.lit-3.ensures.value, known.get-10.ensures.value, known.get-9.ensures.value) at (known.drive-2.ensures.moves now next follows) in
+  let f5 = still_follows known.drive-2.ensures.grows follows in
+  let is_drive = rw (known.plus-2.ensures.value, known.mux.ensures.value, known.lit-2.ensures.value, known.lit.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value) at (known.drive.ensures.moves now next f5) in
+  let f4 = still_follows known.drive.ensures.grows f5 in
+  let is_write = rw (known.get-6.ensures.value, known.get-5.ensures.value) at (known.write.ensures.moves now next f4) in
+  let f3 = still_follows known.write.ensures.grows f4 in
+  let is_wire_back = rw (known.plus.ensures.value, known.slice.ensures.value, known.get-4.ensures.value, known.get-3.ensures.value) at (known.wire-back.ensures.holds now (follows_settled f3)) in
+  let f2 = still_follows known.wire-back.ensures.grows f3 in
+  let is_wire_takes = rw (known.and-2.ensures.value, known.get-2.ensures.value) at (known.wire-takes.ensures.holds now (follows_settled f2)) in
+  let f1 = still_follows known.wire-takes.ensures.grows f2 in
+  let is_wire_gives = rw (known.and.ensures.value, known.get.ensures.value) at (known.wire-gives.ensures.holds now (follows_settled f1)) in
+  let now_settled = follows_settled follows in
+  let final : Sound known.args.circuit.new = known.drive-2.ensures.sound in
+  let (ready_at, ready_bits, valid_at, valid_bits, data_at, data_bits, front_at, front_bits, count_at, count_bits, memory_at, memory_bits, places_is, some_places, few_places) = known.requires.has in
+  let (front_lacks, front_same, count_lacks, count_same, port_lacks, port_same) = known.requires.lacks in
+  let grown : Extends known.args.circuit.old known.args.circuit.new = grind (circuits) in
+  let push_small : push < 2 ^ 1 = rw known.requires.push.1 at (value_fits _ final now_settled known.args.push (still_fits known.args.push grown known.requires.push.0)) in
+  let pop_small : pop < 2 ^ 1 = rw known.requires.pop.1 at (value_fits _ final now_settled known.args.pop (still_fits known.args.pop grown known.requires.pop.0)) in
+  let gives_is : now.value known.wire-gives.result.index ≡ cond gives 1 0 = both _ push _ (ltb count depth) is_wire_gives push_small (rw size at ready) in
+  let takes_is : now.value known.wire-takes.result.index ≡ cond takes 1 0 = both _ pop _ (not (eqb count 0)) is_wire_takes pop_small ((rw size at valid) ∙ flipped (eqb count 0)) in
+  let back_is : now.value known.wire-back.result.index ≡ (front + count) % 2 ^ places = place _ front count places (rw front_bits at is_wire_back) keeps.0 omega in
+  let front_next : next.value q.front.index ≡ cond takes ((front + 1) % 2 ^ places) front = front_is _ front _ (2 ^ places) takes takes_is keeps.0 (rw (front_bits, front_same) at is_drive) in
+  let count_next : next.value q.count.index ≡ count - cond takes 1 0 + cond gives 1 0 =
+        count_is _ count _ _ (2 ^ (places + 1)) takes gives takes_is gives_is (deeper count places omega) (taken_fits count (eqb pop 1))
+          (left_fits count depth (2 ^ (places + 1)) (eqb push 1) takes keeps.1 (deeper depth places deep)) (rw (count_bits, count_same) at is_drive_2) in
+  let words_next : (p : ℕ) → next.word q.memory.index p ≡ cond (gives && eqb p ((front + count) % 2 ^ places)) (meaning now known.args.value) (now.word q.memory.index p) =
+        λ p. rw (port_same, gives_is, back_is, is_one gives) at (is_write p) in
+  let (one, two, three) = ring-moves (now.word q.memory.index) (next.word q.memory.index) (2 ^ places) front count depth
+        (meaning now known.args.value) gives takes _ _ keeps.0 keeps.1 deep (λ e. grind only (e)) (λ e. grind only (e)) words_next front_next count_next in
+  ((one, two), three ∙ one_step (contents q now) count depth (meaning now known.args.value) (eqb push 1) (eqb pop 1) size)

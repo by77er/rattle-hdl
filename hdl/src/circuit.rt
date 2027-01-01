@@ -100,6 +100,7 @@ impl Circuit {
         requires { logic.IsWidth bits }
         ensures { self.new ≡ self.old ++ [ logic.input name.now bits ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures fits { logic.signal_bits self.new result.index ≡ Some bits }
         ensures at { (result.index ≡ length self.old) × (result.bits ≡ bits) }
     {
@@ -112,6 +113,7 @@ impl Circuit {
         requires { logic.Fits self.old value }
         ensures { self.new ≡ self.old ++ [ logic.output name.now value ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
     {
         self.items.push(Item::Output(String::from(name), value));
     }
@@ -120,6 +122,7 @@ impl Circuit {
         requires { logic.Fits self.old value }
         ensures { self.new ≡ self.old ++ [ logic.wire name.now value ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures fits { logic.signal_bits self.new result.index ≡ Some (expr.width value) }
         ensures holds {
             (now : expr.Moment) → logic.Settled self.new now → now.value result.index ≡ expr.meaning now value
@@ -137,6 +140,7 @@ impl Circuit {
         requires { (v : ℕ) → first ≡ Some v → v < 2 ^ bits }
         ensures { self.new ≡ self.old ++ [ logic.register name.now bits first ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures fits { logic.signal_bits self.new result.0.index ≡ Some bits }
         ensures drives { logic.IsRegister self.new result.1.index bits }
         ensures starts {
@@ -155,6 +159,7 @@ impl Circuit {
         requires { logic.IsRegister self.old next.index (expr.width value) }
         ensures { self.new ≡ self.old ++ [ logic.drive next.index value ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures moves {
             (now next' : expr.Moment) → logic.Follows self.new now next' → next'.value next.index ≡ expr.meaning now value
         }
@@ -168,6 +173,7 @@ impl Circuit {
         requires { logic.IsWidth bits × 0 < places × places ≤ 32 }
         ensures { self.new ≡ self.old ++ [ logic.memory name.now bits places ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures at { (result.0.index ≡ length self.old) × (result.0.bits ≡ bits) × (result.0.places ≡ places) }
         ensures port { (result.1.index ≡ length self.old) × (result.1.bits ≡ bits) × (result.1.places ≡ places) }
         ensures has { logic.IsMemory self.new result.0.index bits places }
@@ -184,6 +190,7 @@ impl Circuit {
         requires has { logic.IsMemory self.old port.index (expr.width value) (expr.width address) }
         ensures { self.new ≡ self.old ++ [ logic.write port.index enable address value ] }
         ensures grows { Extends self.old self.new }
+        ensures sound { logic.Sound self.new }
         ensures moves {
             (now next : expr.Moment) → logic.Follows self.new now next → (place : ℕ) →
             next.word port.index place ≡

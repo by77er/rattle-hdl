@@ -7,7 +7,7 @@ from Circuits.Declared use is_same
 from Circuits.Expr use width
 from Circuits.Written use DiffersBefore, Legal, all_differ, name_at
 from Circuits.Growth use
-    at_end, at_front, grows, last_follows, last_memory, last_register, last_settled, last_starts, sound_grows
+    at_end, at_front, grows, last_follows, last_memory, last_register, last_settled, last_starts, sound_empty, sound_grows
 from Circuits.Text use decimal_step
 from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
@@ -20,7 +20,7 @@ from std.Option use none, some, Option
 from std.Path use refl, subst, sym, ap, ◌∙◌, ◌≡◌
 from std.Logic use ◌⊎◌, inl, inr
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc, sound_grows, at_end, grows, last_follows, last_memory, last_register, last_settled, last_starts,
+pub ruleset default_tactic = (auto, append-nil, append_assoc, sound_empty, sound_grows, at_end, grows, last_follows, last_memory, last_register, last_settled, last_starts,
     get_elem?-eq-none, decimal_step, power_fits, zero_fits, proper_item, drop_next, at_bound, is_same, ports_text-append, body_text-append)
 
 pub circuit-impl-Circuit-wire-width-bits-requires {𝓁} : needs.circuit-impl-Circuit-wire-width-bits-requires-goal {𝓁}

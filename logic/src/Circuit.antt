@@ -121,7 +121,7 @@ Allows circuit (write index enable address value) =
   × IsMemory circuit index (width value) (width address)
 
 -- A sound circuit is one that was built by adding only what is allowed.
-abbrev pub Sound : Circuit → Type 0
+unfoldable pub Sound : Circuit → Type 0
 Sound circuit = (i : ℕ) (item : Item) → get_elem? circuit i ≡ some item → Allows (take i circuit) item
 
 -- Whether an item says what becomes of the register or memory at a place.

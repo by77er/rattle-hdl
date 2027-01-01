@@ -205,6 +205,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) {no
   register_size r bits (_, _, at) = signal_sizes r bits (ap item_bits at)
 
   holds_here : (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Holds item i (shown c now)
+  unfolding Sound
   holds_here i (input n bits) at = signals_fit i bits (ap item_bits at)
   holds_here _ (output _ _) _ = tt
   holds_here i (wire n e) at =
@@ -224,7 +225,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) {no
   not_in_reset (some first) _ _ _ off (says, _) = says ∙ rw off refl
 
   moves_here : now.value (ascii "reset") ≡ 0 → (i : ℕ) (item : Item) → get_elem? c i ≡ some item → Moves item (shown c now) (shown c next)
-  unfolding IsMemory
+  unfolding IsMemory Sound
   moves_here _ _ (input _ _) _ = tt
   moves_here _ _ (output _ _) _ = tt
   moves_here _ _ (wire _ _) _ = tt
@@ -249,6 +250,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) {no
   in_reset : (r bits first : ℕ) (n : Name) (e : Expr) → get_elem? c r ≡ some (register n bits (some first)) → now.value (ascii "reset") ≢ 0
       → AllSay (size_in (written title c)) [ verilog.clocked (name_at c r) (first_of (get_elem? c r)) (code_of c e) ] now next
       → next.value (name_at c r) ≡ first
+  unfolding Sound
   in_reset r bits first n e at on says =
     let size = signal_sizes r bits (ap item_bits at) in
     let found : first_of (get_elem? c r) ≡ some (bits, first) = ap first_of at in
@@ -257,7 +259,7 @@ mod _ (title : Name) (c : Circuit) (sound : Sound c) (distinct : Distinct c) {no
 
   starts_here : Complete c → now.value (ascii "reset") ≢ 0 → (r : ℕ) (n : Name) (bits first : ℕ)
       → get_elem? c r ≡ some (register n bits (some first)) → next.value (name_at c r) ≡ first
-  unfolding Complete IsMemory
+  unfolding Complete IsMemory Sound
   starts_here complete on r n bits first at =
     let once = complete r _ at refl in
     let (j, item, there, is) = setter c r (omega once) in
