@@ -667,6 +667,19 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   AnTT, Rattle's core library and everything here. What is missing is a target that means "check this again and tell
   me" -- a test, in Bazel's sense, which `--nocache_test_results` already exists for, rather than a build whose answer
   is a lookup. Until then the honest form of a report is which it was: executed, or served.
+- **A verdict is about a working tree, and everybody quotes it with a commit.** Two of us worked from this one
+  checkout, one writing and one checking, and a build of `//riscv:riscv` taken while an edit of mine was half applied
+  reported that `deep_retires` used `deep_ahead` from above it. True of the file on disk for about four minutes;
+  untrue of the commit it was reported against, where `deep_retires` does not exist at all. Nothing was wrong with the
+  tree, the build or the reading of the error -- what was wrong is that a sha names a commit and Bazel reads a
+  directory, and nothing in the report says which it saw. Quote a verdict with the tree it read, which means `git
+  status` beside the sha, and let a shared checkout have one builder as well as one writer. The proximate cause is
+  worth its own sentence, because it is a thing the library could fix: declaration order is significant, `mutual` is
+  never inferred, and the checker knows the dependency graph it is complaining about -- it could sort the file itself,
+  or at least say "move this above that". Behind both is the same gap as the entry above on cached verdicts, from the
+  other end: a proof library's verdict is expensive enough that nobody reruns it and cheap enough to claim that
+  everyone does, and between those two facts a build that was run and a build that is being cited come apart without
+  anyone lying.
 - **A core written to be checked says only how wide its wires are; a core written to be proved must say what each one
   means.** The deeper core passed all 43 of riscv-formal's checks while every one of its combinational functions
   promised nothing but a width, and that is not an oversight: a solver supplies the meaning itself, from the
