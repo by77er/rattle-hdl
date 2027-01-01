@@ -3,7 +3,7 @@
 from Circuits.Time use before
 from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌*◌, ◌<◌, ◌^◌, ◌≤◌
 from Serial.Line use Carries, at_rest, frame, held, length-frame, no_word, one_word
-from native.List use length
+from native.List use length, length-append
 from std.List use List, append_assoc, append-nil, [], ◌++◌, ◌∷◌
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
 
@@ -154,3 +154,16 @@ mod _ {period bits : ℕ} {given : ℕ → List ℕ} {line : ℕ → ℕ} (run :
     let then = drain (run.waiting t) first.more first.at first.idle first.waits in
     (then.at, omega (first.after, then.after), omega (first.soon, then.soon, short t),
       rw (then.idle, append-nil _, then.has_begun, first.has_begun, append-nil _, sym (kept t)) at (clean then.at))
+
+  -- While words wait, one is taken as soon as the one being sent is finished.
+  pub takes_on : (depth t : ℕ) → 0 < depth → length (run.waiting t) ≡ depth → ((u : ℕ) → length (run.waiting u) ≤ depth)
+    → ((u : ℕ) → length (run.waiting u) ≡ depth → given u ≡ [])
+    → (u : ℕ) × (t ≤ u) × (u ≤ t + (bits + 2) * period + 1) × (length (run.waiting u) < depth)
+  takes_on depth t some full most none =
+    let end = finish (run.ahead t) t refl in
+    let still : length (run.waiting end.at) ≡ depth = omega (most end.at, ap length end.waits, length-append (run.waiting t) end.more) in
+    (suc end.at, omega (end.after), omega (end.soon, short t), rw (run.waits end.at, end.idle, none end.at still) (fewer (run.waiting end.at) (omega (still))))
+    where
+      fewer : (waiting : List ℕ) → (0 < length waiting) × (length waiting ≤ depth) → length (left waiting [] ++ []) < depth
+      fewer [] h = absurd omega
+      fewer (_ ∷ waiting) h = rw (append-nil waiting) omega

@@ -14,13 +14,14 @@ from Rattle.parts.specs use QueueKeeps, contents
 from Rattle.uart.specs use Offers, SenderKeeps, ahead, given
 from Serial.Pair use has_heard, near_same, passes_on
 from Serial.Receive use Hears
-from Serial.Send use Sends, level as level_of, next_ahead, sent
-from Serial.Whole use none_lost, offered, put_in_is, room_when_kept, taken_out_is, receiver_run, sender_run
-from native.Bool use eqb
+from Serial.Send use Sends, level as level_of, next_ahead, sent, takes_on
+from Serial.Whole use full_when_lost, none_lost, none_when_full, offered, put_in_is, room_when_kept, taken_out_is, receiver_run, sender_run
+from native.Bool use eqb, ltb
 from native.Nat use mul-le-mul
 from native.List use length
-from std.Bool use cond
+from std.Bool use cond, true
 from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
@@ -198,6 +199,16 @@ mod _ {𝓁} (known : needs.uart-uart-known-13 {𝓁}) where
     holds : (t : ℕ) → HoldKeeps t
     holds = always HoldKeeps (known.queue-incoming.ensures.starts (moments 0) (still_starts to_incoming run.0)).0 (λ t keeps. (in_step t keeps).0)
 
+    lost_is : (i : ℕ) → (moments i).value known.wire-lost.result.index
+      ≡ bit_and (hears i) (2 ^ 1 - 1 - (moments i).value known.queue-incoming.result.0.ready.index)
+    lost_is i = rw (known.and.ensures.value, known.not.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value, known.queue-incoming.ensures.has.1)
+      at (known.wire-lost.ensures.holds (moments i) (cycle i))
+
+    few_held : (t : ℕ) → length (held t) ≤ known.args.settings.depth
+    unfolding QueueKeeps contents
+    few_held t = rw (length-ring ((moments t).word known.queue-incoming.result.0.memory.index) (2 ^ known.queue-incoming.result.0.memory.places)
+        ((moments t).value known.queue-incoming.result.0.front.index) ((moments t).value known.queue-incoming.result.0.count.index)) (holds t).1
+
     comes_out : (t : ℕ) → ((i : ℕ) → i < t → (moments i).value known.wire-lost.result.index ≡ 0)
       → before (λ i. cond (eqb (hears i) 1) [ heard_word i ] []) t ≡ before (λ i. taken_out (held i) (takes i)) t ++ held t
     comes_out t kept =
@@ -206,11 +217,6 @@ mod _ {𝓁} (known : needs.uart-uart-known-13 {𝓁}) where
           (lost_is i) (kept i h) some))
         ∙ first_in_first_out held hears heard_word takes (known.queue-incoming.ensures.starts (moments 0) (still_starts to_incoming run.0)).1
             (λ i. (in_step i (holds i)).1) t
-      where
-        lost_is : (i : ℕ) → (moments i).value known.wire-lost.result.index
-          ≡ bit_and (hears i) (2 ^ 1 - 1 - (moments i).value known.queue-incoming.result.0.ready.index)
-        lost_is i = rw (known.and.ensures.value, known.not.ensures.value, known.get-8.ensures.value, known.get-7.ensures.value, known.queue-incoming.ensures.has.1)
-          at (known.wire-lost.ensures.holds (moments i) (cycle i))
 
 pub uart-uart-returns-clause-grows {𝓁} : needs.uart-uart-returns-clause-grows-goal {𝓁}
 uart-uart-returns-clause-grows known = grown known
@@ -257,3 +263,23 @@ uart-uart-returns-clause-at known =
    (lost ∙ ap some valid_bits, lost_bits ∙ valid_bits),
    (still_signal (to_receiver known) valid, valid_bits),
    (still_signal (to_receiver known) word, word_bits))
+
+pub uart-uart-returns-clause-shows {𝓁} : needs.uart-uart-returns-clause-shows-goal {𝓁}
+uart-uart-returns-clause-shows known moments run t =
+  let (ready, valid, _) = known.queue-incoming.ensures.shows (moments t) (still_settled (to_incoming known) (cycle known moments run t)) (holds known moments run t) in
+  (valid, λ lost. full_when_lost (held known moments run t) known.args.settings.depth ready (few_held known moments run t) (lost_is known moments run t) lost)
+
+pub uart-uart-returns-clause-opens {𝓁} : needs.uart-uart-returns-clause-opens-goal {𝓁}
+uart-uart-returns-clause-opens known moments run t = elim cases [
+  | inl now ↦ (t, omega, omega, opens t now)
+  | inr full ↦
+      let (later, after, soon, less) = takes_on (sending known moments run) known.args.settings.depth t known.requires.settings.6 full (few known moments run)
+            (λ u full. none_when_full known.args.settings.depth (waiting known moments run u) (gives known moments run u) (word known moments run u) full) in
+      (later, after, soon, opens later less)
+]
+  where
+    cases : (length (waiting known moments run t) < known.args.settings.depth) ⊎ (length (waiting known moments run t) ≡ known.args.settings.depth)
+    cases = omega (few known moments run t)
+    opens : (u : ℕ) → length (waiting known moments run u) < known.args.settings.depth → (moments u).value known.queue-outgoing.result.0.ready.index ≡ 1
+    opens u less = (known.queue-outgoing.ensures.shows (moments u) (still_settled (to_outgoing known) (cycle known moments run u)) (sends known moments run u).0).0
+      ∙ (let yes : ltb (length (waiting known moments run u)) known.args.settings.depth ≡ true = grind in rw yes refl)

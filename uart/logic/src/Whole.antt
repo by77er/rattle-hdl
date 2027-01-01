@@ -7,11 +7,12 @@ from Prim.Native.Nat use bit_and, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌
 from Serial.Receive use Hears
 from Serial.Send use Sends, Small, left, level, next_ahead
 from Serial.Sender use Offers
+from native.Bits use bit_and-le_right
 from native.Bool use eqb, ltb
 from native.List use drop, length, take
 from std.Bool use Bool, cond, false, true, ◌&&◌
 from std.List use List, [], ◌++◌, ◌∷◌
-from std.Logic use inl, inr, ◌⊎◌
+from std.Logic use inl, inr, ◌≢◌, ◌⊎◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 -- What a queue shows is what a sender wants to see.
@@ -109,3 +110,25 @@ room_when_kept held depth {push} {ready} {lost} is lost_is none some = elim case
   where
     cases : (length held < depth) ⊎ (depth ≤ length held)
     cases = omega
+
+pub full_when_lost : (held : List ℕ) (depth : ℕ) {push ready lost : ℕ} → ready ≡ cond (ltb (length held) depth) 1 0 → length held ≤ depth
+  → lost ≡ bit_and push (2 ^ 1 - 1 - ready) → lost ≢ 0 → length held ≡ depth
+full_when_lost held depth {push} {ready} {lost} is few lost_is some = elim cases [
+  | inl less ↦
+      let room : ltb (length held) depth ≡ true = grind in
+      let none : lost ≡ bit_and push 0 = lost_is ∙ rw (is, room) refl in
+      absurd (some (none ∙ omega (bit_and-le_right push 0)))
+  | inr full ↦ full
+]
+  where
+    cases : (length held < depth) ⊎ (length held ≡ depth)
+    cases = omega
+
+pub none_when_full : (depth : ℕ) (held : List ℕ) (push value : ℕ) → length held ≡ depth → put_in depth held push value ≡ []
+none_when_full depth held push value full =
+  let no : ltb (length held) depth ≡ false = grind in
+  rw no (neither (eqb push 1))
+  where
+    neither : (b : Bool) → cond (b && false) [ value ] [] ≡ []
+    neither true = refl
+    neither false = refl

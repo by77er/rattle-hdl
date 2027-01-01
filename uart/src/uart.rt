@@ -72,6 +72,12 @@ pub fn uart(circuit: &mut Circuit, settings: Settings, line: Expr, gives: Expr, 
             (time.before (λ i. specs.given result.room gives word (moments i)) t)
             (time.before (λ i. [ (moments i).value result.line.index ]) done)
     }
+    /// There is room for another word again, at the latest after the time that one word takes.
+    ensures opens {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →
+        (later : ℕ) × (t ≤ later) × (later ≤ t + (settings.bits + 2) * settings.period + 1)
+        × (moments later).value result.room.index ≡ 1
+    }
     /// The words that the line in has carried by clock n, from a sender whose bits last for `other` clocks, have been
     /// heard two clocks later, and no others. `Near` says how far that sender's clock may be off.
     ensures hears {
@@ -86,6 +92,12 @@ pub fn uart(circuit: &mut Circuit, settings: Settings, line: Expr, gives: Expr, 
         ((i : ℕ) → i < t → (moments i).value result.lost.index ≡ 0) →
         time.before (λ i. specs.heard result (moments i)) t
             ≡ time.before (λ i. specs.taken result takes (moments i)) t ++ queues.contents result.incoming (moments t)
+    }
+    /// A word can be taken out whenever one waits, and a word is lost only when as many wait as there is room for.
+    ensures shows {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments → (t : ℕ) →
+        ((moments t).value result.ready.index ≡ cond (eqb (length (queues.contents result.incoming (moments t))) 0) 0 1)
+        × ((moments t).value result.lost.index ≢ 0 → length (queues.contents result.incoming (moments t)) ≡ settings.depth)
     }
     /// With its line out joined to its line in, it hears the words that it was given, all of them and no others.
     ensures joined {
