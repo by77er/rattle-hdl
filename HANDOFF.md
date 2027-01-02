@@ -62,7 +62,8 @@ Done:
   the word the next fetch reads. Misaligned loads and stores are defined, not trapped: the address is cut down to a word.
   All 41 of the official `riscv-tests` for rv32ui pass, in the simulator and in Icarus on the written SystemVerilog
   (`tests/riscv.sh`), riscv-formal agrees about every instruction on the SystemVerilog itself (`tests/formal.sh`), and
-  `tests/fpga.sh` says what it costs on an ECP5.
+  `tests/fpga.sh` says what it costs on an ECP5. Its theorem holds over a whole run now, not only for one clock:
+  `core` ensures `in_step` at the reset and `over_a_run` after it.
 
 - A second, deeper core, the rest of section 8 (`riscv/src/pipeline.rt`): five stages, forwarding from the memory and
   writeback stages, a one-bubble load-use interlock, and branches settled in execute with the two instructions behind them
@@ -71,8 +72,8 @@ Done:
   was holding and leaves the core holding the next one; `deep` ensures that, the invariant at reset, and the two
   together over a whole run. See the deeper core's own part of section 8 below for what the theorem is made of.
 
-In progress: nothing. Section 8 is done, both cores proved, and the awkwardness list at the end of this file is what the
-second core was for.
+In progress: nothing. Section 8 is done, both cores proved over whole runs from their reset, and the awkwardness list at
+the end of this file is what the second core was for.
 
 ## What to build, in order
 
