@@ -399,8 +399,11 @@ execute is the quiet case, where `after_x` is `after_m` and nothing is claimed o
 - Over a whole run: `deep_always` carries the invariant along a `Circuits.Time` run from the start, and `deep_run`
   hands back the retirement theorem at every clock of it. `deep` ensures that as `over_a_run`. `Run` and `always` were
   already there -- they are what the UART's proofs over runs are built on, and this file said they were not, which is
-  now an entry in the awkwardness list -- so the induction cost four lines once the one-clock theorem was in. Worth knowing: the two-stage core could have the same treatment as cheaply, since `Runs`
-  and `InStep` have the same shape; it stops at one clock only because nobody had asked it over a run.
+  now an entry in the awkwardness list -- so the induction cost four lines once the one-clock theorem was in. The two-stage core has had the same
+  treatment, since `Runs` and `InStep` have the same shape: `core_in_step_start` takes the invariant from the reset --
+  the register file is made zeroed and nothing is fetched or waiting, so the clauses about an instruction in the air
+  have nothing to say -- `core_always` carries it, and `core` ensures `in_step` and `over_a_run`. Twenty lines and no
+  new lemma about the core itself, which is the measure of how much of this was the shape and not the hardware.
 
 One wart in saying it: the library's `Run` speaks of `moments (suc t)` and a contract is written with `t + 1`, which are
 not the same term to AnTT. `one_more` in `riscv/specs/Lib.antt` is the one-line path between them, and every clause over
@@ -646,7 +649,7 @@ avoided. Nothing here is a complaint; each entry is a candidate for the library'
   gap was the library's. It was not: `Circuits.Time` has `Run` and `always`, which is what the UART's proofs over
   runs are built on, and once the one-clock theorem was in, the run took four lines. The entry is worth more than the
   prediction would have been, because the mistake is the finding: nothing in the riscv crate pointed at `Time`, the
-  two-stage core's theorem stops at one clock and so gave no hint that runs were sayable, and a file of notes written
+  two-stage core's theorem stopped at one clock and so gave no hint that runs were sayable, and a file of notes written
   while working is exactly where such a claim goes unchecked. What is missing is not a facility but a way to find
   one -- a library of proofs wants an index of what can be said, not only of what is defined. The riscv crate now
   imports `Circuits.Time`, so the next person to look will at least find it from here.
