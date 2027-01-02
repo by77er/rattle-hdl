@@ -6,7 +6,7 @@ use Rattle.riscv.crate.needs as needs
 from Circuits.Circuit use Circuit
 from Circuits.Expr use Moment
 from Circuits.Growth use Extends, extends_trans, follows_settled, still_follows, still_made, still_memory,
-    still_settled, still_signal
+    still_settled, still_signal, still_starts
 from Circuits.Risc use and_left, and_right, and_right_false, arith_choice, bit_of, bit_test, bit_untest,
     cond_bit, cond_one, cond_same, cond_swap, cond_zero, fetched, gate_test, halved, not_false, not_true,
     opcode, or_left_false, or_right_false, or_true, rd, rs1, rs2, step, stores, value_of, when_load,
@@ -18,7 +18,7 @@ from native.Nat use mod-eq_of_lt, mod-lt
 from Rattle.hdl.types use circuit-Signal
 from Rattle.riscv.types use core-Base, core-Kinds, core-Works, decode-Fields
 use Rattle.riscv.specs as specs
-from Rattle.riscv.specs use base_stays, works_stay
+from Rattle.riscv.specs use base_stays, core_in_step_start, core_run, one_more, works_stay
 from Prim.Native.Nat use ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌^◌
 from std.Bool use Bool, cond, false, not, true, ◌&&◌, ◌||◌
 from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
@@ -497,3 +497,24 @@ core-core-returns-clause-runs known = λ now next follows in_step inside.
       moved.waiting ∙ shown.stall ∙ rw (valid_one) (ap (λ t. bit_of t) stalling);
     shows = shown;
   }
+
+-- In step with the machine from the moment the core is let go. Nothing here is about the core's logic: the register
+-- file is made zeroed and the reset leaves nothing fetched and nothing waiting, which is all the invariant asks for.
+pub core-core-returns-clause-in_step {𝓁} : needs.core-core-returns-clause-in_step-goal {𝓁}
+core-core-returns-clause-in_step known = λ now started made.
+  let after = extends_trans known.fields-f.ensures.grows
+      (extends_trans known.kinds-k.ensures.grows
+        (extends_trans known.works-w.ensures.grows known.wiring.ensures.grows)) in
+  let reset = known.state-base.ensures.starts now (still_starts after started) in
+  let held = known.state-base.ensures.made now (still_made after made) in
+  core_in_step_start now known.state-base.result.0 known.args.places reset.1 reset.2 (held.1 0)
+
+-- And the whole run. The invariant is established once, at the reset, and carried by `always`; each clock's theorem
+-- is the one above, asked of that clock's two moments.
+pub core-core-returns-clause-over_a_run {𝓁} : needs.core-core-returns-clause-over_a_run-goal {𝓁}
+core-core-returns-clause-over_a_run known = λ moments run started made inside.
+  core_run moments known.state-base.result.0 known.works-w.result known.args.places
+    (core-core-returns-clause-in_step known (moments 0) started made) inside
+    (λ t in_step ins.
+      core-core-returns-clause-runs known (moments t) (moments (t + 1))
+        (rw (← one_more t) at (run.1 t)) in_step ins)

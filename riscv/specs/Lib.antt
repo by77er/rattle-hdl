@@ -2052,6 +2052,48 @@ pub record Runs (b : core-Base) (w : core-Works) (places : ℕ) (now next : Mome
   pub soon : now.value w.go.index ≡ 0 → now.value b.valid.index ≡ 1 → next.value b.waiting.index ≡ 1
   pub shows : WorksShow now b w
 
+-- ---- The two-stage core over a whole run ---------------------------------------------------------------------
+
+-- The core is in step with the machine from the moment it is let go. The register file is zeroed, so register 0
+-- holds 0; nothing is fetched and nothing is waiting, so the three clauses that speak of a fetched instruction or of
+-- a load in the air have nothing to say.
+pub core_in_step_start : (now : Moment) (b : core-Base) (places : ℕ)
+    → now.value b.valid.index ≡ 0 → now.value b.waiting.index ≡ 0 → now.word b.regs.index 0 ≡ 0
+    → InStep b places now
+core_in_step_start now b places valid waiting zero = record
+  { zero = zero
+  ; ir = λ live. absurd (grind only (rw (valid) at live))
+  ; held = λ live. absurd (grind only (rw (waiting) at live))
+  ; ready = λ live. absurd (grind only (rw (waiting) at live))
+  }
+
+-- Being in step is what the clock keeps: each clock's own theorem hands back `InStep` at the moment after it, so one
+-- clock's conclusion is the next clock's hypothesis and `always` carries it down the run. `Inside` is not carried --
+-- it is asked of every moment, because it says the memory is big enough for what that instruction does, which is
+-- about the program and not about the core.
+pub core_always : (moments : ℕ → Moment) (b : core-Base) (w : core-Works) (places : ℕ)
+    → InStep b places (moments 0)
+    → ((t : ℕ) → Inside b places (moments t))
+    → ((t : ℕ) → InStep b places (moments t) → Inside b places (moments t)
+        → Runs b w places (moments t) (moments (t + 1)))
+    → (t : ℕ) → InStep b places (moments t)
+core_always moments b w places first inside steps =
+  always (λ t. InStep b places (moments t)) first
+    (λ t in_step. rw (one_more t) at (steps t in_step (inside t)).in_step)
+
+-- And so every clock of the run does what one clock of the core was proved to do. Nothing is assumed of the core's
+-- state at any clock but the first, where the reset settles it: the invariant is established once and carried, and
+-- what is left to ask of each moment is only that the instruction there stays inside the memory.
+pub core_run : (moments : ℕ → Moment) (b : core-Base) (w : core-Works) (places : ℕ)
+    → InStep b places (moments 0)
+    → ((t : ℕ) → Inside b places (moments t))
+    → ((t : ℕ) → InStep b places (moments t) → Inside b places (moments t)
+        → Runs b w places (moments t) (moments (t + 1)))
+    → (t : ℕ) → Runs b w places (moments t) (moments (t + 1))
+core_run moments b w places first inside steps t =
+  steps t (core_always moments b w places first inside steps t) (inside t)
+
+
 -- What the core keeps between clocks, and what a clock of it works out, stay in the circuit as it grows.
 -- The deeper core's records travel as the circuit grows, the same way.
 pub fetched_stays : {c d : Circuit} (f : pipeline-Fetched) → Extends c d → HasFetched c f → HasFetched d f

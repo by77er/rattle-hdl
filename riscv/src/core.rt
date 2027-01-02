@@ -15,6 +15,7 @@ ghost { from native.List use get_or };
 ghost { use Circuits.Circuit as logic };
 ghost { use Circuits.Expr as expr };
 ghost { use Circuits.Risc as risc };
+ghost { use Circuits.Time as time };
 ghost { use Rattle.riscv.specs as specs };
 ghost { from Circuits.Growth use Extends };
 
@@ -990,6 +991,20 @@ pub fn core(circuit: &mut Circuit, places: u32, program: Vec<u64>) -> (Base, Wor
         (now next : expr.Moment) → logic.Follows circuit.new now next →
         specs.InStep result.0 places now → specs.Inside result.0 places now →
         specs.Runs result.0 result.1 places now next
+    }
+    /// Being in step is not something to assume: from the reset it holds, because the register file is zeroed and
+    /// nothing is fetched or waiting.
+    ensures in_step {
+        (now : expr.Moment) → logic.Starts circuit.new now → logic.Made circuit.new now →
+        specs.InStep result.0 places now
+    }
+    /// And so over a whole run, from the reset on: every clock does what one clock was proved to do, and the only
+    /// thing still asked of each moment is that what the instruction there touches is inside the memory.
+    ensures over_a_run {
+        (moments : ℕ → expr.Moment) → time.Run circuit.new moments →
+        logic.Starts circuit.new (moments 0) → logic.Made circuit.new (moments 0) →
+        ((t : ℕ) → specs.Inside result.0 places (moments t)) →
+        (t : ℕ) → specs.Runs result.0 result.1 places (moments t) (moments (t + 1))
     }
 {
     let (base, ends) = state(circuit, places, program);
